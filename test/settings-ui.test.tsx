@@ -12,7 +12,7 @@ import {
 } from "../app/assistant/shipping";
 import { factsForPage, type StoreFacts } from "../app/assistant/store-facts";
 import { ACCENT_PRESETS, DEFAULT_ACCENT, readableOn } from "../app/assistant/widget-look";
-import { SectionNav, SettingsFields } from "../app/components/settings/SettingsFields";
+import { SectionNav, SectionSteps, SettingsFields } from "../app/components/settings/SettingsFields";
 import { PreviewWindow, TryAsking } from "../app/components/settings/StorefrontPreview";
 import { useSettingsDraft } from "../app/components/settings/useSettingsDraft";
 
@@ -864,7 +864,7 @@ describe("saving and discarding", () => {
     act(() =>
       nav.render(<SectionNav active="assistant" errors={errors} onChange={(key) => picked.push(key)} />),
     );
-    const buttons = [...host.querySelectorAll<HTMLButtonElement>("[role=group] button")];
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>("[role=group] button[data-part]")];
     // The label, plus words read out for the part with something to fix.
     expect(buttons.map((button) => button.textContent)).toEqual([
       "Assistant",
@@ -893,6 +893,108 @@ describe("saving and discarding", () => {
     act(() => buttons[2].dispatchEvent(new MouseEvent("click", { bubbles: true })));
     expect(picked).toEqual(["policies"]);
     act(() => nav.unmount());
+  });
+});
+
+describe("moving between the parts of Settings", () => {
+  function bar(start: SectionKey) {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const nav = createRoot(host);
+    const state = { active: start, went: [] as SectionKey[] };
+    const draw = () =>
+      act(() =>
+        nav.render(
+          <>
+            <SectionNav active={state.active} errors={{}} onChange={go} />
+            <SectionSteps active={state.active} onChange={go} />
+          </>,
+        ),
+      );
+    const go = (key: SectionKey) => {
+      state.went.push(key);
+      state.active = key;
+      draw();
+    };
+    draw();
+    const arrows = () => [...host.querySelectorAll<HTMLButtonElement>(".shopi-nav .shopi-nav-arrow")];
+    return {
+      host,
+      state,
+      back: () => arrows()[0],
+      on: () => arrows()[1],
+      current: () => host.querySelector('.shopi-nav [aria-pressed="true"]')!.textContent,
+      step: (which: "back" | "on") => host.querySelector<HTMLButtonElement>(`.shopi-steps [data-step="${which}"]`),
+      press: (button: Element) => act(() => button.dispatchEvent(new MouseEvent("click", { bubbles: true }))),
+      key: (name: string) =>
+        act(() =>
+          host
+            .querySelector(".shopi-nav")!
+            .dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })),
+        ),
+      close: () => act(() => nav.unmount()),
+    };
+  }
+
+  it("has an arrow at each end of the bar, to the part before and the part after", () => {
+    const nav = bar("assistant");
+    // Nothing before the first part.
+    expect(nav.back().disabled).toBe(true);
+    expect(nav.on().getAttribute("aria-label")).toBe("On to Orders");
+    // The arrows sit at the two ends, around the parts.
+    const all = [...nav.host.querySelectorAll(".shopi-nav button")];
+    expect(all[0]).toBe(nav.back());
+    expect(all.at(-1)).toBe(nav.on());
+
+    nav.press(nav.on());
+    nav.press(nav.on());
+    expect(nav.current()).toBe("Policies");
+    expect(nav.back().getAttribute("aria-label")).toBe("Back to Orders");
+
+    nav.press(nav.on());
+    expect(nav.current()).toBe("Knowledge");
+    // Nothing after the last, and pressing it goes nowhere.
+    expect(nav.on().disabled).toBe(true);
+    nav.press(nav.on());
+    nav.press(nav.back());
+    expect(nav.state.went).toEqual(["orders", "policies", "knowledge", "policies"]);
+    nav.close();
+  });
+
+  it("moves with the left and right arrow keys, and keeps the focus on the current part", () => {
+    const nav = bar("orders");
+    nav.key("ArrowRight");
+    expect(nav.current()).toBe("Policies");
+    expect(document.activeElement!.textContent).toBe("Policies");
+    nav.key("ArrowLeft");
+    nav.key("ArrowLeft");
+    expect(nav.current()).toBe("Assistant");
+    // No further than the ends, and other keys are left alone.
+    nav.key("ArrowLeft");
+    nav.key("ArrowDown");
+    expect(nav.state.went).toEqual(["policies", "orders", "assistant"]);
+    nav.close();
+  });
+
+  it("names the part before and the part after at the foot of each part", () => {
+    const nav = bar("assistant");
+    expect(nav.step("back")).toBeNull();
+    expect(nav.step("on")!.textContent).toBe("NextOrders");
+
+    nav.press(nav.step("on")!);
+    expect(nav.current()).toBe("Orders");
+    expect(nav.step("back")!.textContent).toBe("BackAssistant");
+    expect(nav.step("on")!.textContent).toBe("NextPolicies");
+
+    nav.press(nav.step("on")!);
+    nav.press(nav.step("on")!);
+    expect(nav.current()).toBe("Knowledge");
+    expect(nav.step("on")).toBeNull();
+    nav.press(nav.step("back")!);
+    expect(nav.current()).toBe("Policies");
+    // None of them is a submit button: moving about never saves.
+    for (const button of nav.host.querySelectorAll("button")) expect(button.type).toBe("button");
+    nav.close();
   });
 });
 

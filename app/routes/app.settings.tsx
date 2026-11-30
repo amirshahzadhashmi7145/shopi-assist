@@ -39,7 +39,7 @@ import { toGraphqlFn } from "../assistant/shopify-clients.server";
 import { factsForPage, type StoreFactsView } from "../assistant/store-facts";
 import { syncStoreFactsForPage } from "../assistant/store-facts.server";
 import { PAGE_WIDTH, PageColumns } from "../components/PageColumns";
-import { SectionNav, SettingsFields } from "../components/settings/SettingsFields";
+import { SectionNav, SectionSteps, SettingsFields } from "../components/settings/SettingsFields";
 import { LivePreview } from "../components/settings/StorefrontPreview";
 import { useSettingsDraft } from "../components/settings/useSettingsDraft";
 import { factClients } from "../facts-clients.server";
@@ -225,6 +225,7 @@ function Workspace({
           draft={draft}
         />
       </form>
+      <SectionSteps active={section} onChange={onSection} />
     </PageColumns>
   );
 }

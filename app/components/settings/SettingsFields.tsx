@@ -21,6 +21,8 @@
  * Everything sits inside the page's own <form>. Parts and options that are
  * out of sight stay on the page, so what they hold is still saved.
  */
+import { useRef, type KeyboardEvent } from "react";
+
 import { DEFAULT_ASSISTANT_NAME } from "../../assistant/assistant-defaults";
 import {
   GREETING_PRESETS,
@@ -882,26 +884,26 @@ const NAV_CSS = `
 .shopi-nav {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 2px;
-  padding: 3px;
+  gap: 3px;
+  padding: 4px;
   border: 1px solid #e3e3e3;
-  border-radius: 10px;
+  border-radius: 12px;
   background: #ffffff;
   box-shadow: 0 1px 0 rgba(26, 26, 26, 0.07);
 }
 .shopi-nav-item {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   margin: 0;
-  padding: 6px 12px;
+  padding: 9px 16px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: #303030;
   font-family: Inter, -apple-system, BlinkMacSystemFont, "San Francisco", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  font-size: 13px;
-  font-weight: 550;
+  font-size: 14px;
+  font-weight: 600;
   line-height: 20px;
   cursor: pointer;
 }
@@ -922,16 +924,82 @@ const NAV_CSS = `
 .shopi-nav-item:focus-visible {
   outline: 2px solid #005bd3;
   outline-offset: 1px;
+}
+.shopi-nav-arrow {
+  padding: 9px 10px;
+}
+.shopi-nav-item:disabled {
+  color: #b5b5b5;
+  cursor: default;
+}
+.shopi-nav-item:disabled:hover {
+  background: transparent;
+}
+.shopi-steps {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.shopi-steps .shopi-nav-item {
+  min-width: 190px;
+  gap: 12px;
+  padding: 12px 18px;
+  border: 1px solid #e3e3e3;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 1px 0 rgba(26, 26, 26, 0.07);
+  font-size: 15px;
+  text-align: start;
+}
+.shopi-steps .shopi-nav-item[data-step="on"] {
+  justify-content: flex-end;
+  text-align: end;
+}
+.shopi-step-words {
+  display: flex;
+  flex-direction: column;
+}
+.shopi-step-way {
+  color: #616161;
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 16px;
+}
+.shopi-steps .shopi-nav-item:hover {
+  background: #f7f7f7;
 }`;
 
 const NAV_ICONS = {
   current: "M5 12.5l4.5 4.5L19 7.5",
   wrong: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 8v5M12 16.2v.1",
+  back: "M14.5 6l-6 6 6 6",
+  on: "M9.5 6l6 6-6 6",
 };
+
+function NavIcon({ name, size = 18 }: { name: keyof typeof NAV_ICONS; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d={NAV_ICONS[name]}
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** The parts on either side of one: what "back" and "on" lead to. */
+function neighbours(active: SectionKey) {
+  const at = SECTIONS.findIndex((section) => section.key === active);
+  return { back: SECTIONS[at - 1], on: SECTIONS[at + 1] };
+}
 
 /**
  * Moves between the parts. The current one is filled in, with a tick; the
- * parts with something to fix are marked in red.
+ * parts with something to fix are marked in red. An arrow at each end goes
+ * to the part before and the part after, and so do the arrow keys.
  */
 export function SectionNav({
   active,
@@ -943,10 +1011,38 @@ export function SectionNav({
   onChange: (section: SectionKey) => void;
 }) {
   const wrong = sectionsWithErrors(errors);
+  const { back, on } = neighbours(active);
+  const bar = useRef<HTMLDivElement>(null);
+  const withKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+    const next = event.key === "ArrowLeft" ? back : event.key === "ArrowRight" ? on : undefined;
+    if (!next) return;
+    event.preventDefault();
+    onChange(next.key);
+    // The focus follows, so the keys can be pressed again.
+    bar.current?.querySelector<HTMLButtonElement>(`[data-part="${next.key}"]`)?.focus();
+  };
   return (
     <div>
       <style>{NAV_CSS}</style>
-      <div className="shopi-nav" role="group" aria-label="Settings sections">
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the keys act on the buttons inside */}
+      <div
+        ref={bar}
+        className="shopi-nav"
+        role="group"
+        aria-label="Settings sections"
+        data-settings-nav
+        onKeyDown={withKeys}
+      >
+        <button
+          type="button"
+          className="shopi-nav-item shopi-nav-arrow"
+          aria-label={back ? `Back to ${back.label}` : "Back"}
+          title={back ? `Back to ${back.label}` : undefined}
+          disabled={!back}
+          onClick={() => back && onChange(back.key)}
+        >
+          <NavIcon name="back" size={20} />
+        </button>
         {SECTIONS.map((section) => {
           const current = section.key === active;
           const mark = wrong.includes(section.key) ? "wrong" : current ? "current" : undefined;
@@ -957,25 +1053,70 @@ export function SectionNav({
               className="shopi-nav-item"
               aria-pressed={current}
               data-mark={mark}
+              data-part={section.key}
               onClick={() => onChange(section.key)}
             >
-              {mark && (
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path
-                    d={NAV_ICONS[mark]}
-                    stroke="currentColor"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              )}
+              {mark && <NavIcon name={mark} />}
               {section.label}
               {mark === "wrong" && <span style={VISUALLY_HIDDEN}> (something to fix)</span>}
             </button>
           );
         })}
+        <button
+          type="button"
+          className="shopi-nav-item shopi-nav-arrow"
+          aria-label={on ? `On to ${on.label}` : "On"}
+          title={on ? `On to ${on.label}` : undefined}
+          disabled={!on}
+          onClick={() => on && onChange(on.key)}
+        >
+          <NavIcon name="on" size={20} />
+        </button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The same two steps at the foot of a part, named: having read down a part,
+ * the merchant goes on to the next without scrolling back up for the bar.
+ * The new part is shown from its top.
+ */
+export function SectionSteps({
+  active,
+  onChange,
+}: {
+  active: SectionKey;
+  onChange: (section: SectionKey) => void;
+}) {
+  const { back, on } = neighbours(active);
+  const go = (section: SectionKey) => {
+    onChange(section);
+    document.querySelector("[data-settings-nav]")?.scrollIntoView?.({ block: "center" });
+  };
+  return (
+    <div className="shopi-steps" role="group" aria-label="Other settings sections">
+      <style>{NAV_CSS}</style>
+      {back ? (
+        <button type="button" className="shopi-nav-item" data-step="back" onClick={() => go(back.key)}>
+          <NavIcon name="back" size={22} />
+          <span className="shopi-step-words">
+            <span className="shopi-step-way">Back</span>
+            {back.label}
+          </span>
+        </button>
+      ) : (
+        <span />
+      )}
+      {on && (
+        <button type="button" className="shopi-nav-item" data-step="on" onClick={() => go(on.key)}>
+          <span className="shopi-step-words">
+            <span className="shopi-step-way">Next</span>
+            {on.label}
+          </span>
+          <NavIcon name="on" size={22} />
+        </button>
+      )}
     </div>
   );
 }
