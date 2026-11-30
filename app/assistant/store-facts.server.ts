@@ -31,8 +31,6 @@ interface StorefrontFacts {
   shop: {
     description: string | null;
     shipsToCountries: string[] | null;
-    refundPolicy: { id: string } | null;
-    shippingPolicy: { id: string } | null;
   } | null;
   /** Asked with no country or language given, so this is the store's own. */
   localization: { language: { isoCode: string | null } | null } | null;
@@ -50,7 +48,7 @@ export interface FactsReached {
 }
 
 const ADMIN_KEYS = ["contactEmail", "currencyCode"] as const;
-const STOREFRONT_KEYS = ["description", "shipsTo", "policies", "language"] as const;
+const STOREFRONT_KEYS = ["description", "shipsTo", "language"] as const;
 
 /** The facts kept for a shop, or an error when the database cannot be read. */
 async function readStoredFacts(shop: string, db: PrismaClient): Promise<StoreFacts> {
@@ -129,10 +127,6 @@ export async function syncStoreFacts(
     const found = storefront.shop;
     next.description = found.description ?? undefined;
     next.shipsTo = found.shipsToCountries ?? [];
-    next.policies = {
-      refund: Boolean(found.refundPolicy),
-      shipping: Boolean(found.shippingPolicy),
-    };
     next.language = storefront.localization?.language?.isoCode ?? undefined;
   }
   if (reached.admin && reached.storefront) next.syncedAt = now.toISOString();

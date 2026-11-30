@@ -36,7 +36,7 @@ import {
 import { shippingForPage, type ShippingView } from "../assistant/shipping";
 import { loadShippingRates } from "../assistant/shipping.server";
 import { toGraphqlFn } from "../assistant/shopify-clients.server";
-import { factsForPage, type StoreFactsView } from "../assistant/store-facts";
+import type { StoreFacts } from "../assistant/store-facts";
 import { syncStoreFactsForPage } from "../assistant/store-facts.server";
 import { PAGE_WIDTH, PageColumns } from "../components/PageColumns";
 import { SectionNav, SectionSteps, SettingsFields } from "../components/settings/SettingsFields";
@@ -73,7 +73,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   return {
     shop,
     settings,
-    facts: factsForPage(synced.facts),
+    facts: synced.facts,
     shipping: shippingForPage(rates),
     section: isSectionKey(wanted) ? wanted : ("assistant" as SectionKey),
     llmReady: getLlmStatus().ready,
@@ -177,7 +177,7 @@ function Workspace({
 }: {
   shop: string;
   settings: AssistantSettings;
-  facts: StoreFactsView;
+  facts: StoreFacts;
   shipping: ShippingView;
   errors: SettingsErrors;
   failed: boolean;

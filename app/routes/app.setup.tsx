@@ -37,7 +37,7 @@ import {
 import { shippingForPage, type ShippingView } from "../assistant/shipping";
 import { loadShippingRates } from "../assistant/shipping.server";
 import { toGraphqlFn } from "../assistant/shopify-clients.server";
-import { factsForPage, type StoreFactsView } from "../assistant/store-facts";
+import type { StoreFacts } from "../assistant/store-facts";
 import { syncStoreFactsForPage } from "../assistant/store-facts.server";
 import { PAGE_WIDTH, PageColumns } from "../components/PageColumns";
 import { SettingsFields } from "../components/settings/SettingsFields";
@@ -85,7 +85,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     // eslint-disable-next-line no-undef
     apiKey: process.env.SHOPIFY_API_KEY || "",
     settings,
-    facts: factsForPage(synced.facts),
+    facts: synced.facts,
     shipping: shippingForPage(rates),
     progress: setupProgress(settings),
     completed: state.completed,
@@ -140,7 +140,7 @@ function StepForm({
   step: number;
   sections: readonly SectionKey[];
   settings: AssistantSettings;
-  facts: StoreFactsView;
+  facts: StoreFacts;
   shipping: ShippingView;
   errors: SettingsErrors;
   shop: string;

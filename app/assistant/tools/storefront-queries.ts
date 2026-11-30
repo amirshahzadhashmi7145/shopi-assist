@@ -323,8 +323,6 @@ export const STORE_FACTS_QUERY = `#graphql
     shop {
       description
       shipsToCountries
-      refundPolicy { id }
-      shippingPolicy { id }
     }
     localization {
       language { isoCode }

@@ -36,7 +36,6 @@ import {
 import {
   NO_FACTS,
   cleanStoreFacts,
-  factsForPage,
   paymentNames,
   readStoreFacts,
   type StoreFacts,
@@ -93,8 +92,6 @@ const storefrontAnswer = (overrides: Record<string, unknown> = {}, language: str
   shop: {
     description: "Small-batch snowboards, built in Canada.",
     shipsToCountries: ["US", "CA"],
-    refundPolicy: { id: "gid://shopify/ShopPolicy/1" },
-    shippingPolicy: null,
     ...overrides,
   },
   localization: { language: { isoCode: language } },
@@ -106,7 +103,6 @@ const FACTS: StoreFacts = {
   language: "EN",
   contactEmail: "hello@alpine.example",
   shipsTo: ["US", "CA"],
-  policies: { refund: true, shipping: false },
 };
 const storeFacts = (shop: string, facts: StoreFacts) =>
   db.shopSettings.upsert({
@@ -597,6 +593,7 @@ describe("what Shopify says about the store", () => {
         language: "arabic",
         contactEmail: "not an address",
         shipsTo: ["CA", "us", "CA", 7, "USA"],
+        // Once kept to say on the page which policies are published: dropped.
         policies: { refund: true, shipping: "yes", privacy: true, terms: true },
         // Once kept here, now read live each time: a stored copy is dropped.
         processingDays: 2,
@@ -612,7 +609,6 @@ describe("what Shopify says about the store", () => {
       syncedAt: "2026-11-26T10:00:00.000Z",
       description: "x".repeat(400),
       shipsTo: ["CA"],
-      policies: { refund: true, shipping: false },
     });
     for (const nothing of [null, "facts", [], 5]) expect(cleanStoreFacts(nothing)).toEqual(NO_FACTS);
     expect(readStoreFacts("{not json")).toEqual(NO_FACTS);
@@ -833,10 +829,19 @@ describe("what Shopify says about the store", () => {
     await syncStoreFacts(SHOP_A, { admin, storefront }, { db });
     const asked = [...admin.calls, ...storefront.calls].map((call) => call.query).join("\n");
     // Facts once read only to be listed in a panel are not read at all now.
-    for (const gone of ["productsCount", "gift_card", "paymentSettings", "privacyPolicy", "termsOfService", "name"]) {
+    for (const gone of [
+      "productsCount",
+      "gift_card",
+      "paymentSettings",
+      "privacyPolicy",
+      "termsOfService",
+      "refundPolicy",
+      "shippingPolicy",
+      "name",
+    ]) {
       expect(asked).not.toMatch(new RegExp(`\\b${gone}\\b`));
     }
-    for (const kept of ["contactEmail", "currencyCode", "description", "shipsToCountries", "refundPolicy", "shippingPolicy", "language"]) {
+    for (const kept of ["contactEmail", "currencyCode", "description", "shipsToCountries", "language"]) {
       expect(asked).toContain(kept);
     }
     // The store's own language: asked with no country or language given.
@@ -1015,7 +1020,7 @@ describe("the settings pages on the server", () => {
         show: SECTIONS.map((section) => section.key),
         active: "policies",
         settings: DEFAULT_SETTINGS,
-        facts: factsForPage(FACTS),
+        facts: FACTS,
         // A store that keeps its shipping in zones and has not yet approved the
         // permission to read its rates: Shopify's list of countries is shown.
         shipping: shippingForPage({ ...NO_SHIPPING_RATES, state: "no_access", model: "profiles" }),
@@ -1039,8 +1044,8 @@ describe("the settings pages on the server", () => {
       'data-section="policies"',
       'data-section="knowledge" hidden=""',
     ]);
-    // What Shopify said is on the page as it was read, countries named by the server.
-    expect(markup).toContain("Delivers to 2 countries: Canada and United States.");
+    // What Shopify said is not reported on the page; the question it answers is hidden.
+    expect(markup).not.toContain("Delivers to");
     // The fields worked out from several controls carry the saved values.
     expect(markup).toContain('name="topics" value="{}"');
     expect(markup).toContain(`name="greeting" value="${DEFAULT_SETTINGS.greeting}"`);

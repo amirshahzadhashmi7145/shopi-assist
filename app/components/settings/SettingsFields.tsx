@@ -45,7 +45,7 @@ import {
 } from "../../assistant/setting-options";
 import type { AssistantSettings, SettingsErrors } from "../../assistant/settings.server";
 import type { ShippingView } from "../../assistant/shipping";
-import type { StoreFactsView } from "../../assistant/store-facts";
+import type { StoreFacts } from "../../assistant/store-facts";
 import {
   ACCENT_PRESETS,
   WIDGET_POSITIONS,
@@ -68,7 +68,7 @@ interface SectionProps {
   /** The saved settings: what every control starts from. */
   settings: AssistantSettings;
   /** What Shopify says about the store. */
-  facts: StoreFactsView;
+  facts: StoreFacts;
   /** The store's shipping zones and rates, as Shopify had them when the page was opened. */
   shipping: ShippingView;
   errors: SettingsErrors;
@@ -90,13 +90,6 @@ const orderFormOptions = (field: OrderFormField) =>
   (ORDER_FORM_CHOICES[field] as readonly string[]).map(
     (value) => [value, (ORDER_FORM_LABELS[field] as Record<string, string>)[value]] as const,
   );
-
-/** "A", "A and B", "A, B and 3 more". */
-function listed(names: string[], show = 3): string {
-  if (names.length <= 1) return names.join("");
-  if (names.length <= show) return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-  return `${names.slice(0, show).join(", ")} and ${names.length - show} more`;
-}
 
 // ---------------------------------------------------------------------------
 // Assistant
@@ -328,160 +321,25 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
 // Policies
 // ---------------------------------------------------------------------------
 
-function PolicyLine({
-  name,
-  published,
-  shop,
-}: {
-  name: string;
-  published: boolean | undefined;
-  shop: string;
-}) {
-  if (published === undefined) {
-    return (
-      <SyncedLine
-        label={name}
-        value="Shopify couldn't be reached to check. Your picks below still apply."
-        state="unknown"
-      />
-    );
-  }
-  if (published) {
-    return (
-      <SyncedLine
-        label={name}
-        value="Published in Shopify. The assistant reads it for anything you leave on Not set."
-        state="synced"
-      />
-    );
-  }
-  return (
-    <SyncedLine
-      label={name}
-      value="Not published in Shopify yet. The assistant answers from what is set below."
-      state="missing"
-    >
-      <s-link href={adminUrl(shop, "settings/legal")} target="_top">
-        Add it in Shopify
-      </s-link>
-    </SyncedLine>
-  );
-}
-
-/** The store's shipping rates as Shopify has them, or why they could not be read. */
-function ShippingRatesLine({ shipping, shop }: { shipping: ShippingView; shop: string }) {
-  const settingsLink = (label: string) => (
-    <s-link href={adminUrl(shop, "settings/shipping")} target="_top">
-      {label}
-    </s-link>
-  );
-
-  if (shipping.state === "no_access") {
-    return (
-      <SyncedLine
-        label="Shipping rates"
-        value="The assistant can quote your real rates once you approve the app's updated permission. Shopify asks for it the next time you open the app from your admin. Until then it uses your pick below."
-        state="blocked"
-      />
-    );
-  }
-  if (shipping.state === "unreachable") {
-    return (
-      <SyncedLine
-        label="Shipping rates"
-        value="Shopify couldn't be reached to read them just now. Your pick below is used meanwhile."
-        state="unknown"
-      />
-    );
-  }
-  if (shipping.zones.length === 0) {
-    // "None" only when everything was read. With more than could be read, or
-    // rates that some products or an app keep apart, there are rates: just
-    // none that could be read as the rate for every order.
-    if (shipping.truncated || shipping.otherProfiles) {
-      return (
-        <SyncedLine
-          label="Shipping rates"
-          value="Your shipping settings in Shopify couldn't be read as rates for every order: some products or an app have rates of their own, or there was more than could be read. The assistant tells customers the checkout shows the options, and uses your picks below where Shopify gives no answer."
-          state="unknown"
-        />
-      );
-    }
-    return (
-      <SyncedLine
-        label="Shipping rates"
-        value="No shipping zones or rates are set up in Shopify yet. Until there are, the assistant has none to quote and tells customers the checkout shows what is available. Your picks below are its answer only if Shopify can't be read."
-        state="missing"
-      >
-        {settingsLink("Set up shipping in Shopify")}
-      </SyncedLine>
-    );
-  }
-  // A store keeps its rates with its markets, or in the zones of its shipping profiles.
-  const units = shipping.model === "markets" ? "markets" : "zones";
-  return (
-    <s-stack direction="block" gap="small">
-      <SyncedLine
-        label="Shipping rates"
-        value={`Read from your ${shipping.model === "markets" ? "markets" : "shipping zones"} in Shopify each time a customer asks, so the assistant always quotes your current rates.`}
-        state="live"
-      />
-      {shipping.zones.map((zone, index) => (
-        <s-box key={index} padding="small" background="subdued" borderRadius="base">
-          <s-stack direction="block" gap="small-500">
-            <s-text type="strong">{zone.where}</s-text>
-            {zone.rates.map((rate, rateIndex) => (
-              <s-text key={rateIndex} color="subdued">
-                {rate}
-              </s-text>
-            ))}
-          </s-stack>
-        </s-box>
-      ))}
-      {shipping.truncated ? (
-        // Shopify has more than were read, so no count would be right.
-        <s-text color="subdued">Your store has more {units} in Shopify than are listed here.</s-text>
-      ) : (
-        shipping.more > 0 && (
-          <s-text color="subdued">
-            And {shipping.more} more {shipping.more === 1 ? units.slice(0, -1) : units} in Shopify.
-          </s-text>
-        )
-      )}
-      {shipping.otherProfiles && (
-        <s-text color="subdued">
-          Some products have shipping rates of their own. The checkout shows those.
-        </s-text>
-      )}
-      {settingsLink("Change them in Shopify")}
-    </s-stack>
-  );
-}
-
-function PoliciesSection({ settings, facts, shipping, errors, shop, draft }: SectionProps) {
+function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionProps) {
   const { values, ui } = draft.state;
   const noReturns = values.returnWindow === "none";
   const takesAmount = SHIPPING_FEES_WITH_AMOUNT.includes(values.shippingFee);
 
+  // Shopify's own answers are not shown here, and a question it answers is
+  // not asked: a pick appears only for what Shopify does not say.
+  const liveRates = shipping.state === "live" && shipping.rates;
   // Where the store delivers: its own delivery settings when they could be
   // read. Without them Shopify still lists the countries with a shipping
   // zone, which is right only for a store that keeps its shipping in zones:
   // on one that has moved to markets, that list is left behind.
-  const liveRates = shipping.state === "live" && shipping.zones.length > 0;
-  const fromZones = !liveRates && shipping.model === "profiles" && facts.shipsTo !== undefined;
-  const countries = liveRates ? shipping.countries : fromZones ? facts.countries : [];
-  const everywhereElse = liveRates && shipping.restOfWorld;
-  const knowsCountries = liveRates || fromZones;
-  // More zones than were read: the countries found are some of them, not all.
-  const atLeast = liveRates && shipping.truncated ? "at least " : "";
-  // Shopify was read, and everything it holds was: what it lists is the whole answer.
-  const readInFull = shipping.state === "live" && !shipping.truncated && !shipping.otherProfiles;
+  const fromZones = !liveRates && shipping.model === "profiles" && Boolean(facts.shipsTo?.length);
+  const knowsWhere = liveRates ? shipping.delivers : fromZones;
 
   return (
     <>
       <s-section heading="Returns">
         <s-stack direction="block" gap="base">
-          <PolicyLine name="Refund policy" published={facts.policies?.refund} shop={shop} />
           <Columns>
             <Pick
               name="returnWindow"
@@ -557,63 +415,16 @@ function PoliciesSection({ settings, facts, shipping, errors, shop, draft }: Sec
 
       <s-section heading="Shipping">
         <s-stack direction="block" gap="base">
-          <PolicyLine name="Shipping policy" published={facts.policies?.shipping} shop={shop} />
-          {knowsCountries &&
-            (countries.length || everywhereElse ? (
-              <SyncedLine
-                label="Shipping regions"
-                value={
-                  everywhereElse
-                    ? countries.length
-                      ? `Delivers to ${atLeast}${countries.length} named ${countries.length === 1 ? "country" : "countries"} (${listed(countries)}) and the rest of the world.`
-                      : "Delivers worldwide: one zone covers every country."
-                    : countries.length === 1 && !atLeast
-                      ? `Delivers to ${countries[0]}.`
-                      : `Delivers to ${atLeast}${countries.length} ${countries.length === 1 ? "country" : "countries"}: ${listed(countries)}.`
-                }
-                state={liveRates ? "live" : "synced"}
-              />
-            ) : (
-              <SyncedLine
-                label="Shipping regions"
-                value={
-                  !liveRates
-                    ? "No shipping zones found in Shopify."
-                    : readInFull
-                      ? "No country has a delivery option set in Shopify yet."
-                      : "No country with a delivery option was found, but your shipping settings in Shopify couldn't be read in full."
-                }
-                state={liveRates && !readInFull ? "unknown" : "missing"}
-              >
-                <s-link href={adminUrl(shop, "settings/shipping")} target="_top">
-                  Set up shipping in Shopify
-                </s-link>
-              </SyncedLine>
-            ))}
           {/* Asked only when Shopify has no list to give: its own says it better. */}
-          <Reveal open={countries.length === 0 && !everywhereElse}>
+          <Reveal open={!knowsWhere}>
             <Pick
               name="shipsTo"
-              label={fromZones ? "Where you ship, until then" : "Shipping regions"}
-              details={
-                readInFull
-                  ? // Shopify was read: it is the pick that has no say, not Shopify.
-                    "Shopify lists no country you deliver to yet. This pick is the assistant's answer only if Shopify can't be read."
-                  : shipping.state === "live"
-                    ? "The countries you deliver to couldn't be read from Shopify in full, so this pick is used where they can't be."
-                    : fromZones
-                      ? "Used until your shipping zones in Shopify list some countries."
-                      : "Shopify couldn't be read for the countries you deliver to, so pick here."
-              }
+              label="Shipping regions"
               value={settings.shipsTo}
               options={policyOptions("shipsTo")}
               error={errors.shipsTo}
             />
           </Reveal>
-          <ShippingRatesLine shipping={shipping} shop={shop} />
-          {shipping.processing && (
-            <SyncedLine label="Order processing time" value={shipping.processing} state="live" />
-          )}
           <Columns>
             {/* Asked only where the store has not set it in Shopify. */}
             <Reveal open={!shipping.processing}>
@@ -630,9 +441,6 @@ function PoliciesSection({ settings, facts, shipping, errors, shop, draft }: Sec
               <Pick
                 name="deliveryTime"
                 label="Delivery time"
-                {...(liveRates
-                  ? { details: "Used for rates that have no delivery time set in Shopify." }
-                  : {})}
                 value={settings.deliveryTime}
                 options={policyOptions("deliveryTime")}
                 error={errors.deliveryTime}
@@ -673,7 +481,7 @@ function PoliciesSection({ settings, facts, shipping, errors, shop, draft }: Sec
               label={liveRates ? "Your note on shipping (backup only)" : "Your note on shipping"}
               details={
                 liveRates
-                  ? "Not used while your shipping settings are read live from Shopify: a typed note can fall behind them. It is the assistant's answer only if Shopify can't be read. Leave empty to remove it. For anything Shopify doesn't hold, such as cut-off times, use custom instructions under Knowledge."
+                  ? "Used only if Shopify can't be read. Leave empty to remove it."
                   : "Added to your picks above. Leave empty to remove it."
               }
               rows={3}

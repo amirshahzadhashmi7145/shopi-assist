@@ -204,18 +204,14 @@ export function Columns({
 }
 
 /**
- * synced: Shopify has it. live: Shopify has it and it is read again every
- * time it is used. missing: Shopify has none and the store would do well to
- * add it. blocked: Shopify will not say until the merchant approves a
- * permission. unknown: Shopify could not be asked.
+ * synced: Shopify has it. missing: Shopify has none and the store would do
+ * well to add it. unknown: Shopify could not be asked.
  */
-export type SyncState = "synced" | "live" | "missing" | "blocked" | "unknown";
+export type SyncState = "synced" | "missing" | "unknown";
 
 const SYNC_BADGE: Record<SyncState, { tone: "success" | "warning" | "neutral"; text: string }> = {
   synced: { tone: "success", text: "Synced from Shopify" },
-  live: { tone: "success", text: "Live from Shopify" },
   missing: { tone: "warning", text: "Not set in Shopify" },
-  blocked: { tone: "warning", text: "Needs your approval" },
   unknown: { tone: "neutral", text: "Couldn't check" },
 };
 
@@ -246,7 +242,7 @@ export function SyncedLine({
       </s-stack>
       <s-badge
         tone={tone}
-        {...(state === "synced" || state === "live" ? { icon: "check" as const } : {})}
+        {...(state === "synced" ? { icon: "check" as const } : {})}
       >
         {text}
       </s-badge>

@@ -773,48 +773,20 @@ export function zoneCountryName(zone: ShippingZone, code: string): string {
 export interface ShippingView {
   state: ShippingRates["state"];
   model?: ShippingRates["model"];
-  /** The first few zones: where each delivers and what it charges. */
-  zones: Array<{ where: string; rates: string[] }>;
-  /** Zones that were read beyond those shown. */
-  more: number;
-  /** Shopify has more zones still than were read, so every count here is a floor. */
-  truncated: boolean;
-  /** Countries delivered to, by name, alphabetical. */
-  countries: string[];
-  /** A zone takes every country not named. */
-  restOfWorld: boolean;
-  otherProfiles: boolean;
-  /** How soon orders are handed to the carrier, in words. Empty when Shopify does not say. */
-  processing: string;
+  /** Shopify gave zones or markets to read rates from. */
+  rates: boolean;
+  /** Some country, or the rest of the world, has a delivery option in Shopify. */
+  delivers: boolean;
+  /** Shopify says how soon orders are handed to the carrier. */
+  processing: boolean;
   /** Every rate the store has carries its own delivery time, so no other answer is needed for it. */
   deliveryTimes: boolean;
 }
 
-const SHOWN_ZONES = 6;
-const NAMED_IN_ZONE = 4;
-
-function whereText(zone: ShippingZone): string {
-  const names = zone.countries
-    .map((code) => zoneCountryName(zone, code))
-    .sort((a, b) => a.localeCompare(b));
-  const listed =
-    names.length <= NAMED_IN_ZONE
-      ? names.join(", ")
-      : `${names.slice(0, NAMED_IN_ZONE).join(", ")} and ${names.length - NAMED_IN_ZONE} more`;
-  if (!zone.restOfWorld) return listed;
-  return listed ? `${listed}, and the rest of the world` : "Rest of the world";
-}
-
-function zoneRatesText(zone: ShippingZone): string[] {
-  if (!zone.rates.length) {
-    return [zone.more ? "Delivery options are shown at checkout" : "No delivery options set"];
-  }
-  return [...zone.rates.map(rateText), ...(zone.more ? ["More options are shown at checkout"] : [])];
-}
-
 /**
- * Worked out where the page's data is prepared (the server), because a
- * server and a browser do not always agree on a country's name.
+ * What the Settings page needs of the store's shipping in Shopify: not what
+ * it says, which the page does not show, but which questions it answers, so
+ * the page asks only the others.
  */
 export function shippingForPage(rates: ShippingRates): ShippingView {
   const delivering = rates.zones.filter(zoneDelivers);
@@ -822,21 +794,9 @@ export function shippingForPage(rates: ShippingRates): ShippingView {
   return {
     state: rates.state,
     ...(rates.model ? { model: rates.model } : {}),
-    zones: rates.zones.slice(0, SHOWN_ZONES).map((zone) => ({
-      where: whereText(zone),
-      rates: zoneRatesText(zone),
-    })),
-    more: Math.max(0, rates.zones.length - SHOWN_ZONES),
-    truncated: rates.truncated,
-    countries: deliveredCountries(rates)
-      .map(countryName)
-      .sort((a, b) => a.localeCompare(b)),
-    restOfWorld: delivering.some((zone) => zone.restOfWorld),
-    otherProfiles: rates.otherProfiles,
-    processing:
-      rates.processingDays === undefined
-        ? ""
-        : `Orders are handed to the carrier ${processingText(rates.processingDays)}.`,
+    rates: rates.zones.length > 0,
+    delivers: deliveredCountries(rates).length > 0 || delivering.some((zone) => zone.restOfWorld),
+    processing: rates.processingDays !== undefined,
     deliveryTimes:
       !rates.truncated &&
       quoted.length > 0 &&

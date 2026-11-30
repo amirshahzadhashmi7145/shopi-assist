@@ -1,8 +1,7 @@
 /**
  * What the app learned about a store from Shopify itself, so the merchant
  * does not have to type it: its description, its contact address, its
- * currency, its language, where it ships and whether its refund and shipping
- * policies are published.
+ * currency, its language and where it ships.
  *
  * Only what something uses is kept. Each fact either stands in Settings
  * where a question would otherwise be asked, or is told to the assistant.
@@ -45,8 +44,6 @@ export interface StoreFacts {
    * shown only where the store is known to be on profiles.
    */
   shipsTo?: string[];
-  /** Whether the store has published each of the two policies Settings has picks for. */
-  policies?: { refund: boolean; shipping: boolean };
 }
 
 export const NO_FACTS: StoreFacts = { syncedAt: null };
@@ -101,13 +98,6 @@ export function cleanStoreFacts(input: unknown): StoreFacts {
   const shipsTo = codes(raw.shipsTo, /^[A-Z]{2}$/, 300);
   if (shipsTo) facts.shipsTo = shipsTo;
 
-  if (raw.policies && typeof raw.policies === "object") {
-    const policies = raw.policies as Record<string, unknown>;
-    facts.policies = {
-      refund: policies.refund === true,
-      shipping: policies.shipping === true,
-    };
-  }
   return facts;
 }
 
@@ -187,22 +177,3 @@ export function countryName(code: string): string {
   }
 }
 
-/** The countries by name, in alphabetical order. */
-export function shipsToNames(facts: StoreFacts): string[] {
-  return (facts.shipsTo ?? []).map(countryName).sort((a, b) => a.localeCompare(b));
-}
-
-/**
- * The facts as an admin page shows them: with the countries already named.
- * A server and a browser do not always agree on a country's name, so the
- * names are worked out once, where the page's data is prepared, and the page
- * shows them as given.
- */
-export interface StoreFactsView extends StoreFacts {
-  /** Names for `shipsTo`, alphabetical. Empty when unknown or none. */
-  countries: string[];
-}
-
-export function factsForPage(facts: StoreFacts): StoreFactsView {
-  return { ...facts, countries: shipsToNames(facts) };
-}

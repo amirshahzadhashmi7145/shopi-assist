@@ -534,7 +534,6 @@ describe("reading a store's markets", () => {
       countries: ["CA"],
       parts: { CA: ["Ontario", "Quebec"] },
     });
-    expect(shippingForPage(read).zones[0].where).toBe("Canada (Ontario, Quebec only)");
 
     // What a market nested inside takes is no longer the outer one's: one
     // province of several, or every province where it takes the whole country.
@@ -780,78 +779,41 @@ describe("asking Shopify for the rates", () => {
   });
 });
 
-describe("the rates on the Settings page", () => {
-  it("puts the rates into words", () => {
+describe("what the Settings page is told about the store's shipping", () => {
+  it("says which questions Shopify answers, not what the answers are", () => {
     const rates = profileRates({ otherProfiles: true });
-    const view = shippingForPage(rates);
-    expect(view).toMatchObject({
+    expect(shippingForPage(rates)).toEqual({
       state: "live",
       model: "profiles",
-      countries: ["Canada", "United States"],
-      restOfWorld: true,
-      otherProfiles: true,
-      more: 0,
-      truncated: false,
-      processing: "",
+      rates: true,
+      delivers: true,
+      processing: false,
       deliveryTimes: false,
     });
-    expect(shippingForPage({ ...rates, processingDays: 0 }).processing).toBe(
-      "Orders are handed to the carrier the same business day.",
-    );
-    expect(view.zones).toEqual([
-      {
-        where: "Canada, United States",
-        rates: [
-          "Standard: 10.00 CAD (orders up to 99.99 CAD)",
-          "Free shipping: free (orders of 100.00 CAD or more)",
-          "Heavy items: 25.00 CAD (orders weighing 20 kg or more)",
-        ],
-      },
-      { where: "Rest of the world", rates: ["Worldwide express: calculated at checkout by DHL Express"] },
-    ]);
+    expect(shippingForPage({ ...rates, processingDays: 0 }).processing).toBe(true);
 
-    const many = shippingForPage({
+    // Zones with nothing to deliver with: there are zones, and nowhere is delivered to.
+    const empty = shippingForPage({
       ...rates,
-      truncated: true,
-      zones: Array.from({ length: 9 }, (_, index) => ({
-        name: `Zone ${index}`,
-        countries: ["CA", "US", "MX", "GB", "FR", "DE"],
-        restOfWorld: index === 0,
-        rates: [],
-        ...(index === 2 ? { more: true } : {}),
-      })),
+      zones: [{ name: "Zone", countries: ["CA", "US"], restOfWorld: false, rates: [] }],
     });
-    expect(many.zones).toHaveLength(6);
-    // Three more were read. That Shopify has more still is said apart, not added to the count.
-    expect(many.more).toBe(3);
-    expect(many.truncated).toBe(true);
-    expect(many.zones[0].where).toBe("Canada, France, Germany, Mexico and 2 more, and the rest of the world");
-    expect(many.zones[1].rates).toEqual(["No delivery options set"]);
-    expect(many.zones[2].rates).toEqual(["Delivery options are shown at checkout"]);
+    expect(empty).toMatchObject({ rates: true, delivers: false });
+    // Nothing read at all.
+    expect(shippingForPage({ ...rates, zones: [] })).toMatchObject({ rates: false, delivers: false });
   });
 
-  it("shows a store's markets, and counts only the countries that are delivered to", () => {
+  it("counts a market only when it delivers", () => {
     const off = market("Mexico", [inCountry("MX")], shipping([], { isEnabled: false }));
-    const view = shippingForPage(marketRates(markets([CANADA, UNITED_STATES, off]), { processingDays: 1 }));
-    expect(view).toMatchObject({
+    expect(shippingForPage(marketRates(markets([CANADA, UNITED_STATES, off]), { processingDays: 1 }))).toEqual({
+      state: "live",
       model: "markets",
-      countries: ["Canada", "United States"],
-      restOfWorld: false,
-      processing: "Orders are handed to the carrier within 1 business day.",
+      rates: true,
+      delivers: true,
+      processing: true,
       // Canada's rate has no delivery time of its own, so the store's own answer is still needed.
       deliveryTimes: false,
     });
-    expect(view.zones).toEqual([
-      { where: "Canada", rates: ["International Shipping: 30.00 USD"] },
-      {
-        where: "United States",
-        rates: [
-          "Standard: 8.00 USD, free on orders of 70.00 USD or more (3 to 5 business days)",
-          "Express: 15.00 USD (1 to 2 business days)",
-        ],
-      },
-      { where: "Mexico", rates: ["No delivery options set"] },
-    ]);
+    expect(shippingForPage(marketRates(markets([off])))).toMatchObject({ rates: true, delivers: false });
     // Every rate says how long it takes: nothing left to ask the merchant...
     expect(shippingForPage(marketRates(markets([UNITED_STATES]))).deliveryTimes).toBe(true);
     // ...unless there are markets that were not read, whose rates may not.

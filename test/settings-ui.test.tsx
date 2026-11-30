@@ -10,7 +10,7 @@ import {
   shippingForPage,
   type ShippingRates,
 } from "../app/assistant/shipping";
-import { factsForPage, type StoreFacts } from "../app/assistant/store-facts";
+import type { StoreFacts } from "../app/assistant/store-facts";
 import { ACCENT_PRESETS, DEFAULT_ACCENT, readableOn } from "../app/assistant/widget-look";
 import { SectionNav, SectionSteps, SettingsFields } from "../app/components/settings/SettingsFields";
 import { PreviewWindow, TryAsking } from "../app/components/settings/StorefrontPreview";
@@ -64,7 +64,6 @@ const FACTS: StoreFacts = {
   currencyCode: "CAD",
   contactEmail: "hello@alpine.example",
   shipsTo: ["US", "CA"],
-  policies: { refund: true, shipping: false },
 };
 
 /** A store on shipping zones whose rates could not be read: Shopify still lists its countries. */
@@ -140,7 +139,7 @@ function Page({
         show={show}
         active={active}
         settings={settings}
-        facts={factsForPage(facts)}
+        facts={facts}
         shipping={shippingForPage(shipping)}
         errors={errors}
         shop="alpine.myshopify.com"
@@ -584,15 +583,47 @@ describe("a text box appears only for Custom, or when asked for", () => {
   });
 });
 
-describe("what Shopify already knows is shown, not asked", () => {
+describe("what Shopify already answers is not asked, and not reported either", () => {
+  const cleanUp = () => {
+    act(() => root?.unmount());
+    document.body.replaceChildren();
+  };
+  /** The Returns and Shipping sections: everything the Policies part shows. */
+  const policies = (page: ReturnType<typeof open>) => page.find('[data-section="policies"]')!;
+
+  it("shows no status from Shopify in the Policies part: no line, no badge, no list of rates, no link", () => {
+    const stores: Array<Parameters<typeof open>[0]> = [
+      {},
+      { shipping: LIVE_RATES },
+      { shipping: { ...LIVE_RATES, processingDays: 1, truncated: true, otherProfiles: true } },
+      { shipping: ZONES_UNREAD },
+      { shipping: { ...NO_SHIPPING_RATES, state: "live" }, facts: { ...FACTS, shipsTo: [] } },
+      { shipping: { ...NO_SHIPPING_RATES, state: "unreachable" } },
+      { facts: { syncedAt: null } },
+    ];
+    for (const store of stores) {
+      const part = policies(open(store));
+      expect(part.querySelector("s-badge")).toBeNull();
+      expect(part.querySelector("s-link")).toBeNull();
+      expect(part.textContent).not.toMatch(
+        /from Shopify|in Shopify|Delivers to|Standard:|handed to the carrier|couldn't|approval/i,
+      );
+      // Every section still has something to set.
+      for (const section of part.querySelectorAll("s-section")) {
+        expect(section.querySelector("s-select, s-checkbox, s-text-area, s-button")).not.toBeNull();
+      }
+      cleanUp();
+    }
+  });
+
   it("does not ask where the store ships when Shopify has said", () => {
     const page = open({ shipping: ZONES_UNREAD });
     expect(page.isShown("shipsTo")).toBe(false);
-    expect(page.host.textContent).toContain("Delivers to 2 countries: Canada and United States.");
-    expect(page.host.textContent).toContain("Synced from Shopify");
+    // Kept in the form, so a pick saved earlier is not lost.
+    expect(page.field("shipsTo").closest("form")).not.toBeNull();
   });
 
-  it("does not show Shopify's list of shipping zones for a store that no longer ships by them", () => {
+  it("does not go by Shopify's list of shipping zones for a store that no longer ships by them", () => {
     // On a store that has moved its shipping to markets that list is left
     // behind: it would name countries the store's real settings do not.
     for (const shipping of [
@@ -601,49 +632,25 @@ describe("what Shopify already knows is shown, not asked", () => {
       NO_SHIPPING_RATES,
     ]) {
       const page = open({ shipping });
-      expect(page.host.textContent).not.toContain("Delivers to");
       expect(page.isShown("shipsTo")).toBe(true);
       expect(page.field("shipsTo").getAttribute("label")).toBe("Shipping regions");
-      act(() => root?.unmount());
-      document.body.replaceChildren();
+      cleanUp();
     }
   });
 
-  it("asks instead when Shopify could not be reached, and says so", () => {
-    const page = open({ facts: { syncedAt: null } });
-    expect(page.isShown("shipsTo")).toBe(true);
-    expect(page.host.textContent).toContain("Couldn't check");
-    expect(page.host.textContent).not.toContain("Synced from Shopify");
+  it("asks where the store ships when Shopify could not be reached, or lists no countries", () => {
+    expect(open({ facts: { syncedAt: null } }).isShown("shipsTo")).toBe(true);
+    cleanUp();
+
+    const none = open({ facts: { ...FACTS, shipsTo: [] }, shipping: ZONES_UNREAD });
+    expect(none.isShown("shipsTo")).toBe(true);
+    // One plain pick, whatever the reason it is asked.
+    expect(none.field("shipsTo").getAttribute("label")).toBe("Shipping regions");
+    expect(none.field("shipsTo").hasAttribute("details")).toBe(false);
   });
 
-  it("asks as well when Shopify lists no shipping countries at all", () => {
-    const page = open({ facts: { ...FACTS, shipsTo: [] }, shipping: ZONES_UNREAD });
-    expect(page.isShown("shipsTo")).toBe(true);
-    expect(page.host.textContent).toContain("No shipping zones found in Shopify.");
-    expect(page.field("shipsTo").getAttribute("label")).toBe("Where you ship, until then");
-  });
-
-  it("points to Shopify for what the store has not set up there", () => {
-    const page = open();
-    const links = [...page.host.querySelectorAll("s-link")].filter(page.shown);
-    // The shipping policy is not published; the refund policy is.
-    expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "https://alpine.myshopify.com/admin/settings/legal",
-    ]);
-    expect(links[0].getAttribute("target")).toBe("_top");
-  });
-
-  it("shows the store's real shipping rates, live, and asks nothing about shipping cost or area", () => {
+  it("asks nothing about shipping cost or area while the store's real rates are read live", () => {
     const page = open({ shipping: LIVE_RATES });
-    const text = page.host.textContent ?? "";
-    expect(text).toContain("Live from Shopify");
-    expect(text).toContain("Canada, United States");
-    expect(text).toContain("Standard: 10.00 CAD (orders up to 99.99 CAD)");
-    expect(text).toContain("Free shipping: free (orders of 100.00 CAD or more)");
-    expect(text).toContain("Rest of the world");
-    expect(text).toContain("DHL Express: calculated at checkout by DHL");
-    expect(text).toContain("Delivers to 2 named countries (Canada and United States) and the rest of the world.");
-
     // Shopify has answered, so the merchant's own picks for these are not shown...
     for (const name of ["shippingFee", "shippingAmount", "shipsTo"]) {
       expect(page.isShown(name)).toBe(false);
@@ -663,19 +670,17 @@ describe("what Shopify already knows is shown, not asked", () => {
     expect(live.isShown("shippingInfo")).toBe(true);
     expect(given(live.field("shippingInfo")).defaultValue).toBe("We ship to Canada and Mexico too.");
     expect(live.field("shippingInfo").getAttribute("label")).toBe("Your note on shipping (backup only)");
-    expect(live.field("shippingInfo").getAttribute("details")).toContain(
-      "Not used while your shipping settings are read live from Shopify",
+    expect(live.field("shippingInfo").getAttribute("details")).toBe(
+      "Used only if Shopify can't be read. Leave empty to remove it.",
     );
 
-    act(() => root?.unmount());
-    document.body.replaceChildren();
+    cleanUp();
     const fallback = open({ settings: written });
     expect(fallback.isShown("shippingInfo")).toBe(true);
     expect(fallback.field("shippingInfo").getAttribute("label")).toBe("Your note on shipping");
 
     // With no note written, it is a button, not a text box.
-    act(() => root?.unmount());
-    document.body.replaceChildren();
+    cleanUp();
     const none = open({ shipping: LIVE_RATES });
     expect(none.isShown("shippingInfo")).toBe(false);
     expect(none.host.textContent).toContain("Add a note for when Shopify can't be read");
@@ -683,7 +688,7 @@ describe("what Shopify already knows is shown, not asked", () => {
     expect(none.isShown("shippingInfo")).toBe(true);
   });
 
-  it("shows a store's markets with what each charges, and asks for a delivery time only where a rate has none", () => {
+  it("asks for a delivery time only where one of the store's rates has none", () => {
     const rate = (name: string, amount: string, delivery?: string) => ({
       name,
       price: { amount, currencyCode: "USD" },
@@ -708,88 +713,45 @@ describe("what Shopify already knows is shown, not asked", () => {
       zones,
     });
 
+    // Canada's rate has no delivery time in Shopify, so the pick is still offered: a plain pick.
     const page = open({ shipping: onMarkets([canada, united]) });
-    const text = page.host.textContent ?? "";
-    expect(text).toContain("Read from your markets in Shopify each time a customer asks");
-    expect(text).toContain("International Shipping: 30.00 USD");
-    expect(text).toContain("Standard: 8.00 USD, free on orders of 70.00 USD or more (3 to 5 business days)");
-    expect(text).toContain("Delivers to 2 countries: Canada and United States.");
-    // Canada's rate has no delivery time in Shopify, so the pick is still offered, for that.
     expect(page.isShown("deliveryTime")).toBe(true);
-    expect(page.field("deliveryTime").getAttribute("details")).toBe(
-      "Used for rates that have no delivery time set in Shopify.",
-    );
+    expect(page.field("deliveryTime").hasAttribute("details")).toBe(false);
 
-    act(() => root?.unmount());
-    document.body.replaceChildren();
+    cleanUp();
     // Every rate says how long it takes: nothing to ask, and the earlier pick is kept.
     const timed = open({ shipping: onMarkets([united]) });
     expect(timed.isShown("deliveryTime")).toBe(false);
     expect(timed.field("deliveryTime").closest("form")).not.toBeNull();
-    expect(timed.host.textContent).toContain("Delivers to United States.");
 
-    act(() => root?.unmount());
-    document.body.replaceChildren();
+    cleanUp();
     // With markets that were not read, the ones read cannot speak for all: still asked.
     const cut = open({ shipping: { ...onMarkets([united]), truncated: true } });
     expect(cut.isShown("deliveryTime")).toBe(true);
   });
 
-  it("says so when Shopify has more zones than were read, instead of giving a count that is too low", () => {
-    const page = open({ shipping: { ...LIVE_RATES, truncated: true } });
-    const text = page.host.textContent ?? "";
-    expect(text).toContain("Your store has more zones in Shopify than are listed here.");
-    expect(text).toContain("Delivers to at least 2 named countries");
-  });
-
-  it("shows the store's own processing time in place of the pick, where Shopify has one", () => {
+  it("does not ask for a processing time where Shopify has one", () => {
     const page = open({ shipping: { ...LIVE_RATES, processingDays: 1 } });
-    expect(page.host.textContent).toContain("Orders are handed to the carrier within 1 business day.");
     expect(page.isShown("processingTime")).toBe(false);
     expect(page.field("processingTime").closest("form")).not.toBeNull();
     // Delivery time is not something Shopify tells apps: still a pick.
     expect(page.isShown("deliveryTime")).toBe(true);
   });
 
-  it("says a permission is waiting for approval, and uses the merchant's pick until it is given", () => {
-    const page = open({ shipping: { ...NO_SHIPPING_RATES, state: "no_access" } });
-    expect(page.host.textContent).toContain("Needs your approval");
-    expect(page.host.textContent).toContain("once you approve the app's updated permission");
-    expect(page.isShown("shippingFee")).toBe(true);
-    page.pick("shippingFee", "flat");
-    expect(page.isShown("shippingAmount")).toBe(true);
-  });
-
-  it("asks for a pick when the store has no shipping zones yet", () => {
-    const page = open({
-      facts: { ...FACTS, shipsTo: [] },
-      shipping: { ...NO_SHIPPING_RATES, state: "live" },
-    });
-    expect(page.host.textContent).toContain("No shipping zones or rates are set up in Shopify yet.");
-    expect(page.isShown("shippingFee")).toBe(true);
-    expect(page.isShown("shipsTo")).toBe(true);
-    // Shopify was read, so the page does not say it could not be: it says what the pick is for.
-    expect(page.field("shipsTo").getAttribute("details")).toBe(
-      "Shopify lists no country you deliver to yet. This pick is the assistant's answer only if Shopify can't be read.",
-    );
-    expect(page.host.textContent).toContain("Your picks below are its answer only if Shopify can't be read.");
-
-    act(() => root?.unmount());
-    document.body.replaceChildren();
-    // The same on a store that keeps its shipping with its markets and has set none up.
-    const markets = open({ shipping: { ...NO_SHIPPING_RATES, state: "live", model: "markets" } });
-    expect(markets.field("shipsTo").getAttribute("details")).toContain("Shopify lists no country you deliver to yet.");
-    expect(markets.host.textContent).not.toContain("couldn't be read for the countries");
-
-    act(() => root?.unmount());
-    document.body.replaceChildren();
-    // Nothing read is not "nothing set up" when there was more than could be read.
-    const partly = open({ shipping: { ...NO_SHIPPING_RATES, state: "live", model: "markets", truncated: true } });
-    expect(partly.host.textContent).not.toContain("No shipping zones or rates are set up in Shopify yet.");
-    expect(partly.host.textContent).toContain("couldn't be read as rates for every order");
-    expect(partly.field("shipsTo").getAttribute("details")).toBe(
-      "The countries you deliver to couldn't be read from Shopify in full, so this pick is used where they can't be.",
-    );
+  it("asks for the merchant's own picks while Shopify's rates cannot be read, or there are none", () => {
+    for (const shipping of [
+      { ...NO_SHIPPING_RATES, state: "no_access" as const },
+      { ...NO_SHIPPING_RATES, state: "unreachable" as const },
+      { ...NO_SHIPPING_RATES, state: "live" as const },
+      { ...NO_SHIPPING_RATES, state: "live" as const, model: "markets" as const, truncated: true },
+    ]) {
+      const page = open({ facts: { ...FACTS, shipsTo: [] }, shipping });
+      expect(page.isShown("shippingFee")).toBe(true);
+      expect(page.isShown("shipsTo")).toBe(true);
+      page.pick("shippingFee", "flat");
+      expect(page.isShown("shippingAmount")).toBe(true);
+      cleanUp();
+    }
   });
 
   it("asks nothing about how shoppers pay, and says nothing about it: that is the checkout's business", () => {
