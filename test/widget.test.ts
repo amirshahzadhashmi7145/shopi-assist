@@ -1334,6 +1334,338 @@ describe("chat widget", () => {
     expect(widget.$(".sa-order-item").textContent).toBe("Tasse");
   });
 
+  describe("the cart icon", () => {
+    const icon = (widget: ReturnType<typeof mountWidget>) => {
+      const button = widget.$<HTMLButtonElement>(".sa-cart-button");
+      const count = widget.$(".sa-cart-count");
+      return {
+        button,
+        label: button.getAttribute("aria-label"),
+        number: count.hidden ? null : count.textContent,
+      };
+    };
+    const mug = (quantity: number) => ({ ...cartLine(101, quantity, "Trail Mug", 1800), key: "101:abc" });
+
+    it("sits in the chat's header with the number of items the page says the cart holds", () => {
+      const widget = mountWidget({ cartCount: "3" });
+
+      expect(widget.$(".sa-header .sa-cart-button svg")).not.toBeNull();
+      expect(icon(widget).number).toBe("3");
+      expect(icon(widget).label).toBe("Your cart: 3 items");
+      // Read out from the button's name, not a second time from the number.
+      expect(widget.$(".sa-cart-count").getAttribute("aria-hidden")).toBe("true");
+
+      expect(icon(mountWidget({ cartCount: "1" })).label).toBe("Your cart: 1 item");
+      expect(icon(mountWidget({ cartCount: "250" })).number).toBe("99+");
+      expect(icon(mountWidget({ cartCount: "250" })).label).toBe("Your cart: 250 items");
+    });
+
+    it("shows no number for an empty cart, or for a page that says nothing usable", () => {
+      for (const cartCount of ["0", "", "-2", "lots"]) {
+        const widget = mountWidget({ cartCount });
+        expect(icon(widget).number).toBeNull();
+        expect(icon(widget).label).toBe("Your cart: empty");
+      }
+    });
+
+    it("asks the cart when the chat is opened, and counts every unit", async () => {
+      cartMock.mockImplementation(() =>
+        jsonResponse(cartJson(mug(2), cartLine(202, 3, "Camp Blanket", 6400))),
+      );
+      const widget = mountWidget({ cartCount: "1" });
+      // Not on every page view: the page has said how many already.
+      expect(cartMock).not.toHaveBeenCalled();
+
+      widget.launcher.click();
+      await flush();
+
+      expect(icon(widget).number).toBe("5");
+    });
+
+    it("goes by Shopify's own count of the items when the cart gives one", async () => {
+      cartMock.mockImplementation(() => jsonResponse({ ...cartJson(mug(2)), item_count: 7 }));
+      const widget = mountWidget();
+      widget.launcher.click();
+      await flush();
+
+      expect(icon(widget).number).toBe("7");
+    });
+
+    it("keeps the number it has when the cart cannot be read", async () => {
+      const widget = mountWidget({ cartCount: "4" });
+      widget.launcher.click();
+      await flush();
+
+      expect(cartMock).toHaveBeenCalled();
+      expect(icon(widget).number).toBe("4");
+    });
+
+    it("counts what the chat adds to the cart", async () => {
+      liveCart({ 101: ["Trail Mug", 1800] }, () =>
+        reply("Added.", { actions: [{ type: "add_to_cart", variantId: "101", quantity: 2 }] }),
+      );
+      const widget = mountWidget();
+      widget.launcher.click();
+      await flush();
+      expect(icon(widget).number).toBeNull();
+
+      widget.send("add two mugs");
+      await flush();
+
+      expect(icon(widget).number).toBe("2");
+    });
+
+    it("reads the cart once, not twice, when an order adds to it and then shows it", async () => {
+      liveCart({ 101: ["Trail Mug", 1800] }, () =>
+        reply("Here.", { actions: [{ type: "order", items: [{ variantId: "101", quantity: 1 }] }] }),
+      );
+      const widget = mountWidget();
+      widget.launcher.click();
+      await flush();
+      const reads = cartMock.mock.calls.length;
+
+      widget.send("order a mug");
+      await flush();
+
+      expect(widget.all(".sa-order")).toHaveLength(1);
+      expect(icon(widget).number).toBe("1");
+      // What the cart held before, for the assistant; what it holds, to add
+      // only what is missing; and what it holds now, for the summary.
+      expect(cartMock.mock.calls).toHaveLength(reads + 3);
+    });
+
+    it("follows the quantity set in the order summary, and an emptied cart", async () => {
+      let lines = [mug(2)];
+      fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+        if (url === "/cart/clear.js") {
+          lines = [];
+          return jsonResponse(cartJson());
+        }
+        if (url !== "/cart/change.js") {
+          const text = JSON.parse(init!.body as string).message as string;
+          return reply("Here.", { actions: [{ type: text === "empty it" ? "clear_cart" : "checkout" }] });
+        }
+        lines = [mug(JSON.parse(init!.body as string).quantity)];
+        return jsonResponse(cartJson(...lines));
+      });
+      cartMock.mockImplementation(() => jsonResponse(cartJson(...lines)));
+      const widget = mountWidget();
+      widget.launcher.click();
+      widget.send("checkout");
+      await flush();
+      expect(icon(widget).number).toBe("2");
+
+      const plus = widget
+        .all(".sa-order .sa-stepper-button")
+        .find((button) => button.textContent === "+") as HTMLButtonElement;
+      plus.click();
+      const reads = cartMock.mock.calls.length;
+      await new Promise((resolve) => setTimeout(resolve, 420));
+      await flush();
+
+      // From the cart's own answer to the change: it is not read again for this.
+      expect(icon(widget).number).toBe("3");
+      expect(cartMock.mock.calls).toHaveLength(reads);
+
+      widget.send("empty it");
+      await flush();
+      expect(icon(widget).number).toBeNull();
+      expect(icon(widget).label).toBe("Your cart: empty");
+    });
+
+    it("shows the cart in the chat when pressed, with the way to the checkout", async () => {
+      cartMock.mockImplementation(() => jsonResponse(cartJson(mug(2))));
+      const widget = mountWidget({ cartCount: "2" });
+      widget.launcher.click();
+      await flush();
+
+      icon(widget).button.click();
+      await flush();
+
+      expect(widget.all(".sa-order")).toHaveLength(1);
+      expect(widget.$(".sa-order").textContent).toContain("Trail Mug");
+      expect(widget.$(".sa-order").textContent).toContain("Go to checkout");
+      // Nothing was sent to the assistant for it.
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // Pressed again: still one summary, of the cart as it is now.
+      icon(widget).button.click();
+      await flush();
+      expect(widget.all(".sa-order")).toHaveLength(1);
+    });
+
+    it("says an empty cart is empty, once however often it is pressed", async () => {
+      cartMock.mockImplementation(() => jsonResponse(cartJson()));
+      const widget = mountWidget();
+      widget.launcher.click();
+      await flush();
+
+      icon(widget).button.click();
+      await flush();
+      icon(widget).button.click();
+      await flush();
+
+      expect(widget.all(".sa-notice").map((notice) => notice.textContent)).toEqual([
+        "Your cart is empty. Tell me what you'd like to order.",
+      ]);
+      expect(widget.root.querySelector(".sa-order")).toBeNull();
+    });
+
+    it("does nothing while a reply is on its way", async () => {
+      cartMock.mockImplementation(() => jsonResponse(cartJson(mug(1))));
+      let answer: (response: Response) => void = () => {};
+      fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (answer = resolve)));
+      const widget = mountWidget();
+      widget.launcher.click();
+      widget.send("hello");
+      await flush();
+
+      icon(widget).button.click();
+      await flush();
+      expect(widget.root.querySelector(".sa-order")).toBeNull();
+
+      answer(await reply("Hi!"));
+      await flush();
+      icon(widget).button.click();
+      await flush();
+      expect(widget.all(".sa-order")).toHaveLength(1);
+    });
+
+    it("does not let a slow read of the cart undo a change made after it was asked", async () => {
+      let slow: (response: Response) => void = () => {};
+      const lines = [mug(1)];
+      cartMock.mockImplementation(() => jsonResponse(cartJson(...lines)));
+      fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+        if (url !== "/cart/change.js") return reply("Here.", { actions: [{ type: "checkout" }] });
+        lines[0] = mug(JSON.parse(init!.body as string).quantity);
+        return jsonResponse(cartJson(...lines));
+      });
+      const widget = mountWidget();
+      widget.launcher.click();
+      widget.send("checkout");
+      await flush();
+      expect(icon(widget).number).toBe("1");
+
+      // The cart is asked (the chat is opened again), and is slow to answer...
+      const before = cartJson(...lines);
+      cartMock.mockImplementation(() => new Promise<Response>((resolve) => (slow = resolve)));
+      widget.launcher.click();
+      widget.launcher.click();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      // ...meanwhile the shopper makes it four.
+      const plus = () =>
+        widget.all(".sa-order .sa-stepper-button").find((button) => button.textContent === "+") as HTMLButtonElement;
+      plus().click();
+      plus().click();
+      plus().click();
+      await new Promise((resolve) => setTimeout(resolve, 420));
+      await flush();
+      expect(icon(widget).number).toBe("4");
+
+      slow(await jsonResponse(before));
+      await flush();
+      expect(icon(widget).number).toBe("4");
+    });
+
+    describe("when something else on the page changes the cart", () => {
+      type Entry = { name: string; responseEnd: number };
+      let report: (entries: Entry[]) => void;
+      let watched: unknown;
+      const original = window.PerformanceObserver;
+
+      beforeEach(() => {
+        report = () => {};
+        watched = undefined;
+        window.PerformanceObserver = class {
+          constructor(callback: (list: { getEntries: () => Entry[] }) => void) {
+            report = (entries) => callback({ getEntries: () => entries });
+          }
+          observe(options: unknown) {
+            watched = options;
+          }
+        } as unknown as typeof PerformanceObserver;
+        return () => {
+          window.PerformanceObserver = original;
+        };
+      });
+
+      const settle = async () => {
+        await new Promise((resolve) => setTimeout(resolve, 340));
+        await flush();
+      };
+
+      it("reads the cart again after the theme's own add to cart, once for a burst of requests", async () => {
+        cartMock.mockImplementation(() => jsonResponse(cartJson(mug(3))));
+        const widget = mountWidget({ cartCount: "1" });
+        expect(watched).toEqual({ type: "resource" });
+
+        const at = performance.now() + 1;
+        report([{ name: "https://shop.example/cart/add.js", responseEnd: at }]);
+        report([{ name: "https://shop.example/fr/cart/update?sections=cart-drawer", responseEnd: at + 5 }]);
+        await settle();
+
+        expect(cartMock).toHaveBeenCalledTimes(1);
+        expect(icon(widget).number).toBe("3");
+      });
+
+      it("leaves the cart alone for requests that do not change it", async () => {
+        const widget = mountWidget({ cartCount: "1" });
+        const at = performance.now() + 1;
+        report([
+          { name: "https://shop.example/cart.js", responseEnd: at },
+          { name: "https://shop.example/products/cart-add-on.js", responseEnd: at },
+          { name: "https://shop.example/apps/shopi-assist/chat", responseEnd: at },
+        ]);
+        await settle();
+
+        expect(cartMock).not.toHaveBeenCalled();
+        expect(icon(widget).number).toBe("1");
+      });
+
+      it("does not read the cart again for a change the widget made and already counted", async () => {
+        let lines = [mug(2)];
+        fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+          if (url !== "/cart/change.js") return reply("Here.", { actions: [{ type: "checkout" }] });
+          lines = [mug(JSON.parse(init!.body as string).quantity)];
+          return jsonResponse(cartJson(...lines));
+        });
+        cartMock.mockImplementation(() => jsonResponse(cartJson(...lines)));
+        const widget = mountWidget();
+        widget.launcher.click();
+        widget.send("checkout");
+        await flush();
+        const plus = widget
+          .all(".sa-order .sa-stepper-button")
+          .find((button) => button.textContent === "+") as HTMLButtonElement;
+        const asked = performance.now();
+        plus.click();
+        await new Promise((resolve) => setTimeout(resolve, 420));
+        await flush();
+        const reads = cartMock.mock.calls.length;
+
+        // The browser reports the widget's own request, finished before its answer was counted.
+        report([{ name: "https://shop.example/cart/change.js", responseEnd: asked }]);
+        await settle();
+
+        expect(cartMock.mock.calls).toHaveLength(reads);
+        expect(icon(widget).number).toBe("3");
+      });
+
+      it("works without the browser's record of requests", () => {
+        // @ts-expect-error -- a browser without it
+        delete window.PerformanceObserver;
+        expect(icon(mountWidget({ cartCount: "2" })).number).toBe("2");
+
+        window.PerformanceObserver = class {
+          observe() {
+            throw new TypeError("resource is not supported");
+          }
+        } as unknown as typeof PerformanceObserver;
+        expect(icon(mountWidget({ cartCount: "2" })).number).toBe("2");
+      });
+    });
+  });
+
   describe("the way to the checkout", () => {
     const usd = (amount: string) => ({ amount, currencyCode: "USD" });
     const orderPosts = () =>

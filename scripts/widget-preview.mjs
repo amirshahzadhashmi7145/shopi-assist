@@ -177,6 +177,7 @@ function page(url) {
   data-locale="en"
   data-cart-url="/cart"
   data-cart-add-url="/cart/add"
+  data-cart-count="${[...cartLines.values()].reduce((sum, quantity) => sum + quantity, 0)}"
 ></div>
 <select id="shopi-assist-regions" hidden>
   <option value="Canada" data-provinces='[["Alberta","Alberta"],["British Columbia","British Columbia"],["Ontario","Ontario"],["Quebec","Quebec"]]'>Canada</option>

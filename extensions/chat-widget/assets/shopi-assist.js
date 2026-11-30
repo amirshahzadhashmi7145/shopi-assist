@@ -30,6 +30,13 @@
   // Several quick presses become one request.
   var CART_CHANGE_DELAY_MS = 350;
   var EMPTY_CART_TEXT = "Your cart is empty. Tell me what you'd like to order.";
+  // A request that changes the storefront cart, whoever on the page made it.
+  var CART_CHANGE_URL = /\/cart\/(add|change|update|clear)(\.js)?(\?|$)/;
+  // How long after the page changed the cart the cart icon's number is read
+  // again. A theme often makes a few requests for one change.
+  var CART_WATCH_DELAY_MS = 300;
+  // The cart icon says "99+" for more than this.
+  var MAX_CART_COUNT = 99;
   var MAX_CARD_VARIANTS = 12;
   var MAX_SUMMARY_LINES = 12;
 
@@ -42,6 +49,11 @@
       d: "M12 3C6.9 3 3 6.5 3 11c0 2 .8 3.8 2.2 5.2L4.3 20.4a.6.6 0 0 0 .8.7l4.3-1.7c.8.2 1.7.3 2.6.3 5.1 0 9-3.5 9-8.7S17.1 3 12 3z",
     },
     close: { size: 20, stroke: 2, d: "M6 6l12 12M18 6L6 18" },
+    cart: {
+      size: 20,
+      stroke: 1.9,
+      d: "M3 4h2.2l2.3 10.4h9.8L19.6 7.5H6.2M9.3 20a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM16.7 20a1 1 0 1 0 0-2 1 1 0 0 0 0 2z",
+    },
     reset: { size: 18, stroke: 2, d: "M4 5v5h5M4.6 14a8 8 0 1 0 1.6-7.5L4 10" },
     send: { size: 18, stroke: 2.2, d: "M12 19V5M6 11l6-6 6 6" },
     // A raised thumb. Turned over by its button's class for the other answer.
@@ -198,6 +210,22 @@
       });
     });
     return choices.length > 1 ? choices : [];
+  }
+
+  /** The time on the page's own clock, which its record of requests uses too. */
+  function now() {
+    return window.performance && typeof window.performance.now === "function" ? window.performance.now() : 0;
+  }
+
+  /**
+   * How many items a cart holds, counted as the store's own cart icon counts
+   * them: two of one product are two items.
+   */
+  function cartItemCount(cart) {
+    if (typeof cart.item_count === "number" && cart.item_count >= 0) return Math.floor(cart.item_count);
+    return cart.items.reduce(function (sum, line) {
+      return sum + Math.max(0, parseInt(line.quantity, 10) || 0);
+    }, 0);
   }
 
   /** The cart in the few words the assistant needs: what, and how many. */
@@ -371,6 +399,15 @@
     this.cartRemoving = {};
     // Removals reach the cart one after another, in the order they were made.
     this.cartWork = Promise.resolve();
+    // The number on the cart icon. The page says how many items the cart held
+    // when it was drawn; after that the cart itself is asked. See noteCart.
+    this.cartCount = Math.max(0, parseInt(data.cartCount, 10) || 0);
+    // When the cart behind that number was read, and when the page last
+    // changed the cart, both on the page's clock.
+    this.cartSeenAt = 0;
+    this.cartChangedAt = 0;
+    // When the cart was last asked what it holds.
+    this.cartAskedAt = 0;
     // The open address form (for a change of delivery address on an order),
     // if any. Its contents are never stored.
     this.orderForm = null;
@@ -485,6 +522,22 @@
       self.close();
     });
 
+    // The cart, with how many items it holds. Pressing it shows the cart in
+    // the chat, with the way to the checkout.
+    var cartButton = el("button", "sa-icon-button sa-cart-button");
+    cartButton.type = "button";
+    setIcon(cartButton, "cart");
+    cartButton.title = "Your cart";
+    this.cartCountEl = el("span", "sa-cart-count");
+    this.cartCountEl.setAttribute("aria-hidden", "true");
+    cartButton.appendChild(this.cartCountEl);
+    cartButton.addEventListener("click", function () {
+      self.showCart();
+    });
+    this.cartButton = cartButton;
+    this.setCartCount(this.cartCount);
+
+    headerActions.appendChild(cartButton);
     headerActions.appendChild(reset);
     headerActions.appendChild(close);
     header.appendChild(headerActions);
@@ -577,6 +630,7 @@
 
     this.renderAll();
     this.loadRemoteConfig();
+    this.watchCart();
 
     // Keep the chat open across page loads on larger screens, so following a
     // product link does not close the conversation.
@@ -709,8 +763,13 @@
   };
 
   Widget.prototype.toggle = function () {
-    if (this.isOpen()) this.close();
-    else this.open({ focus: true });
+    if (this.isOpen()) {
+      this.close();
+      return;
+    }
+    this.open({ focus: true });
+    // The cart icon is about to be looked at: make sure its number is right.
+    this.refreshCartCount();
   };
 
   Widget.prototype.open = function (options) {
@@ -1935,6 +1994,9 @@
 
   /** Reads the storefront cart. Resolves with null when it cannot be read. */
   Widget.prototype.fetchCart = function () {
+    var self = this;
+    var asked = now();
+    this.cartAskedAt = asked;
     return window
       .fetch(this.config.cartUrl + ".js", {
         method: "GET",
@@ -1945,10 +2007,98 @@
         return response.ok ? response.json() : null;
       })
       .then(function (cart) {
-        return cart && Array.isArray(cart.items) ? cart : null;
+        var read = cart && Array.isArray(cart.items) ? cart : null;
+        if (read) self.noteCart(read, asked);
+        return read;
       })
       .catch(function () {
         return null;
+      });
+  };
+
+  /** Puts a number on the cart icon; none when the cart is empty. */
+  Widget.prototype.setCartCount = function (count) {
+    this.cartCount = count;
+    this.cartCountEl.hidden = count < 1;
+    this.cartCountEl.textContent = count > MAX_CART_COUNT ? MAX_CART_COUNT + "+" : String(count);
+    this.cartButton.setAttribute(
+      "aria-label",
+      "Your cart: " + (count < 1 ? "empty" : count === 1 ? "1 item" : count + " items"),
+    );
+  };
+
+  /**
+   * Takes the cart icon's number from a cart Shopify has just given, read at
+   * `asOf` on the page's clock. An answer older than the one already shown is
+   * left alone: a slow read must not undo a change that came after it.
+   */
+  Widget.prototype.noteCart = function (cart, asOf) {
+    if (asOf < this.cartSeenAt) return;
+    this.cartSeenAt = asOf;
+    this.setCartCount(cartItemCount(cart));
+  };
+
+  /** Asks the cart how many items it holds, for the cart icon. */
+  Widget.prototype.refreshCartCount = function () {
+    // Reading the cart is what sets the number: see fetchCart.
+    return this.fetchCart();
+  };
+
+  /**
+   * Keeps the cart icon's number right when something else on the page
+   * changes the cart: the theme's own "Add to cart", its cart drawer. The
+   * browser's record of the page's requests says when the cart was changed,
+   * so nothing of the theme's is touched or wrapped.
+   */
+  Widget.prototype.watchCart = function () {
+    var self = this;
+    // A page the browser kept and shows again (the back button) is as it was.
+    window.addEventListener("pageshow", function (event) {
+      if (event.persisted) self.refreshCartCount();
+    });
+    if (typeof window.PerformanceObserver !== "function") return;
+    try {
+      var timer = null;
+      new window.PerformanceObserver(function (list) {
+        var changed = false;
+        list.getEntries().forEach(function (entry) {
+          if (!CART_CHANGE_URL.test(String(entry.name))) return;
+          changed = true;
+          self.cartChangedAt = Math.max(self.cartChangedAt, Number(entry.responseEnd) || 0);
+        });
+        if (!changed) return;
+        window.clearTimeout(timer);
+        timer = window.setTimeout(function () {
+          // The widget's own changes have set the number already.
+          if (self.cartChangedAt > self.cartSeenAt) self.refreshCartCount();
+        }, CART_WATCH_DELAY_MS);
+      }).observe({ type: "resource" });
+    } catch (error) {
+      // No record of requests here: the number is read when the chat is opened.
+    }
+  };
+
+  /**
+   * The cart icon was pressed: shows what is in the cart, with the way to the
+   * checkout, or says it is empty. Not while a reply is on its way, which may
+   * be about to show the cart itself.
+   */
+  Widget.prototype.showCart = function () {
+    var self = this;
+    if (this.pending || this.showingCart) return Promise.resolve();
+    this.showingCart = true;
+    return this.fetchCart()
+      .then(function (cart) {
+        var last = self.state.messages[self.state.messages.length - 1];
+        // Said already, and nothing has been said since: once is enough.
+        if (cart && !cart.items.length && last && last.role === "notice" && last.text === EMPTY_CART_TEXT) {
+          self.scrollToEnd();
+          return undefined;
+        }
+        return self.showOrderSummary(undefined, cart || undefined);
+      })
+      .then(function () {
+        self.showingCart = false;
       });
   };
 
@@ -2115,6 +2265,7 @@
    * no to the change itself (there is not that much in stock, for one).
    */
   Widget.prototype.changeCartLine = function (key, quantity) {
+    var self = this;
     return window
       .fetch(this.config.cartUrl + "/change.js", {
         method: "POST",
@@ -2127,6 +2278,7 @@
         return response.json().then(function (cart) {
           var read = cart && Array.isArray(cart.items) ? cart : null;
           if (read) {
+            self.noteCart(read, now());
             document.dispatchEvent(new CustomEvent("shopi-assist:cart-updated", { detail: read }));
           }
           return { cart: read, refused: false };
@@ -2270,6 +2422,7 @@
 
   /** Adds items to the storefront cart through Shopify's Ajax Cart API. */
   Widget.prototype.addItems = function (items) {
+    var self = this;
     return window
       .fetch(this.config.cartAddUrl + ".js", {
         method: "POST",
@@ -2287,6 +2440,13 @@
             if (response.ok) {
               // Lets themes that listen for cart changes refresh their cart icon.
               document.dispatchEvent(new CustomEvent("shopi-assist:cart-updated", { detail: body }));
+              // Shopify answers with what was added, not with the cart, so
+              // the cart is asked for the number on the widget's own cart
+              // icon; unless the order summary, drawn next, asks it anyway.
+              var added = now();
+              window.setTimeout(function () {
+                if (self.cartAskedAt < added) self.refreshCartCount();
+              }, 0);
               return { ok: true };
             }
             return {
@@ -2932,6 +3092,7 @@
 
   /** Empties the storefront cart. Resolves true when Shopify agreed. */
   Widget.prototype.clearCart = function () {
+    var self = this;
     return window
       .fetch(this.config.cartUrl + "/clear.js", {
         method: "POST",
@@ -2944,6 +3105,7 @@
       })
       .then(function (cart) {
         if (cart) {
+          if (Array.isArray(cart.items)) self.noteCart(cart, now());
           document.dispatchEvent(new CustomEvent("shopi-assist:cart-updated", { detail: cart }));
         }
         return Boolean(cart);

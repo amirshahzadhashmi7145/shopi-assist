@@ -175,6 +175,34 @@
   outline-offset: -2px;
 }
 
+/* The cart icon's number: the header's two colours the other way round, so it
+   reads on any colour the merchant picks. */
+.sa-cart-button {
+  position: relative;
+}
+
+.sa-cart-count {
+  position: absolute;
+  top: 1px;
+  inset-inline-end: -1px;
+  box-sizing: border-box;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--sa-on-accent);
+  color: var(--sa-accent);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.sa-cart-count[hidden] {
+  display: none;
+}
+
 /* Messages ---------------------------------------------------------------- */
 
 .sa-messages {
