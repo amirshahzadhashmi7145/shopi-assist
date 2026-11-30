@@ -114,7 +114,7 @@ function AssistantSection({ settings, errors, draft }: SectionProps) {
         <Toggle
           name="enabled"
           label="Show the chat on my store"
-          details="Switch off to pause. The chat bubble is hidden from shoppers until you switch it back on."
+          details="Switch off to pause. The chat bubble is hidden from customers until you switch it back on."
           on={settings.enabled}
         />
       </s-section>
@@ -134,7 +134,7 @@ function AssistantSection({ settings, errors, draft }: SectionProps) {
           <s-choice-list
             name="ui.greetingMode"
             label="Welcome message"
-            details="The first thing shoppers see when they open the chat."
+            details="The first thing customers see when they open the chat."
           >
             {GREETING_PRESETS.map((text, index) => (
               <s-choice key={text} value={String(index)} {...selected(start.greetingMode === String(index))}>
@@ -205,7 +205,7 @@ function AssistantSection({ settings, errors, draft }: SectionProps) {
           <Toggle
             name="chatRatings"
             label="Chat ratings"
-            details="Shoppers rate a chat with a thumbs-up or thumbs-down. You see the ratings under Conversations."
+            details="Customers rate a chat with a thumbs-up or thumbs-down. You see the ratings under Conversations."
             on={settings.chatRatings}
           />
           <Pick
@@ -250,7 +250,7 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
         <Toggle
           name="orderLookupEnabled"
           label="Order status"
-          details="Shoppers get payment and delivery status with their order number. Tracking needs their checkout email or phone too."
+          details="Customers get payment and delivery status with their order number. Tracking needs their checkout email or phone too."
           on={settings.orderLookupEnabled}
         />
         <Toggle
@@ -262,7 +262,7 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
         <Toggle
           name="allowAddressChange"
           label="Delivery address changes"
-          details="Before an order ships, the shopper can correct its delivery address in a short form in the chat (same country only). The order is tagged for you."
+          details="Before an order ships, the customer can correct its delivery address in a short form in the chat (same country only). The order is tagged for you."
           on={settings.allowAddressChange}
         />
         {/* Nothing to set up for most stores, so the options wait behind a button. */}
@@ -305,18 +305,18 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
         <Toggle
           name="allowOrderEdit"
           label="Edits to unpaid orders"
-          details="Before shipping, while nothing is paid: shoppers add or remove items and change quantities. The order is tagged for you."
+          details="Before shipping, while nothing is paid: customers add or remove items and change quantities. The order is tagged for you."
           on={settings.allowOrderEdit}
         />
         <Toggle
           name="allowReturns"
           label="Return requests"
-          details="Shoppers pick the items and a reason. You approve or decline in Shopify; nothing is refunded automatically."
+          details="Customers pick the items and a reason. You approve or decline in Shopify; nothing is refunded automatically."
           on={settings.allowReturns}
         />
         <Reveal open={readsOrders}>
           <s-banner tone="info">
-            Each of these needs proof the order is the shopper&apos;s, and reads order details
+            Each of these needs proof the order is the customer&apos;s, and reads order details
             that Shopify classes as protected customer data. On a live store, request that
             access for this app in your Shopify Dev Dashboard first.
           </s-banner>
@@ -404,7 +404,7 @@ function ShippingRatesLine({ shipping, shop }: { shipping: ShippingView; shop: s
       return (
         <SyncedLine
           label="Shipping rates"
-          value="Your shipping settings in Shopify couldn't be read as rates for every order: some products or an app have rates of their own, or there was more than could be read. The assistant tells shoppers the checkout shows the options, and uses your picks below where Shopify gives no answer."
+          value="Your shipping settings in Shopify couldn't be read as rates for every order: some products or an app have rates of their own, or there was more than could be read. The assistant tells customers the checkout shows the options, and uses your picks below where Shopify gives no answer."
           state="unknown"
         />
       );
@@ -412,7 +412,7 @@ function ShippingRatesLine({ shipping, shop }: { shipping: ShippingView; shop: s
     return (
       <SyncedLine
         label="Shipping rates"
-        value="No shipping zones or rates are set up in Shopify yet. Until there are, the assistant has none to quote and tells shoppers the checkout shows what is available. Your picks below are its answer only if Shopify can't be read."
+        value="No shipping zones or rates are set up in Shopify yet. Until there are, the assistant has none to quote and tells customers the checkout shows what is available. Your picks below are its answer only if Shopify can't be read."
         state="missing"
       >
         {settingsLink("Set up shipping in Shopify")}
@@ -425,7 +425,7 @@ function ShippingRatesLine({ shipping, shop }: { shipping: ShippingView; shop: s
     <s-stack direction="block" gap="small">
       <SyncedLine
         label="Shipping rates"
-        value={`Read from your ${shipping.model === "markets" ? "markets" : "shipping zones"} in Shopify each time a shopper asks, so the assistant always quotes your current rates.`}
+        value={`Read from your ${shipping.model === "markets" ? "markets" : "shipping zones"} in Shopify each time a customer asks, so the assistant always quotes your current rates.`}
         state="live"
       />
       {shipping.zones.map((zone, index) => (
@@ -756,7 +756,7 @@ function KnowledgeSection({ settings, facts, errors, shop, draft }: SectionProps
         <s-stack direction="block" gap="base">
           <s-paragraph color="subdued">
             Pick an answer and the assistant uses it. Left on Not set, it says it isn&apos;t sure
-            and points the shopper to your store.
+            and points the customer to your store.
           </s-paragraph>
           {errors.topics && <s-banner tone="critical">{errors.topics}</s-banner>}
           <Columns>
@@ -789,7 +789,7 @@ function KnowledgeSection({ settings, facts, errors, shop, draft }: SectionProps
                       label="Contact email"
                       value={
                         facts.contactEmail ??
-                        "Not found in Shopify. The assistant points shoppers to your store's website instead."
+                        "Not found in Shopify. The assistant points customers to your store's website instead."
                       }
                       state={facts.contactEmail ? "synced" : facts.syncedAt ? "missing" : "unknown"}
                     />
@@ -811,7 +811,7 @@ function KnowledgeSection({ settings, facts, errors, shop, draft }: SectionProps
           >
             <s-text-area
               name="faq"
-              label="Other questions shoppers often ask"
+              label="Other questions customers often ask"
               details="One per line, question then answer. Leave empty to remove them."
               rows={5}
               maxLength={3000}
@@ -827,7 +827,7 @@ function KnowledgeSection({ settings, facts, errors, shop, draft }: SectionProps
             <s-text-area
               name="instructions"
               label="Anything else the assistant should know or do"
-              details="Treat this as public: a determined shopper can get the assistant to repeat it, so include nothing confidential."
+              details="Treat this as public: a determined customer can get the assistant to repeat it, so include nothing confidential."
               rows={4}
               maxLength={2000}
               defaultValue={settings.instructions}

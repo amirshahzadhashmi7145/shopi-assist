@@ -209,6 +209,19 @@ function open(props: Partial<Parameters<typeof Page>[0]> = {}) {
   };
 }
 
+describe("the words on the page", () => {
+  it("calls the people who chat customers, not shoppers", () => {
+    const page = open();
+    expect(page.host.textContent).not.toMatch(/shopper/i);
+    // The lines under each switch are attributes, not text.
+    const said = [...page.host.querySelectorAll("[details], [label], [value]")].flatMap((control) =>
+      ["details", "label", "value"].map((name) => control.getAttribute(name) ?? ""),
+    );
+    expect(said.filter((words) => /shopper/i.test(words))).toEqual([]);
+    expect(said.some((words) => /customers/i.test(words))).toBe(true);
+  });
+});
+
 describe("Settings without typing", () => {
   it("asks a new store to type nothing: the only text box on show is the assistant's name, already filled in", () => {
     const page = open();
@@ -294,7 +307,7 @@ describe("a feature's own options appear only once it is on", () => {
       "Everything here is for orders that are already placed. New orders always go through your checkout page.",
     );
     expect(page.field("allowAddressChange").getAttribute("details")).toBe(
-      "Before an order ships, the shopper can correct its delivery address in a short form in the chat (same country only). The order is tagged for you.",
+      "Before an order ships, the customer can correct its delivery address in a short form in the chat (same country only). The order is tagged for you.",
     );
   });
 
@@ -696,7 +709,7 @@ describe("what Shopify already knows is shown, not asked", () => {
 
     const page = open({ shipping: onMarkets([canada, united]) });
     const text = page.host.textContent ?? "";
-    expect(text).toContain("Read from your markets in Shopify each time a shopper asks");
+    expect(text).toContain("Read from your markets in Shopify each time a customer asks");
     expect(text).toContain("International Shipping: 30.00 USD");
     expect(text).toContain("Standard: 8.00 USD, free on orders of 70.00 USD or more (3 to 5 business days)");
     expect(text).toContain("Delivers to 2 countries: Canada and United States.");

@@ -208,7 +208,7 @@ function Workspace({
       )}
       {!draft.draft.enabled && (
         <s-banner tone="warning" heading="The chat is paused">
-          Shoppers don&apos;t see the chat bubble while it is switched off under Assistant.
+          Customers don&apos;t see the chat bubble while it is switched off under Assistant.
           Everything else you set here is kept.
         </s-banner>
       )}

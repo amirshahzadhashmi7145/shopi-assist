@@ -97,7 +97,7 @@ export function AssistantChat({
                     )}
                     {entry.cards && entry.cards.length > 0 && (
                       <s-text color="subdued">
-                        Product cards shown to the shopper:{" "}
+                        Product cards shown to the customer:{" "}
                         {entry.cards.map((card) => `${card.title} (${card.price})`).join(", ")}
                       </s-text>
                     )}

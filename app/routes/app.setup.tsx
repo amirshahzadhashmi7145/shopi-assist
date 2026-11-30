@@ -247,7 +247,7 @@ export default function Setup() {
           )}
           {step === 2 && (
             <s-paragraph>
-              Pick the answers to what shoppers ask most. Anything left on Not set is answered
+              Pick the answers to what customers ask most. Anything left on Not set is answered
               from your published policy pages instead.
             </s-paragraph>
           )}
@@ -297,7 +297,7 @@ export default function Setup() {
             onSubmit={handleSubmit}
           />
         ) : (
-          <s-section heading="Try it as a shopper">
+          <s-section heading="Try it as a customer">
             <s-stack direction="block" gap="base">
               <s-box maxInlineSize="420px">
                 <LivePreview

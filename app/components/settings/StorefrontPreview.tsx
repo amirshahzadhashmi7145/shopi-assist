@@ -434,11 +434,11 @@ export function LivePreview({
         <s-text color="subdued">{blocked}</s-text>
       ) : !settings.enabled ? (
         <s-text color="subdued">
-          The chat is paused, so shoppers don&apos;t see it. You can still try it here.
+          The chat is paused, so customers don&apos;t see it. You can still try it here.
         </s-text>
       ) : (
         <s-text color="subdued">
-          Answers come from the real assistant, as a shopper would get them, and stay out of
+          Answers come from the real assistant, as a customer would get them, and stay out of
           your conversations.
         </s-text>
       )}

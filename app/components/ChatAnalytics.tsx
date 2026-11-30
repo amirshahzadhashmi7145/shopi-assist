@@ -183,7 +183,7 @@ export function ChatAnalyticsSection({
             note={`${conversations.last30} in the last 30 days`}
           />
           <Stat
-            label="Shopper messages, 30 days"
+            label="Customer messages, 30 days"
             value={String(shopperMessages)}
             note={
               conversations.last30 > 0
@@ -210,7 +210,7 @@ export function ChatAnalyticsSection({
             ]}
           />
           <Ring
-            title="Shoppers, last 30 days"
+            title="Customers, last 30 days"
             figure={share(signedIn, conversations.last30)}
             caption="signed in"
             empty="No conversations yet."

@@ -74,7 +74,7 @@ export default function Home() {
   const allSet = widgetLive && llmReady && chatEnabled;
 
   const aside = (
-    <s-section heading="What shoppers can ask">
+    <s-section heading="What customers can ask">
       <s-unordered-list>
         <s-list-item>&quot;What are your best sellers?&quot;</s-list-item>
         <s-list-item>&quot;Do you have this in blue?&quot;</s-list-item>
@@ -123,7 +123,7 @@ export default function Home() {
 
         {allSet && (
           <s-banner tone="success" heading="Your chat assistant is live">
-            Shoppers can open the chat bubble on your storefront and ask about products,
+            Customers can open the chat bubble on your storefront and ask about products,
             best sellers and store policies.
           </s-banner>
         )}
@@ -131,7 +131,7 @@ export default function Home() {
         {!llmReady && (
           <s-banner tone="warning" heading="The assistant can't answer right now">
             This is a problem on our side, not in your store, and nothing needs changing in
-            your settings. Until it is fixed, shoppers who open the chat see a short message
+            your settings. Until it is fixed, customers who open the chat see a short message
             saying it is not available.
           </s-banner>
         )}

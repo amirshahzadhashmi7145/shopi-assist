@@ -92,7 +92,7 @@ export default function Conversations() {
         <s-section heading={`Started ${formatWhen(transcript.startedAt)}`}>
           <s-stack direction="block" gap="base">
             <s-stack direction="inline" gap="small-200" alignItems="center">
-              <s-text color="subdued">Shopper&apos;s rating:</s-text>
+              <s-text color="subdued">Customer&apos;s rating:</s-text>
               <RatingBadge rating={transcript.rating} />
             </s-stack>
             {transcript.messages.map((message) => (
@@ -105,7 +105,7 @@ export default function Conversations() {
               >
                 <s-stack direction="block" gap="small-200">
                   <s-text color="subdued">
-                    {message.role === "user" ? "Shopper" : "Assistant"} ·{" "}
+                    {message.role === "user" ? "Customer" : "Assistant"} ·{" "}
                     {formatWhen(message.at)}
                   </s-text>
                   {message.role === "user" ? (
@@ -132,14 +132,14 @@ export default function Conversations() {
           {rated === 0 ? (
             <s-paragraph>
               {ratingsOn
-                ? "No shopper has rated a chat yet."
-                : "Ratings are switched off, so shoppers are not asked."}
+                ? "No customer has rated a chat yet."
+                : "Ratings are switched off, so customers are not asked."}
             </s-paragraph>
           ) : (
             <>
               <s-paragraph>
                 {ratings.up} thumbs up and {ratings.down} thumbs down, from the {rated}{" "}
-                {rated === 1 ? "chat" : "chats"} on record that shoppers rated.
+                {rated === 1 ? "chat" : "chats"} on record that customers rated.
               </s-paragraph>
               <s-paragraph color="subdued">
                 {Math.round((ratings.up / rated) * 100)}% of rated chats got a thumbs up.
@@ -170,7 +170,7 @@ export default function Conversations() {
           <s-section heading="No conversations yet">
             <s-stack direction="block" gap="base">
               <s-paragraph>
-                Once shoppers start chatting on your storefront, their conversations appear
+                Once customers start chatting on your storefront, their conversations appear
                 here so you can see what they ask about.
               </s-paragraph>
               <s-stack direction="inline" gap="small">
@@ -179,13 +179,13 @@ export default function Conversations() {
             </s-stack>
           </s-section>
         ) : (
-          <s-section padding="none" accessibilityLabel="Shopper conversations">
+          <s-section padding="none" accessibilityLabel="Customer conversations">
             <s-table>
               <s-table-header-row>
                 <s-table-header listSlot="primary">First message</s-table-header>
                 <s-table-header>Messages</s-table-header>
                 <s-table-header>Rating</s-table-header>
-                <s-table-header>Shopper</s-table-header>
+                <s-table-header>Customer</s-table-header>
                 <s-table-header listSlot="secondary">Last activity</s-table-header>
               </s-table-header-row>
               <s-table-body>

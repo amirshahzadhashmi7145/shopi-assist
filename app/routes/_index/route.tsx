@@ -23,7 +23,7 @@ export default function App() {
       <div className={styles.content}>
         <h1 className={styles.heading}>Shopi Assist</h1>
         <p className={styles.text}>
-          An AI shopping assistant for your Shopify storefront. Shoppers ask in
+          An AI shopping assistant for your Shopify storefront. Customers ask in
           plain language; answers come from your live catalog and policies.
         </p>
         {showForm && (
