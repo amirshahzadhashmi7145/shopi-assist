@@ -850,11 +850,12 @@ describe("saving and discarding", () => {
     act(() =>
       nav.render(<SectionNav active="assistant" errors={errors} onChange={(key) => picked.push(key)} />),
     );
-    const buttons = [...host.querySelectorAll("s-button")];
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>("[role=group] button")];
+    // The label, plus words read out for the part with something to fix.
     expect(buttons.map((button) => button.textContent)).toEqual([
       "Assistant",
       "Orders",
-      "Policies",
+      "Policies (something to fix)",
       "Knowledge",
     ]);
     expect(buttons.map((button) => button.getAttribute("aria-pressed"))).toEqual([
@@ -863,12 +864,18 @@ describe("saving and discarding", () => {
       "false",
       "false",
     ]);
-    expect(buttons.map((button) => button.getAttribute("icon"))).toEqual([
-      "check",
+    // The current part is filled in, not only ticked; the one to fix is marked.
+    expect(buttons.map((button) => button.getAttribute("data-mark"))).toEqual([
+      "current",
       null,
-      "alert-circle",
+      "wrong",
       null,
     ]);
+    expect(buttons.map((button) => button.querySelectorAll("svg").length)).toEqual([1, 0, 1, 0]);
+    const css = host.querySelector("style")!.textContent!;
+    expect(css).toMatch(/\.shopi-nav-item\[aria-pressed="true"\] \{\s+background: #303030;\s+color: #ffffff;/);
+    // Not Shopify's group of buttons: it leaves a filled button out.
+    expect(host.querySelector("s-button-group")).toBeNull();
     act(() => buttons[2].dispatchEvent(new MouseEvent("click", { bubbles: true })));
     expect(picked).toEqual(["policies"]);
     act(() => nav.unmount());

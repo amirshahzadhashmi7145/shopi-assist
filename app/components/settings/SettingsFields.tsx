@@ -877,7 +877,66 @@ export function SettingsFields({
   );
 }
 
-/** Moves between the five parts. The parts with something to fix are marked. */
+/**
+ * How the bar of parts is drawn. Shopify's own group of buttons cannot show
+ * which one is current beyond an icon (a filled button put in it is left
+ * out), so these are plain buttons, with Shopify's colours.
+ */
+const NAV_CSS = `
+.shopi-nav {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid #e3e3e3;
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow: 0 1px 0 rgba(26, 26, 26, 0.07);
+}
+.shopi-nav-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #303030;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "San Francisco", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 20px;
+  cursor: pointer;
+}
+.shopi-nav-item:hover {
+  background: #f1f1f1;
+}
+.shopi-nav-item[aria-pressed="true"] {
+  background: #303030;
+  color: #ffffff;
+}
+.shopi-nav-item[data-mark="wrong"] {
+  color: #8e1f0b;
+}
+.shopi-nav-item[data-mark="wrong"][aria-pressed="true"] {
+  background: #8e1f0b;
+  color: #ffffff;
+}
+.shopi-nav-item:focus-visible {
+  outline: 2px solid #005bd3;
+  outline-offset: 1px;
+}`;
+
+const NAV_ICONS = {
+  current: "M5 12.5l4.5 4.5L19 7.5",
+  wrong: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 8v5M12 16.2v.1",
+};
+
+/**
+ * Moves between the parts. The current one is filled in, with a tick; the
+ * parts with something to fix are marked in red.
+ */
 export function SectionNav({
   active,
   errors,
@@ -889,26 +948,48 @@ export function SectionNav({
 }) {
   const wrong = sectionsWithErrors(errors);
   return (
-    <s-button-group gap="none" accessibilityLabel="Settings sections">
-      {SECTIONS.map((section) => {
-        const current = section.key === active;
-        return (
-          <s-button
-            key={section.key}
-            slot="secondary-actions"
-            variant="secondary"
-            {...(wrong.includes(section.key)
-              ? { icon: "alert-circle" as const, tone: "critical" as const }
-              : current
-                ? { icon: "check" as const }
-                : {})}
-            aria-pressed={current}
-            onClick={() => onChange(section.key)}
-          >
-            {section.label}
-          </s-button>
-        );
-      })}
-    </s-button-group>
+    <div>
+      <style>{NAV_CSS}</style>
+      <div className="shopi-nav" role="group" aria-label="Settings sections">
+        {SECTIONS.map((section) => {
+          const current = section.key === active;
+          const mark = wrong.includes(section.key) ? "wrong" : current ? "current" : undefined;
+          return (
+            <button
+              key={section.key}
+              type="button"
+              className="shopi-nav-item"
+              aria-pressed={current}
+              data-mark={mark}
+              onClick={() => onChange(section.key)}
+            >
+              {mark && (
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path
+                    d={NAV_ICONS[mark]}
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              )}
+              {section.label}
+              {mark === "wrong" && <span style={VISUALLY_HIDDEN}> (something to fix)</span>}
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
+
+/** Read out, not shown. */
+const VISUALLY_HIDDEN = {
+  position: "absolute",
+  width: 1,
+  height: 1,
+  overflow: "hidden",
+  clipPath: "inset(50%)",
+  whiteSpace: "nowrap",
+} as const;
