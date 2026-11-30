@@ -27,7 +27,6 @@ const DEFAULTS: AssistantSettings = {
   enabled: true,
   instructions: "",
   orderLookupEnabled: false,
-  orderLookupByNumber: false,
   retentionDays: 30,
   aboutStore: "shopify",
   businessDescription: "",
@@ -43,7 +42,6 @@ const DEFAULTS: AssistantSettings = {
   allowOrderCancel: false,
   allowAddressChange: false,
   allowOrderEdit: false,
-  recogniseCustomers: false,
   chatRatings: true,
   orderFirstName: "optional",
   orderCompany: "hidden",
@@ -217,7 +215,7 @@ describe("Settings without typing", () => {
     expect(page.typedOnShow()).toEqual(["assistantName"]);
     expect(given(page.field("assistantName")).defaultValue).toBe("Ava");
     // Features are switches, policies and answers are lists.
-    expect(page.host.querySelectorAll("s-switch[name]").length).toBe(9);
+    expect(page.host.querySelectorAll("s-switch[name]").length).toBe(7);
     expect(page.host.querySelectorAll("s-select").length).toBeGreaterThan(15);
     expect(page.dirty()).toBe(false);
   });
@@ -251,19 +249,19 @@ describe("Settings without typing", () => {
 });
 
 describe("a feature's own options appear only once it is on", () => {
-  it("order status brings its two options with it", () => {
+  it("order status is one switch, with no options of its own", () => {
     const page = open();
-    expect(page.isShown("orderLookupByNumber")).toBe(false);
-    expect(page.isShown("recogniseCustomers")).toBe(false);
-
     page.toggle("orderLookupEnabled", true);
-    expect(page.isShown("orderLookupByNumber")).toBe(true);
-    expect(page.isShown("recogniseCustomers")).toBe(true);
     expect(page.draft().orderLookupEnabled).toBe(true);
     expect(page.dirty()).toBe(true);
+    // The order number alone and signed-in customers come with it on every
+    // store: neither is a switch, a line or a field.
+    for (const gone of ["orderLookupByNumber", "recogniseCustomers"]) {
+      expect(page.host.querySelector(`[name="${gone}"]`)).toBeNull();
+    }
+    expect(page.host.textContent).not.toMatch(/order number alone|signed-in customers/i);
 
     page.toggle("orderLookupEnabled", false);
-    expect(page.isShown("orderLookupByNumber")).toBe(false);
     expect(page.dirty()).toBe(false);
   });
 
@@ -836,7 +834,7 @@ describe("saving and discarding", () => {
 
     act(() => page.host.querySelector("form")!.dispatchEvent(new Event("reset", { bubbles: true })));
     expect(page.dirty()).toBe(false);
-    expect(page.isShown("orderLookupByNumber")).toBe(false);
+    expect(page.draft().orderLookupEnabled).toBe(false);
     expect(page.saved("topics")).toBe("{}");
   });
 

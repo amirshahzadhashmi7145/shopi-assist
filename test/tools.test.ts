@@ -733,7 +733,7 @@ describe("get_order_status", () => {
       { orderNumber: "1001" },
       {
         ...withReturns(basicsAdmin),
-        settings: { ...SHOPPER_DEFAULTS, orderLookupEnabled: true, orderLookupByNumber: true, allowReturns: true },
+        settings: { ...SHOPPER_DEFAULTS, orderLookupEnabled: true, allowReturns: true },
       },
     );
     expect(basics.json.shipments[0]).toMatchObject({ status: "DELIVERED", delivered: true });
@@ -777,17 +777,21 @@ describe("get_order_status", () => {
     expect(blank.ok).toBe(true);
   });
 
-  it("still asks for the email for any other order, and matches known orders by id", async () => {
+  it("gives only the basics for any other order, and matches known orders by id", async () => {
     const admin = fakeGraphql({ orders: { nodes: [{ ...order, id: "gid://shopify/Order/1001" }] } });
     const context = {
       ...enabled(admin),
       knownOrders: [{ id: "gid://shopify/Order/1005", name: "#1005", source: "placed" as const }],
     };
 
+    // Knowing one order proves nothing about another: its number alone gets
+    // the basic status, with no tracking and nothing personal.
     const other = await run("get_order_status", { orderNumber: "1001" }, context);
-    expect(other.json.error).toMatch(/email address or the phone number used on the order is needed too/);
-    // Nothing was looked up, so nothing about order 1001 leaked.
-    expect(admin.calls).toHaveLength(0);
+    expect(other.json).toMatchObject({ order: "#1001", paymentStatus: "PAID" });
+    expect(other.json.shipments[0].tracking).toBeUndefined();
+    expect(other.json.returns).toBeUndefined();
+    expect(other.content).not.toMatch(/1Z999|ups\.example|buyer@/i);
+    expect(other.json.note).toMatch(/Basic status only/);
 
     // A known name whose id no longer matches what Shopify returns is refused.
     const renamed = await run(
@@ -876,13 +880,12 @@ describe("get_order_status", () => {
     expect(admin.calls[0].query).not.toMatch(/phone/);
   });
 
-  it("gives only the basics from the order number alone, and only when the merchant allows it", async () => {
+  it("gives only the basics from the order number alone", async () => {
     const byNumber = (admin: ReturnType<typeof fakeGraphql>) => {
       const context = enabled(admin);
       const remembered: string[] = [];
       return {
         ...context,
-        settings: { ...context.settings, orderLookupByNumber: true },
         rememberOrder: async (found: { name: string }) => {
           remembered.push(found.name);
         },
@@ -929,12 +932,6 @@ describe("get_order_status", () => {
       attempts.push(await run("get_order_status", { orderNumber: String(1001 + index) }, limited));
     }
     expect(attempts.at(-1)!.json.error).toMatch(/Too many order lookups/);
-
-    // Without the merchant's opt-in, a number alone gets nothing.
-    const admin = fakeGraphql({ orders: { nodes: [order] } });
-    const off = await run("get_order_status", { orderNumber: "1001" }, enabled(admin));
-    expect(off.json.error).toMatch(/needed too/);
-    expect(admin.calls).toHaveLength(0);
   });
 
   it("gives the same answer for a wrong email as for a missing order", async () => {

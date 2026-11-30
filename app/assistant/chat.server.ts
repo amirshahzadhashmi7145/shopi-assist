@@ -337,12 +337,12 @@ export async function handleChatTurn(
   }
 
   // A shopper signed in to their store account: their own recent orders are
-  // known without proof. The id is the one Shopify signed onto the request.
+  // known without proof, on every store with order status on. The id is the
+  // one Shopify signed onto the request.
   const signedIn =
     input.audience === "shopper" &&
     !input.preview &&
     Boolean(input.customerId) &&
-    settings.recogniseCustomers &&
     settings.orderLookupEnabled;
   if (signedIn && input.admin) {
     // The admin client is the signed shop's own, so only its orders can come back.
@@ -396,7 +396,6 @@ export async function handleChatTurn(
         : undefined,
     settings: {
       orderLookupEnabled: settings.orderLookupEnabled,
-      orderLookupByNumber: settings.orderLookupEnabled && settings.orderLookupByNumber,
       allowReturns: settings.allowReturns,
       allowOrderCancel: settings.allowOrderCancel,
       allowAddressChange: settings.allowAddressChange,
@@ -479,8 +478,6 @@ export async function handleChatTurn(
     },
     merchantInstructions: settings.instructions,
     orderLookupEnabled: tools.some((tool) => tool.name === "get_order_status"),
-    orderLookupByNumber:
-      settings.orderLookupByNumber && tools.some((tool) => tool.name === "get_order_status"),
     cart: context.cart,
     knownOrders: orders,
     latestMessage: message,

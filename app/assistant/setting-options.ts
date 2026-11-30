@@ -439,8 +439,6 @@ export const SECTION_FIELDS = {
   ],
   orders: [
     "orderLookupEnabled",
-    "orderLookupByNumber",
-    "recogniseCustomers",
     "allowOrderCancel",
     "allowAddressChange",
     "orderFirstName",

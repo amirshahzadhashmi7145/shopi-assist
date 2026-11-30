@@ -62,7 +62,6 @@ export const settingsSchema = z.object({
   enabled: z.boolean(),
   instructions: text(2000, "instructions"),
   orderLookupEnabled: z.boolean(),
-  orderLookupByNumber: z.boolean(),
   retentionDays: z
     .number()
     .int("Use a whole number of days.")
@@ -90,7 +89,6 @@ export const settingsSchema = z.object({
   allowOrderCancel: z.boolean(),
   allowAddressChange: z.boolean(),
   allowOrderEdit: z.boolean(),
-  recogniseCustomers: z.boolean(),
   chatRatings: z.boolean(),
   // What the form for a change of delivery address asks for.
   orderFirstName: choice(ORDER_FORM_CHOICES.orderFirstName),
@@ -124,7 +122,6 @@ export const DEFAULT_SETTINGS: AssistantSettings = {
   enabled: true,
   instructions: "",
   orderLookupEnabled: false,
-  orderLookupByNumber: false,
   retentionDays: 30,
   aboutStore: "shopify",
   businessDescription: "",
@@ -140,7 +137,6 @@ export const DEFAULT_SETTINGS: AssistantSettings = {
   allowOrderCancel: false,
   allowAddressChange: false,
   allowOrderEdit: false,
-  recogniseCustomers: false,
   chatRatings: true,
   orderFirstName: "optional",
   orderCompany: "hidden",
@@ -193,7 +189,6 @@ export async function getSettings(
     enabled: row.enabled,
     instructions: row.instructions,
     orderLookupEnabled: row.orderLookupEnabled,
-    orderLookupByNumber: row.orderLookupByNumber,
     retentionDays: row.retentionDays,
     aboutStore: pickOr(ABOUT_STORE_CHOICES, row.aboutStore),
     businessDescription: row.businessDescription,
@@ -215,7 +210,6 @@ export async function getSettings(
     allowOrderCancel: row.allowOrderCancel,
     allowAddressChange: row.allowAddressChange,
     allowOrderEdit: row.allowOrderEdit,
-    recogniseCustomers: row.recogniseCustomers,
     chatRatings: row.chatRatings ?? true,
     orderFirstName: pickOr(ORDER_FORM_CHOICES.orderFirstName, row.orderFirstName),
     orderCompany: pickOr(ORDER_FORM_CHOICES.orderCompany, row.orderCompany),
@@ -290,12 +284,10 @@ export async function saveSettings(
 const BOOLEAN_FIELDS: readonly SettingsField[] = [
   "enabled",
   "orderLookupEnabled",
-  "orderLookupByNumber",
   "allowReturns",
   "allowOrderCancel",
   "allowAddressChange",
   "allowOrderEdit",
-  "recogniseCustomers",
   "chatRatings",
 ];
 const NUMBER_FIELDS: readonly SettingsField[] = ["retentionDays"];

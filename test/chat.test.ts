@@ -136,7 +136,7 @@ describe("handleChatTurn", () => {
   it("offers a signed-in shopper only the orders that can be returned right now", async () => {
     await saveSettings(
       SHOP_A,
-      { orderLookupEnabled: true, recogniseCustomers: true, allowReturns: true },
+      { orderLookupEnabled: true, allowReturns: true },
       db,
     );
     const order = (number: number) => ({ id: `gid://shopify/Order/${number}`, name: `#${number}` });
@@ -186,7 +186,7 @@ describe("handleChatTurn", () => {
   });
 
   it("answers again when the model asks a known shopper for an email or phone number", async () => {
-    await saveSettings(SHOP_A, { orderLookupEnabled: true, recogniseCustomers: true }, db);
+    await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
     const admin = () =>
       fakeGraphql({
         shop: { name: "Shop A" },
@@ -347,7 +347,7 @@ describe("handleChatTurn", () => {
     await turn({ admin: fakeGraphql({ shop: { name: "Shop A" } }) }, { provider });
 
     expect(provider.requests[0].tools.map((tool) => tool.name)).toContain("get_order_status");
-    expect(provider.requests[0].messages[0].content).toContain("the order number and proof that it is theirs");
+    expect(provider.requests[0].messages[0].content).toContain("with the order number alone, so look it up as soon as you have the number");
   });
 
   it("puts the merchant's guidance and the server-side shop name in the prompt", async () => {
@@ -639,24 +639,21 @@ describe("handleChatTurn", () => {
     expect(await db.conversationOrder.count()).toBe(0);
   });
 
-  it("allows lookups by order number alone only when both order settings are on", async () => {
+  it("allows lookups by order number alone on every store with order status on, and on no other", async () => {
     const system = async () => {
       const provider = scriptedProvider([text("ok")]);
       await turn({ admin: fakeGraphql({ shop: { name: "Shop A" } }) }, { provider });
       return provider.requests[0].messages[0].content as string;
     };
 
-    await saveSettings(SHOP_A, { orderLookupEnabled: false, orderLookupByNumber: true }, db);
+    await saveSettings(SHOP_A, { orderLookupEnabled: false }, db);
     expect(await system()).toMatch(/you cannot look up orders/);
 
-    await saveSettings(SHOP_A, { orderLookupEnabled: true, orderLookupByNumber: false }, db);
-    expect(await system()).toMatch(/proof that it is theirs/);
-
-    await saveSettings(SHOP_A, { orderLookupByNumber: true }, db);
+    await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
     expect(await system()).toMatch(/with the order number alone, so look it up as soon as you have the number/);
   });
 
-  it("recognises a signed-in customer's own orders, only when the merchant allows it", async () => {
+  it("recognises a signed-in customer's own orders, on every store with order status on", async () => {
     const adminFor = (name: string) =>
       fakeGraphql({
         shop: { name: "Shop A" },
@@ -669,7 +666,7 @@ describe("handleChatTurn", () => {
       return { system: provider.requests[0].messages[0].content as string, admin };
     };
 
-    await saveSettings(SHOP_A, { orderLookupEnabled: true, recogniseCustomers: true }, db);
+    await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
     const signedIn = await prompt({ customerId: "7001", admin: adminFor("#2001") });
     expect(signedIn.system).toContain("#2001 (on their account: they are signed in)");
     expect(signedIn.system).toMatch(/This shopper is signed in/);
@@ -691,13 +688,13 @@ describe("handleChatTurn", () => {
     expect(guest.system).not.toMatch(/signed in/);
     expect(guest.system).not.toContain("#2002");
 
-    // Nor does anyone while the merchant has it switched off.
-    await saveSettings(SHOP_A, { recogniseCustomers: false }, db);
+    // Nor does anyone while the merchant has order status switched off.
+    await saveSettings(SHOP_A, { orderLookupEnabled: false }, db);
     const off = await prompt({ visitorId: "visitor-0003", customerId: "7003", admin: adminFor("#2003") });
     expect(off.system).not.toContain("#2003");
 
     // Staff trying the assistant in the admin are not a customer.
-    await saveSettings(SHOP_A, { recogniseCustomers: true }, db);
+    await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
     const preview = await prompt({ preview: true, customerId: "7004", admin: adminFor("#2004") });
     expect(preview.system).not.toContain("#2004");
   });

@@ -29,8 +29,6 @@ export interface ToolContext {
   /** What the merchant has switched on for shoppers. */
   settings: {
     orderLookupEnabled: boolean;
-    /** Basic status from the order number alone. Off unless the merchant opts in. */
-    orderLookupByNumber?: boolean;
     allowReturns: boolean;
     /** Changes to an existing order. All off unless the merchant opts in. */
     allowOrderCancel?: boolean;

@@ -4,10 +4,10 @@
  * Everything here is reachable by anonymous visitors, so each tool must only
  * expose what a visitor could already see on the storefront. Catalog data
  * comes from the Storefront API, which only returns published products. The
- * single exception is `get_order_status`, which is opt-in per shop. It is gated
- * on the shopper proving the order is theirs (order number plus the checkout
- * email or the phone number on the order), unless the merchant has also opted
- * in to giving the bare basics for an order number alone.
+ * single exception is `get_order_status`, which is opt-in per shop. The order
+ * number alone gets the bare basics; anything more is gated on the shopper
+ * proving the order is theirs (order number plus the checkout email or the
+ * phone number on the order).
  */
 import { z } from "zod";
 
@@ -1586,11 +1586,11 @@ export async function findVerifiedOrder(
 }
 
 /**
- * Finds an order by its number alone. Only used when the merchant has opted
- * in, and only for the basics: an order number proves nothing about who is
- * asking, so the caller must not hand back anything personal. The per-address
- * and per-shop throttles still apply, which slows down walking through order
- * numbers but does not prevent it. That trade-off is the merchant's choice.
+ * Finds an order by its number alone. Only for the basics: an order number
+ * proves nothing about who is asking, so the caller must not hand back
+ * anything personal. The per-address and per-shop throttles still apply,
+ * which slows down walking through order numbers but does not prevent it.
+ * That trade-off comes with switching order status on.
  */
 async function findOrderByNumber(
   context: ToolContext,
@@ -1634,7 +1634,7 @@ function shipmentState(fulfillment: VerifiedOrder["fulfillments"][number]) {
 const getOrderStatus = defineTool({
   name: "get_order_status",
   description:
-    "Check the status of the shopper's order by its order number. Whether proof is also needed (the email address or the phone number used on the order, either one) depends on the store, and your instructions say which. Proof is never needed for an order placed or already proved earlier in this chat. The tracking number and link are only returned for such an order or when proof is given.",
+    "Check the status of the shopper's order by its order number. The number alone gets the basic status. Proof (the email address or the phone number used on the order, either one) is never needed for an order placed or already proved earlier in this chat. The tracking number and link are only returned for such an order or when proof is given.",
   audiences: ["shopper"],
   schema: z.object(orderProofSchema),
   // Off unless the merchant turned it on in the app settings.
@@ -1652,9 +1652,9 @@ const getOrderStatus = defineTool({
         ),
       );
 
-    // The merchant's opt-in: the basics from the number alone. No tracking
-    // number or link, since those lead to where the parcel is going.
-    if (!proved && context.settings.orderLookupByNumber) {
+    // The basics from the number alone. No tracking number or link, since
+    // those lead to where the parcel is going.
+    if (!proved) {
       const order = await findOrderByNumber(context, orderNumber);
       return {
         output: {

@@ -250,23 +250,9 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
         <Toggle
           name="orderLookupEnabled"
           label="Order status"
-          details="Shoppers get payment, delivery and tracking status with their order number and checkout email or phone."
+          details="Shoppers get payment and delivery status with their order number. Tracking needs their checkout email or phone too."
           on={settings.orderLookupEnabled}
         />
-        <Reveal open={values.orderLookupEnabled} nested>
-          <Toggle
-            name="orderLookupByNumber"
-            label="Allow the order number alone"
-            details="Shares only the date, payment status and delivery status. Order numbers are easy to guess; tracking still needs proof."
-            on={settings.orderLookupByNumber}
-          />
-          <Toggle
-            name="recogniseCustomers"
-            label="Recognise signed-in customers"
-            details="Shoppers signed in to their account can ask about their own recent orders without an order number."
-            on={settings.recogniseCustomers}
-          />
-        </Reveal>
         <Toggle
           name="allowOrderCancel"
           label="Cancellations"

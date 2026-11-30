@@ -40,12 +40,12 @@ model ShopSettings {
   enabled            Boolean  @default(true)
   // Extra guidance from the merchant, appended to the shopper system prompt.
   instructions       String   @default("")
-  // Opt-in: lets shoppers check an order's status with order number + checkout email.
+  // Opt-in: lets shoppers check an order's status. The order number alone
+  // gets the basics (date, payment status, delivery status); tracking and
+  // everything else need the checkout email or the phone number on the order
+  // as well, or a shopper signed in to their own account. Neither of those is
+  // a setting of its own: every store with order status on has both.
   orderLookupEnabled Boolean  @default(false)
-  // Opt-in on top of the above: basic status from the order number alone.
-  // Less private, since order numbers can be guessed; tracking details and
-  // return requests still need the checkout email.
-  orderLookupByNumber Boolean @default(false)
   // Conversations older than this are deleted.
   retentionDays      Int      @default(30)
 
@@ -80,9 +80,6 @@ model ShopSettings {
   allowOrderCancel    Boolean @default(false)
   allowAddressChange  Boolean @default(false)
   allowOrderEdit      Boolean @default(false)
-  // Opt-in: a shopper signed in to their store account gets their own recent
-  // orders without giving an order number or email.
-  recogniseCustomers  Boolean @default(false)
   // Shoppers can give the chat a thumbs-up or thumbs-down.
   chatRatings         Boolean @default(true)
   // What the form for a change of delivery address asks for. Shopify has the

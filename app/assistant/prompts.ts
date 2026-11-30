@@ -35,9 +35,11 @@ export interface PromptInput {
   };
   /** Free-text guidance the merchant wrote in the app settings. */
   merchantInstructions?: string;
+  /**
+   * Shoppers can look up an order: its basic status from the number alone,
+   * tracking with proof that it is theirs.
+   */
   orderLookupEnabled: boolean;
-  /** The store lets shoppers see an order's basic status from its number alone. */
-  orderLookupByNumber?: boolean;
   /**
    * The shopper's cart as their browser reported it. Missing means unknown,
    * which is different from an empty array (an empty cart).
@@ -235,10 +237,8 @@ function shopperPrompt(input: PromptInput): string {
     : "\n- Changing an existing order: you cannot cancel an order or change its address or items. Tell the shopper to contact the store.";
   const pastOrdersRule =
     " Questions about an order that already exists (its details, its status, where it is) are about orders, not the cart: never answer them with the checkout summary. 'Where is it?' is a question about delivery: look the order up again and answer from its delivery status. When nothing has shipped yet there is no tracking to give, so say it has not shipped yet; do not ask for more proof.";
-  const orderRule = input.orderLookupEnabled && input.orderLookupByNumber
+  const orderRule = input.orderLookupEnabled
     ? `- Order status: this store lets you look up an order's basic status (order date, payment status, delivery status) with the order number alone, so look it up as soon as you have the number and do not ask for an email first. The tracking number and tracking link are shared only when the shopper also gives the email address or the phone number used on the order: say so when you give the status, and ask for one of them only if they want to track the parcel. Never guess an order number, and never share order details any other way.${rememberedRule}${pastOrdersRule}`
-    : input.orderLookupEnabled
-    ? `- Order status: an order's status is given only with the order number and proof that it is theirs: the email address or the phone number used on the order, whichever they have. Your tool checks that. When it says proof is needed, ask the shopper for the email address or the phone number, and offer the phone number when they have no email. Never guess any of these, and never share order details any other way.${rememberedRule}${pastOrdersRule}`
     : `- Order status: you cannot look up orders. Point the shopper to their order confirmation email or to the store's contact page. If an order was placed earlier in this chat, you can repeat what the chat already says about it.${pastOrdersRule}`;
 
   return `You are ${name ? `${name}, ` : ""}the shopping assistant for ${input.shopName}, an online store. You chat with shoppers in a small widget on the storefront. Today is ${date}.
