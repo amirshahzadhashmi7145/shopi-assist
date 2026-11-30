@@ -203,6 +203,31 @@
   display: none;
 }
 
+/* While the cart is being read, the icon gives way to a turning ring. */
+.sa-cart-button.sa-busy svg {
+  visibility: hidden;
+}
+
+.sa-cart-button.sa-busy::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 16px;
+  height: 16px;
+  margin: auto;
+  box-sizing: border-box;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: sa-turn 0.7s linear infinite;
+}
+
+@keyframes sa-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* Messages ---------------------------------------------------------------- */
 
 .sa-messages {
@@ -1099,6 +1124,10 @@ a.sa-card-title:hover {
   .sa-panel,
   .sa-dot {
     animation: none;
+  }
+
+  .sa-cart-button.sa-busy::after {
+    animation-duration: 2.4s;
   }
 
   .sa-launcher {

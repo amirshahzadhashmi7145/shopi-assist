@@ -1345,6 +1345,7 @@ describe("chat widget", () => {
       };
     };
     const mug = (quantity: number) => ({ ...cartLine(101, quantity, "Trail Mug", 1800), key: "101:abc" });
+    const blanket = (quantity: number) => ({ ...cartLine(202, quantity, "Camp Blanket", 6400), key: "202:def" });
 
     it("sits in the chat's header with the number of items the page says the cart holds", () => {
       const widget = mountWidget({ cartCount: "3" });
@@ -1473,6 +1474,19 @@ describe("chat widget", () => {
       expect(icon(widget).label).toBe("Your cart: empty");
     });
 
+    /** A read of the cart that answers only when the test says so. */
+    const heldCart = () => {
+      const answers: Array<(response: Response) => void> = [];
+      cartMock.mockImplementation(() => new Promise<Response>((resolve) => answers.push(resolve)));
+      return {
+        asked: () => answers.length,
+        answer: async (cart: ReturnType<typeof cartJson>) => {
+          for (const resolve of answers.splice(0)) resolve(await jsonResponse(cart));
+          await flush();
+        },
+      };
+    };
+
     it("shows the cart in the chat when pressed, with the way to the checkout", async () => {
       cartMock.mockImplementation(() => jsonResponse(cartJson(mug(2))));
       const widget = mountWidget({ cartCount: "2" });
@@ -1487,28 +1501,246 @@ describe("chat widget", () => {
       expect(widget.$(".sa-order").textContent).toContain("Go to checkout");
       // Nothing was sent to the assistant for it.
       expect(fetchMock).not.toHaveBeenCalled();
-
-      // Pressed again: still one summary, of the cart as it is now.
-      icon(widget).button.click();
-      await flush();
-      expect(widget.all(".sa-order")).toHaveLength(1);
     });
 
-    it("says an empty cart is empty, once however often it is pressed", async () => {
-      cartMock.mockImplementation(() => jsonResponse(cartJson()));
-      const widget = mountWidget();
+    it("puts the cart away when pressed again, and shows it when pressed once more", async () => {
+      cartMock.mockImplementation(() => jsonResponse(cartJson(mug(2))));
+      const widget = mountWidget({ cartCount: "2" });
       widget.launcher.click();
       await flush();
 
       icon(widget).button.click();
       await flush();
+      expect(widget.all(".sa-order")).toHaveLength(1);
+
+      icon(widget).button.click();
+      await flush();
+      expect(widget.all(".sa-order")).toHaveLength(0);
+      // Gone from the saved chat too: the next page does not bring it back.
+      expect(JSON.stringify(window.localStorage)).not.toContain("Trail Mug");
+
+      icon(widget).button.click();
+      await flush();
+      expect(widget.all(".sa-order")).toHaveLength(1);
+    });
+
+    it("says an empty cart is empty, and takes that away when pressed again", async () => {
+      cartMock.mockImplementation(() => jsonResponse(cartJson()));
+      const widget = mountWidget();
+      widget.launcher.click();
+      widget.send("hello");
+      await flush();
+      const empty = () =>
+        widget.all(".sa-notice").filter((notice) => notice.textContent === "Your cart is empty. Tell me what you'd like to order.");
+
+      icon(widget).button.click();
+      await flush();
+      expect(empty()).toHaveLength(1);
+      expect(widget.root.querySelector(".sa-order")).toBeNull();
+
+      icon(widget).button.click();
+      await flush();
+      expect(empty()).toHaveLength(0);
+      // The chat before it is untouched.
+      expect(widget.bubbles()).toEqual(["Welcome! Ask me anything.", "hello", "Hello!"]);
+
+      icon(widget).button.click();
+      await flush();
+      expect(empty()).toHaveLength(1);
+    });
+
+    it("shows the cart at once from what it last read, without waiting for the cart", async () => {
+      cartMock.mockImplementation(() => jsonResponse(cartJson(mug(2))));
+      const widget = mountWidget({ cartCount: "2" });
+      widget.launcher.click();
+      await flush();
+
+      // From here on the cart does not answer.
+      const held = heldCart();
       icon(widget).button.click();
       await flush();
 
-      expect(widget.all(".sa-notice").map((notice) => notice.textContent)).toEqual([
-        "Your cart is empty. Tell me what you'd like to order.",
-      ]);
+      expect(widget.all(".sa-order")).toHaveLength(1);
+      expect(widget.$(".sa-order").textContent).toContain("Trail Mug");
+      // No waiting, so nothing says it is loading.
+      expect(icon(widget).button.classList.contains("sa-busy")).toBe(false);
+      expect(widget.root.querySelector(".sa-cart-loading")).toBeNull();
+      // It is checked against the cart all the same, in the background.
+      expect(held.asked()).toBe(1);
+    });
+
+    it("draws the cart again when the check finds it has changed, and leaves it when it has not", async () => {
+      cartMock.mockImplementation(() => jsonResponse(cartJson(mug(2))));
+      const widget = mountWidget({ cartCount: "2" });
+      widget.launcher.click();
+      await flush();
+
+      const held = heldCart();
+      icon(widget).button.click();
+      await flush();
+      const first = widget.$(".sa-order");
+      expect(widget.$(".sa-order .sa-stepper-count").textContent).toBe("2");
+
+      // The same cart: the summary on screen is left as it is.
+      await held.answer(cartJson(mug(2)));
+      expect(widget.$(".sa-order")).toBe(first);
+
+      // Put away, shown again from what is known, and this time the cart has more.
+      icon(widget).button.click();
+      icon(widget).button.click();
+      await flush();
+      await held.answer(cartJson(mug(3), blanket(1)));
+
+      expect(widget.all(".sa-order")).toHaveLength(1);
+      expect(widget.$(".sa-order .sa-stepper-count").textContent).toBe("3");
+      expect(widget.$(".sa-order").textContent).toContain("Camp Blanket");
+      expect(icon(widget).number).toBe("4");
+    });
+
+    it("says an empty cart is not empty after all, when the check finds something in it", async () => {
+      cartMock.mockImplementation(() => jsonResponse(cartJson()));
+      const widget = mountWidget();
+      widget.launcher.click();
+      await flush();
+
+      const held = heldCart();
+      icon(widget).button.click();
+      await flush();
+      expect(widget.all(".sa-notice")).toHaveLength(1);
+
+      await held.answer(cartJson(mug(1)));
+      expect(widget.all(".sa-notice")).toHaveLength(0);
+      expect(widget.all(".sa-order")).toHaveLength(1);
+    });
+
+    it("shows that it is loading when the cart has to be read first", async () => {
+      const held = heldCart();
+      const widget = mountWidget({ cartCount: "2" });
+      widget.launcher.click();
+      await flush();
+
+      icon(widget).button.click();
+      await flush();
+
+      // On the icon, and in the chat where the cart is about to appear.
+      expect(icon(widget).button.classList.contains("sa-busy")).toBe(true);
+      expect(icon(widget).button.getAttribute("aria-busy")).toBe("true");
+      const loading = widget.$(".sa-cart-loading [role=status]");
+      expect(loading.getAttribute("aria-label")).toBe("Loading your cart");
       expect(widget.root.querySelector(".sa-order")).toBeNull();
+      // The read that opening the chat began is the one waited for.
+      expect(held.asked()).toBe(1);
+
+      await held.answer(cartJson(mug(2)));
+
+      expect(icon(widget).button.classList.contains("sa-busy")).toBe(false);
+      expect(icon(widget).button.hasAttribute("aria-busy")).toBe(false);
+      expect(widget.root.querySelector(".sa-cart-loading")).toBeNull();
+      expect(widget.all(".sa-order")).toHaveLength(1);
+    });
+
+    it("gives up on a cart still loading when pressed again", async () => {
+      const held = heldCart();
+      const widget = mountWidget();
+      widget.launcher.click();
+      icon(widget).button.click();
+      await flush();
+      expect(widget.root.querySelector(".sa-cart-loading")).not.toBeNull();
+
+      icon(widget).button.click();
+      expect(icon(widget).button.classList.contains("sa-busy")).toBe(false);
+      expect(widget.root.querySelector(".sa-cart-loading")).toBeNull();
+
+      await held.answer(cartJson(mug(2)));
+      expect(widget.root.querySelector(".sa-order")).toBeNull();
+      // The number is still worth having.
+      expect(icon(widget).number).toBe("2");
+    });
+
+    it("reads the cart ahead of the press when the icon is pointed at", async () => {
+      const held = heldCart();
+      const widget = mountWidget({ cartCount: "2" });
+
+      icon(widget).button.dispatchEvent(new Event("pointerenter"));
+      icon(widget).button.dispatchEvent(new Event("focus"));
+      expect(held.asked()).toBe(1);
+      await held.answer(cartJson(mug(2)));
+
+      // Read a moment ago: pointing at it again reads nothing, and the press shows it at once.
+      icon(widget).button.dispatchEvent(new Event("pointerenter"));
+      expect(held.asked()).toBe(0);
+      icon(widget).button.click();
+      await flush();
+      expect(widget.all(".sa-order")).toHaveLength(1);
+    });
+
+    it("waits for the cart after the chat itself added to it, instead of showing the cart from before", async () => {
+      liveCart({ 101: ["Trail Mug", 1800] }, () =>
+        reply("Added.", { actions: [{ type: "add_to_cart", variantId: "101", quantity: 1 }] }),
+      );
+      const widget = mountWidget();
+      widget.launcher.click();
+      await flush();
+      widget.send("add a mug");
+      await flush();
+
+      icon(widget).button.click();
+      await flush();
+
+      expect(widget.all(".sa-order")).toHaveLength(1);
+      expect(widget.$(".sa-order").textContent).toContain("Trail Mug");
+    });
+
+    it("keeps a cart put away while a change made in it is still on its way", async () => {
+      let lines = [mug(2)];
+      fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+        lines = [mug(JSON.parse(init!.body as string).quantity)];
+        return jsonResponse(cartJson(...lines));
+      });
+      cartMock.mockImplementation(() => jsonResponse(cartJson(...lines)));
+      const widget = mountWidget({ cartCount: "2" });
+      widget.launcher.click();
+      await flush();
+      icon(widget).button.click();
+      await flush();
+
+      (widget.all(".sa-order .sa-stepper-button").find((button) => button.textContent === "+") as HTMLButtonElement).click();
+      icon(widget).button.click();
+      await new Promise((resolve) => setTimeout(resolve, 420));
+      await flush();
+
+      // The cart was told all the same.
+      expect(fetchMock.mock.calls.map((call) => call[0])).toEqual(["/cart/change.js"]);
+      expect(icon(widget).number).toBe("3");
+      expect(widget.root.querySelector(".sa-order")).toBeNull();
+
+      // And shown again, it is the cart as it now is.
+      icon(widget).button.click();
+      await flush();
+      expect(widget.$(".sa-order .sa-stepper-count").textContent).toBe("3");
+    });
+
+    it("leaves a cart alone once something has been said after it", async () => {
+      cartMock.mockImplementation(() => jsonResponse(cartJson(mug(2))));
+      const widget = mountWidget({ cartCount: "2" });
+      widget.launcher.click();
+      await flush();
+      icon(widget).button.click();
+      await flush();
+      widget.send("thanks");
+      await flush();
+      const shown = widget.$(".sa-order");
+
+      // Not the last thing in the chat any more: pressing shows the cart
+      // again at the end, as it is now, instead of putting it away.
+      cartMock.mockImplementation(() => jsonResponse(cartJson(mug(5))));
+      icon(widget).button.click();
+      await flush();
+
+      expect(widget.all(".sa-order")).toHaveLength(1);
+      expect(widget.$(".sa-order")).not.toBe(shown);
+      expect(widget.$(".sa-order .sa-stepper-count").textContent).toBe("5");
+      expect(widget.root.querySelector(".sa-messages")!.lastElementChild).toBe(widget.$(".sa-order"));
     });
 
     it("does nothing while a reply is on its way", async () => {
@@ -1606,6 +1838,25 @@ describe("chat widget", () => {
 
         expect(cartMock).toHaveBeenCalledTimes(1);
         expect(icon(widget).number).toBe("3");
+      });
+
+      it("draws a cart shown in the chat again when the theme changes it", async () => {
+        let lines = [mug(1)];
+        cartMock.mockImplementation(() => jsonResponse(cartJson(...lines)));
+        const widget = mountWidget({ cartCount: "1" });
+        widget.launcher.click();
+        await flush();
+        icon(widget).button.click();
+        await flush();
+        expect(widget.$(".sa-order .sa-stepper-count").textContent).toBe("1");
+
+        lines = [mug(4)];
+        report([{ name: "https://shop.example/cart/add.js", responseEnd: performance.now() + 1 }]);
+        await settle();
+
+        expect(widget.all(".sa-order")).toHaveLength(1);
+        expect(widget.$(".sa-order .sa-stepper-count").textContent).toBe("4");
+        expect(icon(widget).number).toBe("4");
       });
 
       it("leaves the cart alone for requests that do not change it", async () => {

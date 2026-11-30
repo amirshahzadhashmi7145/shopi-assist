@@ -37,6 +37,9 @@
   var CART_WATCH_DELAY_MS = 300;
   // The cart icon says "99+" for more than this.
   var MAX_CART_COUNT = 99;
+  // Pointing at the cart icon reads the cart ahead of the press, unless it
+  // was read this recently.
+  var CART_AHEAD_MS = 5000;
   var MAX_CARD_VARIANTS = 12;
   var MAX_SUMMARY_LINES = 12;
 
@@ -228,6 +231,27 @@
     }, 0);
   }
 
+  /** True when an order summary on screen says what this cart holds: no need to draw it again. */
+  function showsCart(entry, cart) {
+    var now = orderSummary(cart, null, null);
+    var lines = Array.isArray(entry.lines) ? entry.lines : [];
+    return (
+      entry.currency === now.currency &&
+      entry.subtotal === now.subtotal &&
+      entry.more === now.more &&
+      lines.length === now.lines.length &&
+      now.lines.every(function (line, index) {
+        var shown = lines[index] || {};
+        return (
+          shown.key === line.key &&
+          shown.title === line.title &&
+          shown.quantity === line.quantity &&
+          shown.total === line.total
+        );
+      })
+    );
+  }
+
   /** The cart in the few words the assistant needs: what, and how many. */
   function cartSnapshot(cart) {
     var byVariant = {};
@@ -408,6 +432,14 @@
     this.cartChangedAt = 0;
     // When the cart was last asked what it holds.
     this.cartAskedAt = 0;
+    // The cart as Shopify last gave it, kept for this page only, so pressing
+    // the cart icon can show it at once. See showCart.
+    this.cart = null;
+    // The read of the cart the cart icon is waiting for, if any.
+    this.cartLoading = null;
+    // Counts the presses on the cart icon: a read that comes back after the
+    // shopper pressed again is not drawn.
+    this.cartPress = 0;
     // The open address form (for a change of delivery address on an order),
     // if any. Its contents are never stored.
     this.orderForm = null;
@@ -533,6 +565,12 @@
     cartButton.appendChild(this.cartCountEl);
     cartButton.addEventListener("click", function () {
       self.showCart();
+    });
+    // About to be pressed: read the cart now, so the press shows it at once.
+    ["pointerenter", "focus"].forEach(function (about) {
+      cartButton.addEventListener(about, function () {
+        if (!self.cart || now() - self.cartSeenAt > CART_AHEAD_MS) self.loadCart();
+      });
     });
     this.cartButton = cartButton;
     this.setCartCount(this.cartCount);
@@ -768,8 +806,9 @@
       return;
     }
     this.open({ focus: true });
-    // The cart icon is about to be looked at: make sure its number is right.
-    this.refreshCartCount();
+    // The cart icon is about to be looked at: make sure its number is right,
+    // and a cart shown in the chat with it.
+    this.refreshCart();
   };
 
   Widget.prototype.open = function (options) {
@@ -2035,6 +2074,7 @@
   Widget.prototype.noteCart = function (cart, asOf) {
     if (asOf < this.cartSeenAt) return;
     this.cartSeenAt = asOf;
+    this.cart = cart;
     this.setCartCount(cartItemCount(cart));
   };
 
@@ -2042,6 +2082,106 @@
   Widget.prototype.refreshCartCount = function () {
     // Reading the cart is what sets the number: see fetchCart.
     return this.fetchCart();
+  };
+
+  /** The same, and a cart shown in the chat is drawn again if it has changed. */
+  Widget.prototype.refreshCart = function () {
+    var self = this;
+    return this.loadCart().then(function (cart) {
+      self.followCart(cart);
+    });
+  };
+
+  /**
+   * Reads the cart for the cart icon. Presses, and pointing at the icon
+   * before a press, share one read instead of each making their own.
+   */
+  Widget.prototype.loadCart = function () {
+    var self = this;
+    if (!this.cartLoading) {
+      var read = this.fetchCart().then(function (cart) {
+        if (self.cartLoading === read) self.cartLoading = null;
+        return cart;
+      });
+      this.cartLoading = read;
+    }
+    return this.cartLoading;
+  };
+
+  /**
+   * The cart as last read, when nothing is known to have changed it since.
+   * Null when it has to be read first.
+   */
+  Widget.prototype.knownCart = function () {
+    return this.cart && this.cartSeenAt >= this.cartChangedAt ? this.cart : null;
+  };
+
+  /** The last thing in the chat, when it is the cart: its summary, or the line saying it is empty. */
+  Widget.prototype.shownCart = function () {
+    var last = this.state.messages[this.state.messages.length - 1];
+    if (!last) return null;
+    if (last.role === "order") return last;
+    return last.role === "notice" && last.text === EMPTY_CART_TEXT ? last : null;
+  };
+
+  /**
+   * Takes the cart off the screen and out of the saved chat, where it is the
+   * last thing there. Changes still on their way to the cart are not undone.
+   */
+  Widget.prototype.closeCart = function () {
+    var shown = this.shownCart();
+    if (!shown) return;
+    this.state.messages.pop();
+    this.saveState();
+    var drawn = this.messagesEl.querySelectorAll(
+      shown.role === "order" ? ".sa-order:not(.sa-order-form)" : ".sa-notice",
+    );
+    for (var i = drawn.length - 1; i >= 0; i -= 1) {
+      if (shown.role === "order") {
+        drawn[i].parentNode.removeChild(drawn[i]);
+      } else if (drawn[i].firstChild && drawn[i].firstChild.textContent === EMPTY_CART_TEXT) {
+        drawn[i].parentNode.removeChild(drawn[i]);
+        break;
+      }
+    }
+  };
+
+  /**
+   * Draws the cart shown in the chat again when the cart no longer holds
+   * what it says: the theme changed it, or it was shown from an earlier
+   * read. Left alone while the shopper is changing it there themselves, and
+   * once anything has been said after it.
+   */
+  Widget.prototype.followCart = function (cart) {
+    // Not the newest answer: a change made since has been drawn already.
+    if (!cart || this.cart !== cart || this.pending) return undefined;
+    if (Object.keys(this.cartQueue).length || Object.keys(this.cartRemoving).length) return undefined;
+    var shown = this.shownCart();
+    if (!shown) return undefined;
+    if (shown.role === "order" ? showsCart(shown, cart) : !cart.items.length) return undefined;
+    if (shown.role !== "order") this.closeCart();
+    return this.showOrderSummary(undefined, cart);
+  };
+
+  /** Shows on the cart icon, and in the chat, that the cart is being read. */
+  Widget.prototype.setCartBusy = function (busy) {
+    this.cartButton.classList.toggle("sa-busy", busy);
+    if (busy) this.cartButton.setAttribute("aria-busy", "true");
+    else this.cartButton.removeAttribute("aria-busy");
+    if (this.cartBusyEl && this.cartBusyEl.parentNode) {
+      this.cartBusyEl.parentNode.removeChild(this.cartBusyEl);
+    }
+    this.cartBusyEl = null;
+    if (!busy) return;
+    var row = el("div", "sa-row sa-row-assistant sa-cart-loading");
+    var bubble = el("div", "sa-bubble sa-typing");
+    bubble.setAttribute("role", "status");
+    bubble.setAttribute("aria-label", "Loading your cart");
+    for (var i = 0; i < 3; i += 1) bubble.appendChild(el("span", "sa-dot"));
+    row.appendChild(bubble);
+    this.messagesEl.appendChild(row);
+    this.cartBusyEl = row;
+    this.scrollToEnd();
   };
 
   /**
@@ -2070,7 +2210,7 @@
         window.clearTimeout(timer);
         timer = window.setTimeout(function () {
           // The widget's own changes have set the number already.
-          if (self.cartChangedAt > self.cartSeenAt) self.refreshCartCount();
+          if (self.cartChangedAt > self.cartSeenAt) self.refreshCart();
         }, CART_WATCH_DELAY_MS);
       }).observe({ type: "resource" });
     } catch (error) {
@@ -2079,27 +2219,49 @@
   };
 
   /**
-   * The cart icon was pressed: shows what is in the cart, with the way to the
-   * checkout, or says it is empty. Not while a reply is on its way, which may
-   * be about to show the cart itself.
+   * The cart icon was pressed. Shows what is in the cart, with the way to the
+   * checkout, or says it is empty; pressed again, puts it away.
+   *
+   * The cart is shown at once from what the widget last read of it, and then
+   * checked against the cart itself. Only when nothing has been read yet, or
+   * something has changed the cart since, does the shopper wait for the
+   * read, and is shown that they are waiting.
+   *
+   * Not while a reply is on its way, which may be about to show the cart.
    */
   Widget.prototype.showCart = function () {
     var self = this;
-    if (this.pending || this.showingCart) return Promise.resolve();
-    this.showingCart = true;
-    return this.fetchCart()
-      .then(function (cart) {
-        var last = self.state.messages[self.state.messages.length - 1];
-        // Said already, and nothing has been said since: once is enough.
-        if (cart && !cart.items.length && last && last.role === "notice" && last.text === EMPTY_CART_TEXT) {
-          self.scrollToEnd();
+    if (this.pending) return Promise.resolve();
+    var press = (this.cartPress += 1);
+    // Pressed again while it was being read: never mind.
+    if (this.cartBusyEl) {
+      this.setCartBusy(false);
+      return Promise.resolve();
+    }
+    if (this.shownCart()) {
+      this.closeCart();
+      return Promise.resolve();
+    }
+
+    var known = this.knownCart();
+    if (known) {
+      return this.showOrderSummary(undefined, known).then(function () {
+        return self.loadCart().then(function (cart) {
+          if (press === self.cartPress) return self.followCart(cart);
           return undefined;
-        }
-        return self.showOrderSummary(undefined, cart || undefined);
-      })
-      .then(function () {
-        self.showingCart = false;
+        });
       });
+    }
+
+    this.setCartBusy(true);
+    return this.loadCart().then(function (cart) {
+      if (press !== self.cartPress) return undefined;
+      self.setCartBusy(false);
+      // A message sent meanwhile has the chat now.
+      if (self.pending) return undefined;
+      // A change that came back while this was being read is newer than it.
+      return self.showOrderSummary(undefined, self.knownCart() || cart || undefined);
+    });
   };
 
   /**
@@ -2225,6 +2387,13 @@
     });
   };
 
+  /** True while an order summary is in the chat. */
+  Widget.prototype.hasOrderSummary = function () {
+    return this.state.messages.some(function (message) {
+      return message.role === "order";
+    });
+  };
+
   /**
    * The cart lines ticked for the order, by line key. Null when the order is
    * the whole cart: nothing is unticked, or there is nothing to tick.
@@ -2305,6 +2474,8 @@
         if (result.cart) {
           // Nothing new to show: the summary was right already.
           if (wasLast && !result.cart.items.length) return undefined;
+          // Put away by the shopper meanwhile: it stays away.
+          if (!wasLast && !self.hasOrderSummary()) return undefined;
           return self.showOrderSummary(undefined, result.cart);
         }
         // Still in the cart. Take back "your cart is empty" if that was said.
@@ -2362,6 +2533,8 @@
         delete self.cartQueue[key];
         // One more than this was refused a moment ago: this is all there is.
         if (job.refused === sent + 1) self.cartLimits[key] = sent;
+        // Put away by the shopper meanwhile: the cart was told, and that is all.
+        if (!self.hasOrderSummary()) return undefined;
         return self.showOrderSummary(undefined, result.cart);
       }
 
@@ -2444,6 +2617,8 @@
               // the cart is asked for the number on the widget's own cart
               // icon; unless the order summary, drawn next, asks it anyway.
               var added = now();
+              // Until then, what was read of the cart before is out of date.
+              self.cartChangedAt = Math.max(self.cartChangedAt, added);
               window.setTimeout(function () {
                 if (self.cartAskedAt < added) self.refreshCartCount();
               }, 0);
