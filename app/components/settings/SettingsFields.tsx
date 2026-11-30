@@ -243,10 +243,6 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
   return (
     <s-section heading="Order management">
       <s-stack direction="block" gap="base">
-        <s-paragraph color="subdued">
-          Everything here is for orders that are already placed. New orders always go through
-          your checkout page.
-        </s-paragraph>
         <Toggle
           name="orderLookupEnabled"
           label="Order status"

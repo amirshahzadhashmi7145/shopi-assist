@@ -300,11 +300,12 @@ describe("a feature's own options appear only once it is on", () => {
     expect(page.host.textContent).not.toMatch(/always on|checkout help/i);
   });
 
-  it("says the order settings are for orders already placed, not for checkout", () => {
+  it("starts the order settings with their first switch, with no line of explanation above it", () => {
     const page = open();
     const orders = page.find('[data-section="orders"]')!;
-    expect(orders.textContent).toContain(
-      "Everything here is for orders that are already placed. New orders always go through your checkout page.",
+    expect(orders.textContent).not.toMatch(/already placed|checkout page/i);
+    expect(orders.querySelector("s-section s-stack")!.firstElementChild!.getAttribute("name")).toBe(
+      "orderLookupEnabled",
     );
     expect(page.field("allowAddressChange").getAttribute("details")).toBe(
       "Before an order ships, the customer can correct its delivery address in a short form in the chat (same country only). The order is tagged for you.",
