@@ -33,8 +33,10 @@ import {
   POLICY_CHOICES,
   POLICY_LABELS,
   RETENTION_CHOICES,
-  RETURN_CONDITIONS,
+  RETURN_CONDITION_GROUPS,
   RETURN_CONDITION_LABELS,
+  RETURN_CONDITION_SHORT,
+  type ReturnCondition,
   SECTIONS,
   SHIPPING_FEES_WITH_AMOUNT,
   TOPICS,
@@ -331,6 +333,17 @@ function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionPr
   const { values, ui } = draft.state;
   const start = initialDraft(settings).ui;
   const noReturns = draft.draft.returnWindow === "none";
+  const returnCondition = (condition: ReturnCondition) => (
+    <s-checkbox
+      key={condition}
+      name="returnConditions"
+      value={condition}
+      label={RETURN_CONDITION_SHORT[condition]}
+      // Read out in full: the short label leans on the heading above it.
+      accessibilityLabel={RETURN_CONDITION_LABELS[condition]}
+      {...(settings.returnConditions.includes(condition) ? { defaultChecked: true } : {})}
+    />
+  );
   const ownWindow = ui.returnWindowMode === CUSTOM;
   const takesAmount = SHIPPING_FEES_WITH_AMOUNT.includes(values.shippingFee);
 
@@ -401,20 +414,20 @@ function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionPr
                   />
                 </Columns>
                 <s-stack direction="block" gap="small">
-                  <s-text>Return eligibility</s-text>
-                  <Columns tight>
-                    {RETURN_CONDITIONS.map((condition) => (
-                      <s-checkbox
-                        key={condition}
-                        name="returnConditions"
-                        value={condition}
-                        label={RETURN_CONDITION_LABELS[condition]}
-                        {...(settings.returnConditions.includes(condition)
-                          ? { defaultChecked: true }
-                          : {})}
-                      />
+                  {/* Two short lists side by side, so everything a return
+                      note usually says can be ticked without making the
+                      part longer than a screen. */}
+                  <Columns>
+                    {RETURN_CONDITION_GROUPS.filter((group) => group.label).map((group) => (
+                      <s-stack key={group.key} direction="block" gap="small-400">
+                        <s-text>{group.label}</s-text>
+                        {group.conditions.map(returnCondition)}
+                      </s-stack>
                     ))}
                   </Columns>
+                  {RETURN_CONDITION_GROUPS.filter((group) => !group.label).flatMap((group) =>
+                    group.conditions.map(returnCondition),
+                  )}
                   {errors.returnConditions && (
                     <s-text tone="critical">{errors.returnConditions}</s-text>
                   )}

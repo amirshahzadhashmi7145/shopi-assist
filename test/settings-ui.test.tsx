@@ -650,16 +650,77 @@ describe("a text box appears only for Custom, or when asked for", () => {
     const page = open({ settings: { ...DEFAULTS, returnConditions: ["tags"] } });
     const boxes = [...page.host.querySelectorAll('s-checkbox[name="returnConditions"]')];
     expect(boxes.map((box) => [box.getAttribute("value"), given(box).defaultChecked === true])).toEqual([
+      // What an item must be to come back...
       ["unused", false],
+      ["unwashed", false],
       ["packaging", false],
       ["tags", true],
+      ["complete", false],
       ["receipt", false],
+      // ...what never comes back...
       ["no_sale", false],
       ["no_custom", false],
+      ["no_gift_cards", false],
+      ["no_hygiene", false],
+      ["no_perishable", false],
+      ["no_digital", false],
+      // ...and what always can.
+      ["faulty_ok", false],
     ]);
     page.tick("returnConditions", "unused", true);
     page.tick("returnConditions", "tags", false);
     expect(page.draft().returnConditions).toEqual(["unused"]);
+    // Saved in the list's own order, whatever order they were ticked in.
+    page.tick("returnConditions", "faulty_ok", true);
+    page.tick("returnConditions", "no_gift_cards", true);
+    expect(page.draft().returnConditions).toEqual(["unused", "no_gift_cards", "faulty_ok"]);
+  });
+
+  it("has a tick box for what return notes usually say, each told to the assistant in a sentence", () => {
+    const page = open();
+    const boxes = [...page.host.querySelectorAll('s-checkbox[name="returnConditions"]')];
+    expect(boxes).toHaveLength(13);
+    // Read out in words that stand on their own...
+    const spoken = boxes.map((box) => box.getAttribute("accessibilityLabel"));
+    for (const label of [
+      "Unwashed and unaltered",
+      "All parts and accessories included",
+      "Gift cards can't be returned",
+      "Opened hygiene items can't be returned",
+      "Perishable items can't be returned",
+      "Digital products can't be returned",
+      "Faulty items can always be returned",
+    ]) {
+      expect(spoken).toContain(label);
+    }
+    // ...and shown in two short lists side by side, each under the words its
+    // entries finish, so the part stays one screen long.
+    const returns = page.find('[data-section="policies"]')!;
+    const lists = [...returns.querySelectorAll("s-stack")].filter((stack) =>
+      ["Returned items must be", "Can't be returned"].includes(stack.querySelector(":scope > s-text")?.textContent ?? ""),
+    );
+    expect(
+      lists.map((list) => [...list.querySelectorAll("s-checkbox")].map((box) => box.getAttribute("label"))),
+    ).toEqual([
+      [
+        "Unused and unworn",
+        "Unwashed and unaltered",
+        "In original packaging",
+        "With tags attached",
+        "Complete, with all parts",
+        "With proof of purchase",
+      ],
+      ["Sale items", "Personalised items", "Gift cards", "Opened hygiene items", "Perishable items", "Digital products"],
+    ]);
+    // The one that overrides the rest stands under both, in full.
+    expect(boxes.at(-1)!.getAttribute("label")).toBe("Faulty items can always be returned");
+    expect(lists.some((list) => list.contains(boxes.at(-1)!))).toBe(false);
+    // Short enough never to wrap in half a section.
+    for (const list of lists) {
+      for (const box of list.querySelectorAll("s-checkbox")) {
+        expect(box.getAttribute("label")!.length).toBeLessThanOrEqual(24);
+      }
+    }
   });
 });
 

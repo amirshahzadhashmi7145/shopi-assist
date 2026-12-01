@@ -108,31 +108,94 @@ export const SHIPPING_FEES_WITH_AMOUNT: readonly string[] = ["free_over", "flat"
 
 /** What an item must be, or must not be, to be returned. Several can apply. */
 export const RETURN_CONDITIONS = [
+  // What an item must be to come back...
   "unused",
+  "unwashed",
   "packaging",
   "tags",
+  "complete",
   "receipt",
+  // ...what never comes back...
   "no_sale",
   "no_custom",
+  "no_gift_cards",
+  "no_hygiene",
+  "no_perishable",
+  "no_digital",
+  // ...and what always can.
+  "faulty_ok",
 ] as const;
 export type ReturnCondition = (typeof RETURN_CONDITIONS)[number];
 
+/**
+ * How the conditions are set out for ticking: two short lists side by side,
+ * each under the words its entries finish, and under them the one that
+ * overrides the rest. Every condition is in exactly one of them.
+ */
+export const RETURN_CONDITION_GROUPS = [
+  {
+    key: "must",
+    label: "Returned items must be",
+    conditions: ["unused", "unwashed", "packaging", "tags", "complete", "receipt"],
+  },
+  {
+    key: "never",
+    label: "Can't be returned",
+    conditions: ["no_sale", "no_custom", "no_gift_cards", "no_hygiene", "no_perishable", "no_digital"],
+  },
+  { key: "always", label: "", conditions: ["faulty_ok"] },
+] as const satisfies ReadonlyArray<{ key: string; label: string; conditions: readonly ReturnCondition[] }>;
+
+/** What the merchant ticks, under its list's heading. Short, so it never wraps. */
+export const RETURN_CONDITION_SHORT: Record<ReturnCondition, string> = {
+  unused: "Unused and unworn",
+  unwashed: "Unwashed and unaltered",
+  packaging: "In original packaging",
+  tags: "With tags attached",
+  complete: "Complete, with all parts",
+  receipt: "With proof of purchase",
+  no_sale: "Sale items",
+  no_custom: "Personalised items",
+  no_gift_cards: "Gift cards",
+  no_hygiene: "Opened hygiene items",
+  no_perishable: "Perishable items",
+  no_digital: "Digital products",
+  faulty_ok: "Faulty items can always be returned",
+};
+
+/** Each condition in words that stand on their own, as it is read out. */
 export const RETURN_CONDITION_LABELS: Record<ReturnCondition, string> = {
   unused: "Unused and unworn",
+  unwashed: "Unwashed and unaltered",
   packaging: "In original packaging",
   tags: "Tags still attached",
+  complete: "All parts and accessories included",
   receipt: "Proof of purchase needed",
   no_sale: "Sale items can't be returned",
   no_custom: "Personalised items can't be returned",
+  no_gift_cards: "Gift cards can't be returned",
+  no_hygiene: "Opened hygiene items can't be returned",
+  no_perishable: "Perishable items can't be returned",
+  no_digital: "Digital products can't be returned",
+  faulty_ok: "Faulty items can always be returned",
 };
 
 const RETURN_CONDITION_SAYS: Record<ReturnCondition, string> = {
   unused: "Items must be unused and unworn.",
+  unwashed: "Items must be unwashed and unaltered.",
   packaging: "Items must be in their original packaging.",
   tags: "Tags must still be attached.",
+  complete: "Items must come back with all their parts, accessories and any free gift.",
   receipt: "Proof of purchase is needed.",
   no_sale: "Sale items cannot be returned.",
   no_custom: "Personalised or made-to-order items cannot be returned.",
+  no_gift_cards: "Gift cards cannot be returned.",
+  no_hygiene:
+    "For hygiene reasons, items such as underwear, swimwear, earrings and cosmetics cannot be returned once opened or worn.",
+  no_perishable: "Perishable items such as food and flowers cannot be returned.",
+  no_digital: "Digital products and downloads cannot be returned.",
+  faulty_ok:
+    "An item that arrives faulty, damaged or not as ordered can always be returned, whatever the other conditions say.",
 };
 
 /** The picked conditions as one line for the assistant, or nothing. */

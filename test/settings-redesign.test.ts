@@ -11,6 +11,10 @@ import {
   MAX_CUSTOM_ANSWER,
   POLICY_CHOICES,
   POLICY_LABELS,
+  RETURN_CONDITIONS,
+  RETURN_CONDITION_GROUPS,
+  RETURN_CONDITION_LABELS,
+  RETURN_CONDITION_SHORT,
   SECTIONS,
   SECTION_FIELDS,
   TOPICS,
@@ -404,6 +408,35 @@ describe("store policies as picks", () => {
       aboutStore: "shopify",
       topics: {},
     });
+  });
+
+  it("has a sentence for every return condition a merchant can tick, in the list's order", () => {
+    const all = describeReturnConditions(RETURN_CONDITIONS);
+    // One sentence each, so nothing ticked is left unsaid.
+    expect(all.match(/\.(?= |$)/g)).toHaveLength(RETURN_CONDITIONS.length);
+    expect(Object.keys(RETURN_CONDITION_LABELS)).toEqual([...RETURN_CONDITIONS]);
+    // Each is ticked in exactly one of the lists on the page, in the same order.
+    expect(RETURN_CONDITION_GROUPS.flatMap((group) => [...group.conditions])).toEqual([...RETURN_CONDITIONS]);
+    expect(Object.keys(RETURN_CONDITION_SHORT)).toEqual([...RETURN_CONDITIONS]);
+    expect(
+      describeReturnConditions(["faulty_ok", "no_gift_cards", "unwashed", "no_hygiene", "complete"]),
+    ).toBe(
+      "Return conditions: Items must be unwashed and unaltered. " +
+        "Items must come back with all their parts, accessories and any free gift. " +
+        "Gift cards cannot be returned. " +
+        "For hygiene reasons, items such as underwear, swimwear, earrings and cosmetics cannot be returned once opened or worn. " +
+        "An item that arrives faulty, damaged or not as ordered can always be returned, whatever the other conditions say.",
+    );
+    expect(describeReturnConditions(["no_perishable", "no_digital"])).toBe(
+      "Return conditions: Perishable items such as food and flowers cannot be returned. Digital products and downloads cannot be returned.",
+    );
+  });
+
+  it("saves every return condition, and refuses one that is not on the list", async () => {
+    expect((await saveSettings(SHOP_A, { returnConditions: [...RETURN_CONDITIONS] }, db)).ok).toBe(true);
+    expect((await getSettings(SHOP_A, db)).returnConditions).toEqual([...RETURN_CONDITIONS]);
+    const odd = await saveSettings(SHOP_A, { returnConditions: ["unused", "whenever"] }, db);
+    expect(odd.ok).toBe(false);
   });
 
   it("says each pick to the assistant in a plain sentence", () => {
