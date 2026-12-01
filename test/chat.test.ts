@@ -1216,7 +1216,7 @@ describe("settings", () => {
   it("saving one part of Settings, or one tour step, leaves the other parts alone", async () => {
     await saveSettings(
       SHOP_A,
-      { orderCompany: "required", assistantName: "Mia", topics: { sizing: "small" } },
+      { orderCompany: "required", assistantName: "Mia", topics: { warranty: "1y" } },
       db,
     );
 
@@ -1228,7 +1228,7 @@ describe("settings", () => {
     expect(await getSettings(SHOP_A, db)).toMatchObject({
       orderCompany: "required",
       assistantName: "Mia",
-      topics: { sizing: "small" },
+      topics: { warranty: "1y" },
     });
   });
 

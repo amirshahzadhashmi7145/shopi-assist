@@ -165,6 +165,16 @@ describe("the four parts of Settings", () => {
     }
     expect(new Set(TOPICS.map((topic) => topic.key)).size).toBe(TOPICS.length);
   });
+
+  it("asks only what holds for the whole store, not what differs from product to product", () => {
+    // Sizing, care and compatibility were here once. They are properties of
+    // a product, and the assistant reads them from the product's own details.
+    expect(TOPICS.map((topic) => topic.key)).toEqual(["warranty", "discounts", "hours", "contact"]);
+    const said = TOPICS.flatMap((topic) => [topic.label, topic.asks, ...topic.options.map((option) => option.says)]);
+    for (const line of said) expect(line).not.toMatch(/sizing|size chart|care instructions|compatib/i);
+    // An answer saved for one of them is simply no longer read.
+    expect(describeTopics(cleanTopicAnswers({ sizing: "small", care: "page", compatibility: "ask" }))).toBe("");
+  });
 });
 
 describe("which corner the chat sits in", () => {
@@ -489,7 +499,7 @@ describe("store policies as picks", () => {
     // One tick box per value under one name, or one field with commas: both arrive.
     form.append("returnConditions", "unused");
     form.append("returnConditions", "tags,receipt");
-    form.set("topics", JSON.stringify({ sizing: "small" }));
+    form.set("topics", JSON.stringify({ warranty: "1y" }));
     form.set("allowReturns", "on");
     form.set("shippingAmount", "75");
 
@@ -497,7 +507,7 @@ describe("store policies as picks", () => {
       settingsFromForm(form, ["returnConditions", "topics", "allowReturns", "allowOrderEdit", "shippingAmount"]),
     ).toEqual({
       returnConditions: ["unused", "tags", "receipt"],
-      topics: { sizing: "small" },
+      topics: { warranty: "1y" },
       allowReturns: true,
       allowOrderEdit: false,
       shippingAmount: "75",
@@ -598,7 +608,7 @@ describe("store policies as picks", () => {
     expect(setupProgress(DEFAULT_SETTINGS)).toEqual({ policies: false, details: false });
     expect(setupProgress({ ...DEFAULT_SETTINGS, returnConditions: ["unused"] }).policies).toBe(true);
     expect(setupProgress({ ...DEFAULT_SETTINGS, exchanges: "yes" }).policies).toBe(true);
-    expect(setupProgress({ ...DEFAULT_SETTINGS, topics: { sizing: "small" } }).details).toBe(true);
+    expect(setupProgress({ ...DEFAULT_SETTINGS, topics: { warranty: "1y" } }).details).toBe(true);
     // Words left behind after switching back to Shopify's description are not in use.
     expect(setupProgress({ ...DEFAULT_SETTINGS, businessDescription: "old words" }).details).toBe(false);
   });
@@ -608,27 +618,30 @@ describe("answers picked for common questions", () => {
   it("keeps listed answers and the merchant's own words, and drops everything else", () => {
     expect(
       cleanTopicAnswers({
-        sizing: "small",
-        warranty: "forever", // not an answer on the list
+        warranty: "1y",
+        discounts: "forever", // not an answer on the list
         horoscope: "true", // not a topic
+        // Topics once, no longer: a product's own details answer these.
+        sizing: "small",
+        care: "page",
+        compatibility: "ask",
         hours: `${CUSTOM_PREFIX}  Weekdays\n10 to 4  `,
-        care: CUSTOM_PREFIX, // "custom" with nothing written
-        contact: 42,
+        contact: CUSTOM_PREFIX, // "custom" with nothing written
       }),
-    ).toEqual({ sizing: "small", hours: `${CUSTOM_PREFIX}Weekdays 10 to 4` });
-    for (const notAnswers of [null, "sizing", ["small"], 7]) {
+    ).toEqual({ warranty: "1y", hours: `${CUSTOM_PREFIX}Weekdays 10 to 4` });
+    for (const notAnswers of [null, "warranty", ["1y"], 7]) {
       expect(cleanTopicAnswers(notAnswers)).toEqual({});
     }
   });
 
   it("saves them, and refuses own words that run too long", async () => {
-    const answers = { sizing: "chart", discounts: `${CUSTOM_PREFIX}Join the club for 10% off.` };
+    const answers = { warranty: "2y", discounts: `${CUSTOM_PREFIX}Join the club for 10% off.` };
     expect((await saveSettings(SHOP_A, { topics: { ...answers, horoscope: "x" } }, db)).ok).toBe(true);
     expect((await getSettings(SHOP_A, db)).topics).toEqual(answers);
 
     const tooLong = await saveSettings(
       SHOP_A,
-      { topics: { care: CUSTOM_PREFIX + "x".repeat(MAX_CUSTOM_ANSWER + 1) } },
+      { topics: { discounts: CUSTOM_PREFIX + "x".repeat(MAX_CUSTOM_ANSWER + 1) } },
       db,
     );
     expect(tooLong.ok).toBe(false);
@@ -640,10 +653,10 @@ describe("answers picked for common questions", () => {
   it("tells the assistant only what was answered", () => {
     expect(describeTopics({})).toBe("");
     expect(
-      describeTopics({ sizing: "small", warranty: "1y", hours: `${CUSTOM_PREFIX}Weekdays 10 to 4.` }).split("\n"),
+      describeTopics({ warranty: "1y", discounts: "none", hours: `${CUSTOM_PREFIX}Weekdays 10 to 4.` }).split("\n"),
     ).toEqual([
-      "Sizing: items run small. Suggest ordering one size up.",
       "Warranty: products have a 1-year warranty.",
+      "Discounts: the store does not offer discount codes. Sale prices are shown on the products themselves.",
       "Support hours: Weekdays 10 to 4.",
     ]);
   });
@@ -656,7 +669,7 @@ describe("answers picked for common questions", () => {
     // Picked, but Shopify had no address: nothing is invented.
     expect(describeTopics({ contact: "email" })).not.toContain("@");
     // Not picked: the address is known but stays out.
-    for (const answers of [{}, { contact: "page" }, { sizing: "small" }]) {
+    for (const answers of [{}, { contact: "page" }, { warranty: "1y" }]) {
       expect(describeTopics(answers, email)).not.toContain(email);
     }
   });
@@ -971,7 +984,7 @@ describe("what the assistant is told from Settings", () => {
         returnWindow: "30",
         shippingFee: "flat",
         shippingAmount: "4.99",
-        topics: { sizing: "small", contact: "email" },
+        topics: { warranty: "1y", contact: "email" },
       },
       db,
     );
@@ -981,7 +994,7 @@ describe("what the assistant is told from Settings", () => {
     const system = await turn({ storefront });
     for (const line of [
       "Returns: accepted within 30 days of delivery.",
-      "Sizing: items run small. Suggest ordering one size up.",
+      "Warranty: products have a 1-year warranty.",
       "Contact: shoppers can email the store at hello@alpine.example.",
       // The store's own description, since the merchant wrote none.
       "Small-batch snowboards, built in Canada.",
@@ -1047,11 +1060,11 @@ describe("what the assistant is told from Settings", () => {
   });
 
   it("tells the merchant's own assistant none of it", async () => {
-    await saveSettings(SHOP_A, { topics: { sizing: "small" } }, db);
+    await saveSettings(SHOP_A, { topics: { warranty: "1y" } }, db);
     await storeFacts(SHOP_A, { ...FACTS, syncedAt: new Date().toISOString() });
     const system = await turn({ audience: "merchant" });
     expect(system).not.toContain("Delivery and payment");
-    expect(system).not.toContain("Sizing");
+    expect(system).not.toContain("Warranty");
   });
 
   it("reads the store's facts again before using ones that have gone stale", async () => {
@@ -1163,7 +1176,7 @@ describe("the merchant's unsaved picks", () => {
     ...DEFAULT_SETTINGS,
     greeting: "Hey there, welcome to Alpine!",
     returnPolicy: "Waxed boards are exchange only.",
-    topics: { sizing: "chart", hours: `${CUSTOM_PREFIX}Weekdays 10 to 4` },
+    topics: { warranty: "2y", hours: `${CUSTOM_PREFIX}Weekdays 10 to 4` },
   };
 
   it("start from the saved settings and would save exactly those", () => {
@@ -1175,7 +1188,7 @@ describe("the merchant's unsaved picks", () => {
     expect(initialDraft(RICH).ui).toMatchObject({
       greetingMode: "custom",
       greetingText: "Hey there, welcome to Alpine!",
-      topicPick: expect.objectContaining({ sizing: "chart", hours: "custom", warranty: "" }),
+      topicPick: expect.objectContaining({ warranty: "2y", hours: "custom", discounts: "" }),
       topicText: expect.objectContaining({ hours: "Weekdays 10 to 4" }),
     });
     // A text box is on show from the start only where something was written.
@@ -1337,15 +1350,15 @@ describe("the merchant's unsaved picks", () => {
     expect(resolveDraft(state)).toEqual(before);
     expect(resolveDraft(state)).not.toHaveProperty("orderPaymentName");
 
-    apply(control("ui.topic.sizing", "s-select", { value: "small" }));
+    apply(control("ui.topic.warranty", "s-select", { value: "1y" }));
     apply(control("ui.topic.hours", "s-select", { value: "custom" }));
-    expect(resolveDraft(state).topics).toEqual({ sizing: "small" });
+    expect(resolveDraft(state).topics).toEqual({ warranty: "1y" });
     apply(control("ui.topicText.hours", "s-text-field", { value: " Weekdays 10 to 4 " }));
     expect(resolveDraft(state).topics).toEqual({
-      sizing: "small",
+      warranty: "1y",
       hours: `${CUSTOM_PREFIX}Weekdays 10 to 4`,
     });
-    apply(control("ui.topic.sizing", "s-select", { value: "" }));
+    apply(control("ui.topic.warranty", "s-select", { value: "" }));
     expect(resolveDraft(state).topics).toEqual({ hours: `${CUSTOM_PREFIX}Weekdays 10 to 4` });
     // What the page works out is what the server accepts.
     expect(cleanTopicAnswers(resolveDraft(state).topics)).toEqual(resolveDraft(state).topics);

@@ -174,33 +174,6 @@ interface Topic {
  */
 export const TOPICS = [
   {
-    key: "sizing",
-    label: "Sizing and fit",
-    asks: "What size should I get?",
-    options: [
-      {
-        value: "true",
-        label: "True to size",
-        says: "Sizing: items fit true to size, so shoppers should order their usual size.",
-      },
-      {
-        value: "small",
-        label: "Runs small: size up",
-        says: "Sizing: items run small. Suggest ordering one size up.",
-      },
-      {
-        value: "large",
-        label: "Runs large: size down",
-        says: "Sizing: items run large. Suggest ordering one size down.",
-      },
-      {
-        value: "chart",
-        label: "Size chart on each product page",
-        says: "Sizing: each product page has a size chart. Point shoppers to it for the right size.",
-      },
-    ],
-  },
-  {
     key: "warranty",
     label: "Warranty",
     asks: "Is there a warranty?",
@@ -216,40 +189,6 @@ export const TOPICS = [
         value: "manufacturer",
         label: "Manufacturer's warranty",
         says: "Warranty: products are covered by their manufacturer's warranty, whose length depends on the product.",
-      },
-    ],
-  },
-  {
-    key: "care",
-    label: "Product care",
-    asks: "How do I look after it?",
-    options: [
-      {
-        value: "page",
-        label: "Care instructions are on each product page",
-        says: "Product care: care instructions are on each product's page. Give them only when the product's own details include them.",
-      },
-      {
-        value: "included",
-        label: "Care instructions come with the product",
-        says: "Product care: care instructions come with the product, on its label or in the box.",
-      },
-    ],
-  },
-  {
-    key: "compatibility",
-    label: "Compatibility",
-    asks: "Will this work with what I have?",
-    options: [
-      {
-        value: "page",
-        label: "Listed on each product page",
-        says: "Compatibility: what a product works with is listed on its own page. Confirm compatibility only when the product's own details say so.",
-      },
-      {
-        value: "ask",
-        label: "Ask us before ordering",
-        says: "Compatibility: shoppers who are unsure whether a product fits their setup should contact the store before ordering.",
       },
     ],
   },

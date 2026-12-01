@@ -570,9 +570,9 @@ describe("a pick left on Not set", () => {
     expect(page.dirty()).toBe(false);
 
     // The same for an answer to a common question.
-    page.pick("ui.topic.sizing", "small");
-    expect(page.draft().topics).toEqual({ sizing: "small" });
-    page.pick("ui.topic.sizing", UNSET);
+    page.pick("ui.topic.warranty", "1y");
+    expect(page.draft().topics).toEqual({ warranty: "1y" });
+    page.pick("ui.topic.warranty", UNSET);
     expect(page.draft().topics).toEqual({});
     expect(page.saved("topics")).toBe("{}");
   });
@@ -606,17 +606,17 @@ describe("a text box appears only for Custom, or when asked for", () => {
     const page = open();
     expect(page.saved("topics")).toBe("{}");
 
-    page.pick("ui.topic.sizing", "small");
-    expect(JSON.parse(page.saved("topics"))).toEqual({ sizing: "small" });
-    expect(page.isShown("ui.topicText.sizing")).toBe(false);
+    page.pick("ui.topic.warranty", "1y");
+    expect(JSON.parse(page.saved("topics"))).toEqual({ warranty: "1y" });
+    expect(page.isShown("ui.topicText.warranty")).toBe(false);
 
     page.pick("ui.topic.hours", "custom");
     expect(page.isShown("ui.topicText.hours")).toBe(true);
     // Custom with nothing written is not an answer yet.
-    expect(JSON.parse(page.saved("topics"))).toEqual({ sizing: "small" });
+    expect(JSON.parse(page.saved("topics"))).toEqual({ warranty: "1y" });
     page.type("ui.topicText.hours", "Weekdays 10 to 4");
     expect(JSON.parse(page.saved("topics"))).toEqual({
-      sizing: "small",
+      warranty: "1y",
       hours: "custom:Weekdays 10 to 4",
     });
   });
@@ -897,7 +897,7 @@ describe("saving and discarding", () => {
   it("goes back to the saved settings when the form is reset", () => {
     const page = open();
     page.toggle("orderLookupEnabled", true);
-    page.pick("ui.topic.sizing", "small");
+    page.pick("ui.topic.warranty", "1y");
     expect(page.dirty()).toBe(true);
 
     act(() => page.host.querySelector("form")!.dispatchEvent(new Event("reset", { bubbles: true })));
