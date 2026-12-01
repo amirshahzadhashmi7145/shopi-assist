@@ -89,35 +89,37 @@ export default function Conversations() {
         <s-link slot="breadcrumb-actions" href="/app/conversations">
           Conversations
         </s-link>
-        <s-section heading={`Started ${formatWhen(transcript.startedAt)}`}>
-          <s-stack direction="block" gap="base">
-            <s-stack direction="inline" gap="small-200" alignItems="center">
-              <s-text color="subdued">Customer&apos;s rating:</s-text>
-              <RatingBadge rating={transcript.rating} />
+        <PageColumns>
+          <s-section heading={`Started ${formatWhen(transcript.startedAt)}`}>
+            <s-stack direction="block" gap="base">
+              <s-stack direction="inline" gap="small-200" alignItems="center">
+                <s-text color="subdued">Customer&apos;s rating:</s-text>
+                <RatingBadge rating={transcript.rating} />
+              </s-stack>
+              {transcript.messages.map((message) => (
+                <s-box
+                  key={message.id}
+                  padding="base"
+                  borderRadius="base"
+                  borderWidth={message.role === "user" ? "none" : "base"}
+                  background={message.role === "user" ? "subdued" : "base"}
+                >
+                  <s-stack direction="block" gap="small-200">
+                    <s-text color="subdued">
+                      {message.role === "user" ? "Customer" : "Assistant"} ·{" "}
+                      {formatWhen(message.at)}
+                    </s-text>
+                    {message.role === "user" ? (
+                      <s-paragraph>{message.content}</s-paragraph>
+                    ) : (
+                      <RichText text={message.content} links="plain" />
+                    )}
+                  </s-stack>
+                </s-box>
+              ))}
             </s-stack>
-            {transcript.messages.map((message) => (
-              <s-box
-                key={message.id}
-                padding="base"
-                borderRadius="base"
-                borderWidth={message.role === "user" ? "none" : "base"}
-                background={message.role === "user" ? "subdued" : "base"}
-              >
-                <s-stack direction="block" gap="small-200">
-                  <s-text color="subdued">
-                    {message.role === "user" ? "Customer" : "Assistant"} ·{" "}
-                    {formatWhen(message.at)}
-                  </s-text>
-                  {message.role === "user" ? (
-                    <s-paragraph>{message.content}</s-paragraph>
-                  ) : (
-                    <RichText text={message.content} links="plain" />
-                  )}
-                </s-stack>
-              </s-box>
-            ))}
-          </s-stack>
-        </s-section>
+          </s-section>
+        </PageColumns>
       </s-page>
     );
   }

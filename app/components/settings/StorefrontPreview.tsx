@@ -36,7 +36,9 @@ const STYLES = {
   frame: {
     display: "flex",
     flexDirection: "column",
-    height: 460,
+    // As tall as the window leaves room for beside what stands around it, so
+    // the column it is in does not have to scroll.
+    height: "clamp(280px, calc(100vh - 440px), 620px)",
     background: "#ffffff",
     border: `1px solid ${LINE}`,
     borderRadius: 16,

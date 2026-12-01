@@ -9,6 +9,8 @@
  */
 import type { ReactNode } from "react";
 
+import { Css } from "../Css";
+
 export const errorProp = (message: string | undefined) => (message ? { error: message } : {});
 
 /** A feature the merchant switches on or off. */
@@ -135,7 +137,7 @@ export function Swatches({
   ];
   return (
     <s-stack direction="block" gap="small-200">
-      <style>{SWATCH_CSS}</style>
+      <Css rules={SWATCH_CSS} />
       <s-text>{label}</s-text>
       <div role="radiogroup" aria-label={label} style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
         {swatches.map((swatch) => (

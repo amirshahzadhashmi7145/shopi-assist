@@ -46,6 +46,7 @@ import {
 import type { AssistantSettings, SettingsErrors } from "../../assistant/settings.server";
 import type { ShippingView } from "../../assistant/shipping";
 import type { StoreFacts } from "../../assistant/store-facts";
+import { Css } from "../Css";
 import {
   ACCENT_PRESETS,
   WIDGET_POSITIONS,
@@ -831,7 +832,7 @@ export function SectionNav({
   };
   return (
     <div>
-      <style>{NAV_CSS}</style>
+      <Css rules={NAV_CSS} />
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the keys act on the buttons inside */}
       <div
         ref={bar}
@@ -900,11 +901,12 @@ export function SectionSteps({
   const { back, on } = neighbours(active);
   const go = (section: SectionKey) => {
     onChange(section);
-    document.querySelector("[data-settings-nav]")?.scrollIntoView?.({ block: "center" });
+    // Where the page itself scrolls (a narrow window), back up to the bar.
+    document.querySelector("[data-settings-nav]")?.scrollIntoView?.({ block: "nearest" });
   };
   return (
     <div className="shopi-steps" role="group" aria-label="Other settings sections">
-      <style>{NAV_CSS}</style>
+      <Css rules={NAV_CSS} />
       {back ? (
         <button type="button" className="shopi-nav-item" data-step="back" onClick={() => go(back.key)}>
           <NavIcon name="back" size={22} />

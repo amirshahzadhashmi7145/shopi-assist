@@ -1,6 +1,7 @@
 /**
- * Every page of the app uses the whole width of the admin, and puts what
- * goes beside its content in a column of its own.
+ * Every page of the app uses the whole width and height of the admin, so
+ * the page itself does not scroll, and puts what goes beside its content in
+ * a column of its own.
  *
  * Shopify's page draws its own side column (`slot="aside"`) only at its
  * default width, the one with empty space left and right of the content. On
@@ -14,6 +15,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { PAGE_WIDTH, PageColumns } from "../app/components/PageColumns";
+import { SectionNav } from "../app/components/settings/SettingsFields";
 
 const ROUTES = join(process.cwd(), "app", "routes");
 const pages = readdirSync(ROUTES)
@@ -46,26 +48,74 @@ describe("the app's pages", () => {
   });
 });
 
-describe("a page's two columns", () => {
+describe("the frame a page is laid out in", () => {
   const markup = renderToStaticMarkup(
-    <PageColumns aside={<p>beside</p>}>
+    <PageColumns aside={<p>beside</p>} top={<p>above</p>} bottom={<p>below</p>}>
       <p>content</p>
     </PageColumns>,
   );
+  const css = markup.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? "";
+  /** The rules that apply only where the frame holds: a wide and tall enough window. */
+  const held = css.slice(css.indexOf("@media"));
 
-  it("put the content first and what goes with it in a side column", () => {
+  it("puts the content first and what goes with it in a side column", () => {
     expect(markup.indexOf("content")).toBeLessThan(markup.indexOf("beside"));
     // Announced as a side column, as Shopify's own is.
-    expect(markup).toMatch(/<s-stack[^>]*accessibilityRole="aside"[^>]*><p>beside<\/p>/);
+    expect(markup).toMatch(/<aside class="shopi-frame-aside"><p>beside<\/p><\/aside>/);
+    expect(markup).toContain('data-columns="2"');
   });
 
-  it("go side by side only where there is room, and one under the other elsewhere", () => {
-    const columns = markup.match(/gridTemplateColumns="([^"]+)"/)?.[1] ?? "";
-    expect(columns).toBe("@container (inline-size &gt; 1000px) 1fr 380px, 1fr");
-    // Shopify splits the value at its commas: the one comma is the one
-    // between the two layouts, so neither layout may hold another.
-    expect(columns.split(",")).toHaveLength(2);
-    // The widths are read against the page's own width, not the screen's.
-    expect(markup.startsWith("<s-query-container>")).toBe(true);
+  it("is as tall as the window, so the page itself does not scroll", () => {
+    // Measured once drawn; until then, the height left under a usual page heading.
+    expect(held).toMatch(/\.shopi-frame \{\s*height: var\(--shopi-frame-height, calc\(100vh - 72px\)\);/);
+    // What is too long scrolls inside its own column instead.
+    expect(held).toMatch(/\.shopi-frame-body,\s*\.shopi-frame-aside \{[^}]*overflow-y: auto;/);
+    expect(held).toMatch(/\.shopi-frame-main \{\s*min-height: 0;/);
+  });
+
+  it("keeps what a page pins above and below its content out of the part that scrolls", () => {
+    expect(markup).toMatch(
+      /<div class="shopi-frame-main"><div class="shopi-frame-edge"><p>above<\/p><\/div><div class="shopi-frame-body"><p>content<\/p><\/div><div class="shopi-frame-edge"><p>below<\/p><\/div><\/div>/,
+    );
+    expect(held).toMatch(/\.shopi-frame-edge \{\s*flex: none;/);
+  });
+
+  it("goes side by side only where there is room, and lets the page scroll elsewhere", () => {
+    // Outside the wide-and-tall rule there is one column and no height: an ordinary page.
+    const always = css.slice(0, css.indexOf("@media"));
+    expect(always).toMatch(/grid-template-columns: minmax\(0, 1fr\);/);
+    expect(always).not.toMatch(/height|overflow/);
+    expect(css).toMatch(/@media \(min-width: 1040px\) and \(min-height: 560px\)/);
+    expect(held).toMatch(/\.shopi-frame\[data-columns="2"\] \{\s*grid-template-columns: minmax\(0, 1fr\) 380px;/);
+  });
+
+  it("gives the content the whole width when nothing goes beside it", () => {
+    const alone = renderToStaticMarkup(
+      <PageColumns>
+        <p>content</p>
+      </PageColumns>,
+    );
+    expect(alone).toContain('data-columns="1"');
+    expect(alone).not.toContain("<aside");
+    expect(alone).not.toContain('class="shopi-frame-edge"');
+  });
+
+  it("writes its rules so a page drawn on the server can read them", () => {
+    // As text, React would write each quotation mark as an entity, which a
+    // browser does not read back inside a style element: the rule for two
+    // columns would match nothing until the page was drawn again.
+    expect(css).toContain('[data-columns="2"]');
+    expect(markup).not.toMatch(/<style>[^<]*&quot;/);
+    const bar = renderToStaticMarkup(<SectionNav active="orders" errors={{}} onChange={() => {}} />);
+    expect(bar).toContain('.shopi-nav-item[aria-pressed="true"]');
+    expect(bar).not.toMatch(/<style>[^<]*&(quot|#x27|gt|lt|amp);/);
+  });
+
+  it("is what every page puts its content in", () => {
+    for (const { file, source } of pages) {
+      const opened = (source.match(/<s-page\b/g) ?? []).length;
+      const framed = (source.match(/<PageColumns\b/g) ?? []).length;
+      expect(framed, file).toBe(opened);
+    }
   });
 });

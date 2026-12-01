@@ -200,19 +200,27 @@ function Workspace({
           />
         </s-section>
       }
+      // The bar and the way on stay in view; the part between them scrolls,
+      // and a part newly opened is shown from its top.
+      top={
+        <>
+          {failed && (
+            <s-banner tone="critical" heading="Settings weren't saved">
+              Fix the highlighted fields and save again.
+            </s-banner>
+          )}
+          {!draft.draft.enabled && (
+            <s-banner tone="warning" heading="The chat is paused">
+              Customers don&apos;t see the chat bubble while it is switched off under Assistant.
+              Everything else you set here is kept.
+            </s-banner>
+          )}
+          <SectionNav active={section} errors={errors} onChange={onSection} />
+        </>
+      }
+      bottom={<SectionSteps active={section} onChange={onSection} />}
+      startAgainOn={section}
     >
-      {failed && (
-        <s-banner tone="critical" heading="Settings weren't saved">
-          Fix the highlighted fields and save again.
-        </s-banner>
-      )}
-      {!draft.draft.enabled && (
-        <s-banner tone="warning" heading="The chat is paused">
-          Customers don&apos;t see the chat bubble while it is switched off under Assistant.
-          Everything else you set here is kept.
-        </s-banner>
-      )}
-      <SectionNav active={section} errors={errors} onChange={onSection} />
       <form data-save-bar onSubmit={onSubmit} onInput={draft.handleInput} onReset={draft.reset}>
         <SettingsFields
           show={ALL_SECTIONS}
@@ -225,7 +233,6 @@ function Workspace({
           draft={draft}
         />
       </form>
-      <SectionSteps active={section} onChange={onSection} />
     </PageColumns>
   );
 }
