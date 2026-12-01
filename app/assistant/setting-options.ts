@@ -44,6 +44,21 @@ export const POLICY_CHOICES = {
 
 export type PolicyField = keyof typeof POLICY_CHOICES;
 
+/**
+ * The return window is the one pick that is not only a list: beside the
+ * usual lengths the merchant can give a number of days of their own. Stored
+ * as the list's own values ("", "none", "30") or that number as text ("45").
+ */
+export const MAX_RETURN_DAYS = 365;
+
+/** A number of days a return window can be, as text: "1" to "365", no leading zero. */
+export const isReturnDays = (value: string): boolean =>
+  /^[1-9]\d{0,2}$/.test(value) && Number(value) <= MAX_RETURN_DAYS;
+
+/** Not set, no returns, or a number of days. */
+export const isReturnWindow = (value: unknown): value is string =>
+  typeof value === "string" && (value === "" || value === "none" || isReturnDays(value));
+
 /** What the merchant reads for each pick. Every choice must have a label. */
 export const POLICY_LABELS: {
   [Field in PolicyField]: Record<(typeof POLICY_CHOICES)[Field][number], string>;

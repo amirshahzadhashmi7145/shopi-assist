@@ -1287,9 +1287,30 @@ describe("settings", () => {
   });
 
   it("rejects a dropdown value that is not one of the choices", async () => {
-    const result = await saveSettings(SHOP_A, { returnWindow: "45", shipsTo: "mars" }, db);
+    const result = await saveSettings(SHOP_A, { returnWindow: "soon", shipsTo: "mars" }, db);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(Object.keys(result.errors).sort()).toEqual(["returnWindow", "shipsTo"]);
+  });
+
+  it("takes a return window of the merchant's own: any whole number of days up to a year", async () => {
+    for (const days of ["1", "45", "100", "365"]) {
+      expect(await saveSettings(SHOP_A, { returnWindow: days }, db), days).toMatchObject({ ok: true });
+      expect((await getSettings(SHOP_A, db)).returnWindow).toBe(days);
+    }
+    expect(describeQuickPolicies({ ...(await getSettings(SHOP_A, db)), returnWindow: "45" })).toContain(
+      "Returns: accepted within 45 days of delivery.",
+    );
+    expect(describeQuickPolicies({ ...(await getSettings(SHOP_A, db)), returnWindow: "1" })).toContain(
+      "Returns: accepted within 1 day of delivery.",
+    );
+
+    for (const odd of ["0", "366", "045", "4.5", "-3", "30 days", " 30", "1e2"]) {
+      const result = await saveSettings(SHOP_A, { returnWindow: odd }, db);
+      expect(result.ok, odd).toBe(false);
+      if (!result.ok) expect(result.errors.returnWindow).toBe("Enter a number of days from 1 to 365.");
+    }
+    // The last good one is what is kept.
+    expect((await getSettings(SHOP_A, db)).returnWindow).toBe("365");
   });
 
   it("rejects out-of-range values with a message per field", async () => {

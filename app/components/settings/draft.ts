@@ -13,8 +13,10 @@ import {
   CUSTOM_PREFIX,
   GREETING_PRESETS,
   ORDER_FORM_CHOICES,
+  POLICY_CHOICES,
   RETURN_CONDITIONS,
   TOPICS,
+  isReturnDays,
   readTopicAnswer,
   type TopicAnswers,
 } from "../../assistant/setting-options";
@@ -35,6 +37,10 @@ export interface DraftUi {
   accentMode: string;
   /** The merchant's own colour, as the colour field last reported it. */
   accentText: string;
+  /** How long returns are taken: "" for not set, a listed length, or "custom". */
+  returnWindowMode: string;
+  /** The merchant's own number of days, as the number field last reported it. */
+  returnWindowDays: string;
   /** Per topic: "" for not set, a listed answer's value, or "custom". */
   topicPick: Record<string, string>;
   topicText: Record<string, string>;
@@ -74,6 +80,7 @@ function fromMode(mode: string, text: string, presets: readonly string[]): strin
 
 export function initialDraft(settings: AssistantSettings): DraftState {
   const greeting = toMode(settings.greeting, GREETING_PRESETS);
+  const listedWindow = (POLICY_CHOICES.returnWindow as readonly string[]).includes(settings.returnWindow);
 
   const topicPick: Record<string, string> = {};
   const topicText: Record<string, string> = {};
@@ -92,6 +99,10 @@ export function initialDraft(settings: AssistantSettings): DraftState {
       accentMode: presetFor(settings.accentColor)?.value ?? CUSTOM,
       // "Custom" starts from the colour in use, so picking it changes nothing by itself.
       accentText: settings.accentColor,
+      returnWindowMode: listedWindow ? settings.returnWindow : CUSTOM,
+      // "Custom" starts from the length in use, so picking it changes nothing
+      // by itself; from 30 days where there is none yet.
+      returnWindowDays: isReturnDays(settings.returnWindow) ? settings.returnWindow : "30",
       topicPick,
       topicText,
       // Shown from the start only where the merchant already wrote something.
@@ -111,8 +122,8 @@ export function initialDraft(settings: AssistantSettings): DraftState {
   };
 }
 
-const UI_TEXT = ["greetingText", "accentText"] as const;
-const UI_MODE = ["greetingMode", "accentMode"] as const;
+const UI_TEXT = ["greetingText", "accentText", "returnWindowDays"] as const;
+const UI_MODE = ["greetingMode", "accentMode", "returnWindowMode"] as const;
 
 /** The state after one control reported a change. Unknown controls change nothing. */
 export function applyInput(state: DraftState, control: ControlInput): DraftState {
@@ -187,6 +198,19 @@ function accentOf(ui: DraftUi): string {
 }
 
 /**
+ * How long returns are taken: a listed length, or the merchant's own number
+ * of days. One of their own that is not a number of days (the field cleared,
+ * a zero) is passed on, for the server to refuse by name instead of quietly
+ * saving "not set".
+ */
+function returnWindowOf(ui: DraftUi): string {
+  if (ui.returnWindowMode !== CUSTOM) return ui.returnWindowMode;
+  const own = ui.returnWindowDays.trim();
+  // "045" is 45 days; anything else that is not a whole number stays as typed.
+  return /^\d+$/.test(own) ? String(Number(own)) : own || "0";
+}
+
+/**
  * The settings as they would be saved now. The fields worked out from
  * several controls (a welcome message that is a preset or the merchant's own
  * words, a colour that is a swatch or their own, the answers to common
@@ -203,6 +227,7 @@ export function resolveDraft(state: DraftState): AssistantSettings {
     ),
     greeting: fromMode(ui.greetingMode, ui.greetingText, GREETING_PRESETS),
     accentColor: accentOf(ui),
+    returnWindow: returnWindowOf(ui),
     topics: topicAnswers(ui),
   };
 }

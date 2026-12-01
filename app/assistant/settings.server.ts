@@ -7,12 +7,14 @@ import {
   ABOUT_STORE_CHOICES,
   CUSTOM_PREFIX,
   MAX_CUSTOM_ANSWER,
+  MAX_RETURN_DAYS,
   ORDER_FORM_CHOICES,
   POLICY_CHOICES,
   RETURN_CONDITIONS,
   SHIPPING_FEES_WITH_AMOUNT,
   cleanTopicAnswers,
   describeReturnConditions,
+  isReturnWindow,
   unsetToEmpty,
   type ReturnCondition,
   type TopicAnswers,
@@ -96,7 +98,10 @@ export const settingsSchema = z.object({
   orderCompany: choice(ORDER_FORM_CHOICES.orderCompany),
   orderAddress2: choice(ORDER_FORM_CHOICES.orderAddress2),
   // Policy picks.
-  returnWindow: choice(POLICY_CHOICES.returnWindow),
+  // One of the listed lengths, or the merchant's own number of days.
+  returnWindow: z
+    .string()
+    .refine(isReturnWindow, `Enter a number of days from 1 to ${MAX_RETURN_DAYS}.`),
   returnConditions: z
     .array(z.enum(RETURN_CONDITIONS, "Choose from the listed conditions."))
     .transform((picked): ReturnCondition[] =>
@@ -215,7 +220,7 @@ export async function getSettings(
     orderFirstName: pickOr(ORDER_FORM_CHOICES.orderFirstName, row.orderFirstName),
     orderCompany: pickOr(ORDER_FORM_CHOICES.orderCompany, row.orderCompany),
     orderAddress2: pickOr(ORDER_FORM_CHOICES.orderAddress2, row.orderAddress2),
-    returnWindow: pick(POLICY_CHOICES.returnWindow, row.returnWindow),
+    returnWindow: isReturnWindow(row.returnWindow) ? row.returnWindow : "",
     returnConditions: pickMany(RETURN_CONDITIONS, row.returnConditions),
     returnShipping: pick(POLICY_CHOICES.returnShipping, row.returnShipping),
     exchanges: pick(POLICY_CHOICES.exchanges, row.exchanges),
@@ -440,7 +445,9 @@ export function describeQuickPolicies(settings: AssistantSettings): string {
   if (noReturns) {
     lines.push("Returns: this store does not accept returns.");
   } else if (settings.returnWindow) {
-    lines.push(`Returns: accepted within ${settings.returnWindow} days of delivery.`);
+    lines.push(
+      `Returns: accepted within ${settings.returnWindow} ${settings.returnWindow === "1" ? "day" : "days"} of delivery.`,
+    );
   }
   if (!noReturns) {
     const conditions = describeReturnConditions(settings.returnConditions);

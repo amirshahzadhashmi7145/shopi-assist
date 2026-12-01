@@ -19,6 +19,8 @@ import {
   describeReturnConditions,
   describeTopics,
   fieldsOf,
+  isReturnDays,
+  isReturnWindow,
   isSectionKey,
   sectionsWithErrors,
   unsetToEmpty,
@@ -1229,6 +1231,52 @@ describe("the merchant's unsaved picks", () => {
     expect(resolveDraft(state).widgetPosition).toBe("left");
   });
 
+  it("work out the return window from the list, or from the merchant's own number of days", () => {
+    const from = (settings: AssistantSettings) => {
+      let state = initialDraft(settings);
+      return {
+        ui: () => state.ui,
+        set: (name: string, tag: string, value: string) => {
+          state = applyInput(state, control(name, tag, { value }));
+          return resolveDraft(state).returnWindow;
+        },
+        window: () => resolveDraft(state).returnWindow,
+      };
+    };
+
+    // A listed length is itself; nothing is changed by opening the page.
+    for (const listed of ["", "none", "7", "30", "90"]) {
+      const draft = from({ ...DEFAULT_SETTINGS, returnWindow: listed });
+      expect(draft.ui().returnWindowMode).toBe(listed);
+      expect(draft.window()).toBe(listed);
+    }
+
+    // One of the merchant's own shows as Custom, with its number.
+    const own = from({ ...DEFAULT_SETTINGS, returnWindow: "45" });
+    expect(own.ui()).toMatchObject({ returnWindowMode: "custom", returnWindowDays: "45" });
+    expect(own.window()).toBe("45");
+    expect(own.set("ui.returnWindowDays", "s-number-field", "21")).toBe("21");
+    expect(own.set("ui.returnWindowDays", "s-number-field", "021")).toBe("21");
+    // Back to the list, and the number is kept for a change of mind.
+    expect(own.set("ui.returnWindowMode", "s-select", "14")).toBe("14");
+    expect(own.set("ui.returnWindowMode", "s-select", "custom")).toBe("21");
+
+    // Picking Custom starts from the length in use, so it changes nothing by itself...
+    const listed = from({ ...DEFAULT_SETTINGS, returnWindow: "14" });
+    expect(listed.set("ui.returnWindowMode", "s-select", "custom")).toBe("14");
+    // ...and from 30 days where there was none.
+    const unset = from(DEFAULT_SETTINGS);
+    expect(unset.set("ui.returnWindowMode", "s-select", "custom")).toBe("30");
+
+    // Not a number of days: passed on for the server to refuse, never saved as "not set".
+    expect(unset.set("ui.returnWindowDays", "s-number-field", "")).toBe("0");
+    expect(unset.set("ui.returnWindowDays", "s-number-field", "0")).toBe("0");
+    expect(unset.set("ui.returnWindowDays", "s-number-field", "4.5")).toBe("4.5");
+    for (const refused of ["0", "4.5"]) expect(isReturnWindow(refused)).toBe(false);
+    expect(isReturnDays("365")).toBe(true);
+    expect(isReturnDays("366")).toBe(false);
+  });
+
   it("follow each kind of control", () => {
     let state = initialDraft(DEFAULT_SETTINGS);
     const apply = (input: ControlInput) => {
@@ -1236,7 +1284,7 @@ describe("the merchant's unsaved picks", () => {
     };
 
     apply(control("orderLookupEnabled", "s-switch", { checked: true }));
-    apply(control("returnWindow", "s-select", { value: "30" }));
+    apply(control("ui.returnWindowMode", "s-select", { value: "30" }));
     apply(control("retentionDays", "s-select", { value: "90" }));
     apply(control("aboutStore", "s-choice-list", { values: ["none"] }));
     apply(control("assistantName", "s-text-field", { value: "Mia" }));

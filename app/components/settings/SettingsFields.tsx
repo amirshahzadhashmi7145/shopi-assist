@@ -29,6 +29,7 @@ import {
   NOT_SET,
   ORDER_FORM_CHOICES,
   ORDER_FORM_LABELS,
+  MAX_RETURN_DAYS,
   POLICY_CHOICES,
   POLICY_LABELS,
   RETENTION_CHOICES,
@@ -328,7 +329,9 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
 
 function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionProps) {
   const { values, ui } = draft.state;
-  const noReturns = values.returnWindow === "none";
+  const start = initialDraft(settings).ui;
+  const noReturns = draft.draft.returnWindow === "none";
+  const ownWindow = ui.returnWindowMode === CUSTOM;
   const takesAmount = SHIPPING_FEES_WITH_AMOUNT.includes(values.shippingFee);
 
   // Shopify's own answers are not shown here, and a question it answers is
@@ -347,13 +350,30 @@ function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionPr
         <s-section heading="Returns">
           <s-stack direction="block" gap="base">
             <Columns>
-              <Pick
-                name="returnWindow"
-                label="Return window"
-                value={settings.returnWindow}
-                options={policyOptions("returnWindow")}
-                error={errors.returnWindow}
-              />
+              <s-stack direction="block" gap="small">
+                <Pick
+                  name="ui.returnWindowMode"
+                  label="Return window"
+                  value={start.returnWindowMode}
+                  options={[...policyOptions("returnWindow"), [CUSTOM, "Custom"]]}
+                  error={ownWindow ? undefined : errors.returnWindow}
+                />
+                {/* A length of the merchant's own: asked for only after "Custom". */}
+                <Reveal open={ownWindow}>
+                  <s-number-field
+                    name="ui.returnWindowDays"
+                    label="Number of days"
+                    labelAccessibilityVisibility="exclusive"
+                    min={1}
+                    max={MAX_RETURN_DAYS}
+                    step={1}
+                    suffix="days"
+                    defaultValue={start.returnWindowDays}
+                    {...errorProp(ownWindow ? errors.returnWindow : undefined)}
+                  />
+                </Reveal>
+                <input type="hidden" name="returnWindow" value={draft.draft.returnWindow} />
+              </s-stack>
               <Pick
                 name="exchanges"
                 label="Exchanges"

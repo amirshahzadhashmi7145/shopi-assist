@@ -358,12 +358,67 @@ describe("a feature's own options appear only once it is on", () => {
   it("no returns means nothing more to ask about returns", () => {
     const page = open();
     expect(page.isShown("returnShipping")).toBe(true);
-    page.pick("returnWindow", "none");
+    page.pick("ui.returnWindowMode", "none");
     for (const name of ["returnShipping", "refundMethod", "returnConditions"]) {
       expect(page.isShown(name)).toBe(false);
     }
     // Exchanges can still be offered.
     expect(page.isShown("exchanges")).toBe(true);
+  });
+
+  it("takes a return window of the merchant's own number of days, after Custom is picked", () => {
+    const page = open();
+    const window = page.field("ui.returnWindowMode");
+    // The usual lengths, then Custom: nothing to type unless the merchant asks to.
+    expect([...window.querySelectorAll("s-option")].map((option) => option.textContent)).toEqual([
+      "Not set",
+      "No returns",
+      "7 days",
+      "14 days",
+      "30 days",
+      "60 days",
+      "90 days",
+      "Custom",
+    ]);
+    expect(page.isShown("ui.returnWindowDays")).toBe(false);
+    expect(page.saved("returnWindow")).toBe("");
+
+    page.pick("ui.returnWindowMode", "custom");
+    expect(page.isShown("ui.returnWindowDays")).toBe(true);
+    const days = page.field("ui.returnWindowDays");
+    expect(days.tagName.toLowerCase()).toBe("s-number-field");
+    expect(given(days)).toMatchObject({ min: 1, max: 365, step: 1, suffix: "days", defaultValue: "30" });
+    expect(page.saved("returnWindow")).toBe("30");
+
+    page.type("ui.returnWindowDays", "45");
+    expect(page.saved("returnWindow")).toBe("45");
+    expect(page.draft().returnWindow).toBe("45");
+    expect(page.dirty()).toBe(true);
+    // Still returns: the rest of the return picks stay.
+    expect(page.isShown("returnShipping")).toBe(true);
+
+    // Back on a listed length the number box goes away again.
+    page.pick("ui.returnWindowMode", "14");
+    expect(page.isShown("ui.returnWindowDays")).toBe(false);
+    expect(page.saved("returnWindow")).toBe("14");
+  });
+
+  it("opens a store's own return window as Custom, and puts a refused number's message on the number", () => {
+    const own = open({ settings: { ...DEFAULTS, returnWindow: "45" } });
+    expect(own.field("ui.returnWindowMode").getAttribute("value")).toBe("custom");
+    expect(own.isShown("ui.returnWindowDays")).toBe(true);
+    expect(given(own.field("ui.returnWindowDays")).defaultValue).toBe("45");
+    expect(own.saved("returnWindow")).toBe("45");
+    expect(own.dirty()).toBe(false);
+
+    act(() => root?.unmount());
+    document.body.replaceChildren();
+    const refused = open({
+      settings: { ...DEFAULTS, returnWindow: "45" },
+      errors: { returnWindow: "Enter a number of days from 1 to 365." },
+    });
+    expect(refused.field("ui.returnWindowDays").getAttribute("error")).toBe("Enter a number of days from 1 to 365.");
+    expect(refused.field("ui.returnWindowMode").hasAttribute("error")).toBe(false);
   });
 
   it("takes an amount only for the shipping picks that have one, in the store's currency", () => {
