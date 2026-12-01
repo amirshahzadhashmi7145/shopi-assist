@@ -193,28 +193,6 @@ export const TOPICS = [
     ],
   },
   {
-    key: "discounts",
-    label: "Discount codes",
-    asks: "Do you have a discount code?",
-    options: [
-      {
-        value: "checkout",
-        label: "Codes are entered at checkout",
-        says: "Discounts: a shopper who has a discount code enters it at checkout. You cannot give out or invent codes.",
-      },
-      {
-        value: "newsletter",
-        label: "Offers go to newsletter subscribers",
-        says: "Discounts: offers and codes are sent to newsletter subscribers. You cannot give out or invent codes.",
-      },
-      {
-        value: "none",
-        label: "We don't offer discount codes",
-        says: "Discounts: the store does not offer discount codes. Sale prices are shown on the products themselves.",
-      },
-    ],
-  },
-  {
     key: "hours",
     label: "Support hours",
     asks: "When can I reach a person?",
@@ -243,24 +221,6 @@ export const TOPICS = [
         value: "everyday_9_9",
         label: "Every day, 9am to 9pm",
         says: "Support hours: the store's team answers every day, 9am to 9pm, store time.",
-      },
-    ],
-  },
-  {
-    key: "contact",
-    label: "Contacting the store",
-    asks: "How do I contact you?",
-    options: [
-      {
-        value: "email",
-        label: "By email, at my store's contact address",
-        // The address itself comes from Shopify: see describeTopics.
-        says: "Contact: shoppers can email the store.",
-      },
-      {
-        value: "page",
-        label: "Through the contact page",
-        says: "Contact: shoppers can reach the store through the contact page on its website.",
       },
     ],
   },
@@ -304,7 +264,7 @@ export function cleanTopicAnswers(input: unknown): TopicAnswers {
 }
 
 /** The chosen answers as plain lines for the assistant. Unset topics say nothing. */
-export function describeTopics(answers: TopicAnswers, contactEmail?: string): string {
+export function describeTopics(answers: TopicAnswers): string {
   const lines: string[] = [];
   for (const topic of TOPICS) {
     const { pick, text } = readTopicAnswer(answers[topic.key]);
@@ -314,13 +274,7 @@ export function describeTopics(answers: TopicAnswers, contactEmail?: string): st
     }
     const option = topic.options.find((entry) => entry.value === pick);
     if (!option) continue;
-    lines.push(
-      topic.key === "contact" && pick === "email"
-        ? contactEmail
-          ? `Contact: shoppers can email the store at ${contactEmail}.`
-          : "Contact: shoppers can email the store; the address is on the store's website."
-        : option.says,
-    );
+    lines.push(option.says);
   }
   return lines.join("\n");
 }

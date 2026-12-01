@@ -353,8 +353,8 @@ export async function handleChatTurn(
   }
   const secret = grantSecret();
 
-  // What Shopify says about the store itself (its description, its contact
-  // address), as stored. When that is more than a few minutes old it is read
+  // What Shopify says about the store itself (its description, its
+  // language), as stored. When that is more than a few minutes old it is read
   // again first, briefly: if Shopify is slow the turn goes ahead with what it
   // has and the fresh answer is there for the next one.
   let facts = NO_FACTS;
@@ -469,7 +469,7 @@ export async function handleChatTurn(
     ]
       .filter(Boolean)
       .join("\n"),
-    topicNotes: describeTopics(settings.topics, facts.contactEmail),
+    topicNotes: describeTopics(settings.topics),
     knowledge: {
       businessDescription: aboutBusiness(settings, facts),
       returnPolicy: settings.returnPolicy,

@@ -89,7 +89,7 @@ beforeEach(async () => {
 
 /** What Shopify's two APIs answer for a small, complete store. */
 const adminAnswer = (overrides: Record<string, unknown> = {}) => ({
-  shop: { contactEmail: "hello@alpine.example", currencyCode: "CAD" },
+  shop: { currencyCode: "CAD" },
   ...overrides,
 });
 const storefrontAnswer = (overrides: Record<string, unknown> = {}, language: string | null = "EN") => ({
@@ -105,7 +105,6 @@ const FACTS: StoreFacts = {
   description: "Small-batch snowboards, built in Canada.",
   currencyCode: "CAD",
   language: "EN",
-  contactEmail: "hello@alpine.example",
   shipsTo: ["US", "CA"],
 };
 const storeFacts = (shop: string, facts: StoreFacts) =>
@@ -166,14 +165,19 @@ describe("the four parts of Settings", () => {
     expect(new Set(TOPICS.map((topic) => topic.key)).size).toBe(TOPICS.length);
   });
 
-  it("asks only what holds for the whole store, not what differs from product to product", () => {
-    // Sizing, care and compatibility were here once. They are properties of
-    // a product, and the assistant reads them from the product's own details.
-    expect(TOPICS.map((topic) => topic.key)).toEqual(["warranty", "discounts", "hours", "contact"]);
+  it("asks only what a store has to say for itself: its warranty and when its team answers", () => {
+    // Sizing, care and compatibility were here once: properties of a product,
+    // which the assistant reads from the product's own details. So were
+    // discount codes and how to contact the store, taken out as well.
+    expect(TOPICS.map((topic) => topic.key)).toEqual(["warranty", "hours"]);
     const said = TOPICS.flatMap((topic) => [topic.label, topic.asks, ...topic.options.map((option) => option.says)]);
-    for (const line of said) expect(line).not.toMatch(/sizing|size chart|care instructions|compatib/i);
+    for (const line of said) {
+      expect(line).not.toMatch(/sizing|size chart|care instructions|compatib|discount|contact|email/i);
+    }
     // An answer saved for one of them is simply no longer read.
-    expect(describeTopics(cleanTopicAnswers({ sizing: "small", care: "page", compatibility: "ask" }))).toBe("");
+    const once = { sizing: "small", care: "page", compatibility: "ask", discounts: "none", contact: "email" };
+    expect(cleanTopicAnswers(once)).toEqual({});
+    expect(describeTopics(cleanTopicAnswers(once))).toBe("");
   });
 });
 
@@ -619,29 +623,36 @@ describe("answers picked for common questions", () => {
     expect(
       cleanTopicAnswers({
         warranty: "1y",
-        discounts: "forever", // not an answer on the list
         horoscope: "true", // not a topic
-        // Topics once, no longer: a product's own details answer these.
+        // Topics once, no longer.
         sizing: "small",
         care: "page",
         compatibility: "ask",
+        discounts: "none",
+        contact: "email",
         hours: `${CUSTOM_PREFIX}  Weekdays\n10 to 4  `,
-        contact: CUSTOM_PREFIX, // "custom" with nothing written
       }),
     ).toEqual({ warranty: "1y", hours: `${CUSTOM_PREFIX}Weekdays 10 to 4` });
+    expect(
+      cleanTopicAnswers({
+        warranty: "forever", // not an answer on the list
+        hours: CUSTOM_PREFIX, // "custom" with nothing written
+      }),
+    ).toEqual({});
+    expect(cleanTopicAnswers({ warranty: 42 })).toEqual({});
     for (const notAnswers of [null, "warranty", ["1y"], 7]) {
       expect(cleanTopicAnswers(notAnswers)).toEqual({});
     }
   });
 
   it("saves them, and refuses own words that run too long", async () => {
-    const answers = { warranty: "2y", discounts: `${CUSTOM_PREFIX}Join the club for 10% off.` };
+    const answers = { warranty: "2y", hours: `${CUSTOM_PREFIX}Weekdays 10 to 4, by chat.` };
     expect((await saveSettings(SHOP_A, { topics: { ...answers, horoscope: "x" } }, db)).ok).toBe(true);
     expect((await getSettings(SHOP_A, db)).topics).toEqual(answers);
 
     const tooLong = await saveSettings(
       SHOP_A,
-      { topics: { discounts: CUSTOM_PREFIX + "x".repeat(MAX_CUSTOM_ANSWER + 1) } },
+      { topics: { hours: CUSTOM_PREFIX + "x".repeat(MAX_CUSTOM_ANSWER + 1) } },
       db,
     );
     expect(tooLong.ok).toBe(false);
@@ -653,25 +664,8 @@ describe("answers picked for common questions", () => {
   it("tells the assistant only what was answered", () => {
     expect(describeTopics({})).toBe("");
     expect(
-      describeTopics({ warranty: "1y", discounts: "none", hours: `${CUSTOM_PREFIX}Weekdays 10 to 4.` }).split("\n"),
-    ).toEqual([
-      "Warranty: products have a 1-year warranty.",
-      "Discounts: the store does not offer discount codes. Sale prices are shown on the products themselves.",
-      "Support hours: Weekdays 10 to 4.",
-    ]);
-  });
-
-  it("gives out the store's contact address only when the merchant picked it", () => {
-    const email = "hello@alpine.example";
-    expect(describeTopics({ contact: "email" }, email)).toBe(
-      "Contact: shoppers can email the store at hello@alpine.example.",
-    );
-    // Picked, but Shopify had no address: nothing is invented.
-    expect(describeTopics({ contact: "email" })).not.toContain("@");
-    // Not picked: the address is known but stays out.
-    for (const answers of [{}, { contact: "page" }, { warranty: "1y" }]) {
-      expect(describeTopics(answers, email)).not.toContain(email);
-    }
+      describeTopics({ warranty: "1y", hours: `${CUSTOM_PREFIX}Weekdays 10 to 4.` }).split("\n"),
+    ).toEqual(["Warranty: products have a 1-year warranty.", "Support hours: Weekdays 10 to 4."]);
   });
 });
 
@@ -790,7 +784,6 @@ describe("what Shopify says about the store", () => {
     expect(partial.reached).toEqual({ admin: false, storefront: true });
     expect(partial.facts).toMatchObject({
       // From the Admin API, as last known.
-      contactEmail: "hello@alpine.example",
       currencyCode: "CAD",
       shipsTo: ["CA"],
       // Half an answer is not a sync: the time of the last full one stands.
@@ -930,11 +923,12 @@ describe("what Shopify says about the store", () => {
       "termsOfService",
       "refundPolicy",
       "shippingPolicy",
+      "contactEmail",
       "name",
     ]) {
       expect(asked).not.toMatch(new RegExp(`\\b${gone}\\b`));
     }
-    for (const kept of ["contactEmail", "currencyCode", "description", "shipsToCountries", "language"]) {
+    for (const kept of ["currencyCode", "description", "shipsToCountries", "language"]) {
       expect(asked).toContain(kept);
     }
     // The store's own language: asked with no country or language given.
@@ -984,7 +978,7 @@ describe("what the assistant is told from Settings", () => {
         returnWindow: "30",
         shippingFee: "flat",
         shippingAmount: "4.99",
-        topics: { warranty: "1y", contact: "email" },
+        topics: { warranty: "1y" },
       },
       db,
     );
@@ -995,7 +989,6 @@ describe("what the assistant is told from Settings", () => {
     for (const line of [
       "Returns: accepted within 30 days of delivery.",
       "Warranty: products have a 1-year warranty.",
-      "Contact: shoppers can email the store at hello@alpine.example.",
       // The store's own description, since the merchant wrote none.
       "Small-batch snowboards, built in Canada.",
     ]) {
@@ -1044,14 +1037,13 @@ describe("what the assistant is told from Settings", () => {
     expect(system).toContain("never answer these from memory or from earlier in this chat");
   });
 
-  it("keeps the contact address and the description out unless the merchant chose them", async () => {
-    await saveSettings(SHOP_A, { aboutStore: "none", topics: { contact: "page" } }, db);
+  it("keeps the store's description out unless the merchant chose it", async () => {
+    await saveSettings(SHOP_A, { aboutStore: "none", topics: { warranty: "1y" } }, db);
     await storeFacts(SHOP_A, { ...FACTS, syncedAt: new Date().toISOString() });
 
     const system = await turn();
-    expect(system).not.toContain("hello@alpine.example");
     expect(system).not.toContain("Small-batch snowboards");
-    expect(system).toContain("Contact: shoppers can reach the store through the contact page");
+    expect(system).toContain("Warranty: products have a 1-year warranty.");
   });
 
   it("adds no notes for a store that was never synced and has no picks", async () => {
@@ -1069,10 +1061,10 @@ describe("what the assistant is told from Settings", () => {
 
   it("reads the store's facts again before using ones that have gone stale", async () => {
     const shop = "stale-chat.myshopify.com";
-    await saveSettings(shop, { topics: { contact: "email" } }, db);
+    // The store's own description is what the assistant is told of them.
+    await saveSettings(shop, { aboutStore: "shopify" }, db);
     await storeFacts(shop, {
       syncedAt: "2026-01-01T00:00:00.000Z",
-      contactEmail: "old@alpine.example",
       description: "An old description.",
     });
     const admin = fakeGraphql(adminAnswer());
@@ -1080,10 +1072,9 @@ describe("what the assistant is told from Settings", () => {
 
     // The very turn that found them stale answers with Shopify's current ones.
     const system = await turn({ shop, admin, storefront });
-    expect(system).toContain("shoppers can email the store at hello@alpine.example.");
     expect(system).toContain("Small-batch snowboards, built in Canada.");
-    expect(system).not.toContain("old@alpine.example");
-    expect((await getStoredFacts(shop, db)).contactEmail).toBe("hello@alpine.example");
+    expect(system).not.toContain("An old description.");
+    expect((await getStoredFacts(shop, db)).description).toBe("Small-batch snowboards, built in Canada.");
 
     // And the next turn, a moment later, does not ask Shopify again.
     const quiet = fakeGraphql(storefrontAnswer());
@@ -1093,15 +1084,15 @@ describe("what the assistant is told from Settings", () => {
 
   it("goes ahead with what it has when Shopify cannot be reached for fresher facts", async () => {
     const shop = "stale-offline.myshopify.com";
-    await saveSettings(shop, { topics: { contact: "email" } }, db);
-    await storeFacts(shop, { syncedAt: "2026-01-01T00:00:00.000Z", contactEmail: "old@alpine.example" });
+    await saveSettings(shop, { aboutStore: "shopify" }, db);
+    await storeFacts(shop, { syncedAt: "2026-01-01T00:00:00.000Z", description: "An old description." });
 
     const system = await turn({
       shop,
       admin: fakeGraphql(new Error("offline")),
       storefront: fakeGraphql(new Error("offline")),
     });
-    expect(system).toContain("shoppers can email the store at old@alpine.example.");
+    expect(system).toContain("An old description.");
   });
 });
 
@@ -1188,7 +1179,7 @@ describe("the merchant's unsaved picks", () => {
     expect(initialDraft(RICH).ui).toMatchObject({
       greetingMode: "custom",
       greetingText: "Hey there, welcome to Alpine!",
-      topicPick: expect.objectContaining({ warranty: "2y", hours: "custom", discounts: "" }),
+      topicPick: expect.objectContaining({ warranty: "2y", hours: "custom" }),
       topicText: expect.objectContaining({ hours: "Weekdays 10 to 4" }),
     });
     // A text box is on show from the start only where something was written.

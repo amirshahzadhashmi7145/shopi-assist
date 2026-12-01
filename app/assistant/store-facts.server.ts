@@ -17,14 +17,13 @@ import type { GraphqlFn } from "./types";
 export const STORE_FACTS_ADMIN_QUERY = `#graphql
   query ShopiAssistStoreFacts {
     shop {
-      contactEmail
       currencyCode
     }
   }
 `;
 
 interface AdminFacts {
-  shop: { contactEmail: string | null; currencyCode: string | null } | null;
+  shop: { currencyCode: string | null } | null;
 }
 
 interface StorefrontFacts {
@@ -47,7 +46,7 @@ export interface FactsReached {
   storefront: boolean;
 }
 
-const ADMIN_KEYS = ["contactEmail", "currencyCode"] as const;
+const ADMIN_KEYS = ["currencyCode"] as const;
 const STOREFRONT_KEYS = ["description", "shipsTo", "language"] as const;
 
 /** The facts kept for a shop, or an error when the database cannot be read. */
@@ -119,7 +118,6 @@ export async function syncStoreFacts(
   const next: Record<string, unknown> = { ...stored };
   if (admin) {
     for (const key of ADMIN_KEYS) delete next[key];
-    next.contactEmail = admin.shop?.contactEmail ?? undefined;
     next.currencyCode = admin.shop?.currencyCode ?? undefined;
   }
   if (storefront?.shop) {

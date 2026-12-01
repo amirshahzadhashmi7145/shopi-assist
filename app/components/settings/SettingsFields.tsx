@@ -247,7 +247,7 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
         <Toggle
           name="orderLookupEnabled"
           label="Order status"
-          details="Customers get payment and delivery status with their order number. Tracking needs their checkout email or phone too."
+          details="Customers can check an order using its number. For tracking, they also enter their email or phone."
           on={settings.orderLookupEnabled}
         />
         <Toggle
@@ -654,18 +654,6 @@ function KnowledgeSection({ settings, facts, errors, shop, draft }: SectionProps
                       defaultValue={start.topicText[topic.key] ?? ""}
                     />
                   </Reveal>
-                  {topic.key === "contact" && (
-                    <Reveal open={ui.topicPick.contact === "email"}>
-                      <SyncedLine
-                        label="Contact email"
-                        value={
-                          facts.contactEmail ??
-                          "Not found in Shopify. The assistant points customers to your store's website instead."
-                        }
-                        state={facts.contactEmail ? "synced" : facts.syncedAt ? "missing" : "unknown"}
-                      />
-                    </Reveal>
-                  )}
                 </s-stack>
               ))}
             </Columns>

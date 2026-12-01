@@ -1,14 +1,12 @@
 /**
  * What the app learned about a store from Shopify itself, so the merchant
- * does not have to type it: its description, its contact address, its
- * currency, its language and where it ships.
+ * does not have to type it: its description, its currency, its language and
+ * where it ships.
  *
- * Only what something uses is kept. Each fact either stands in Settings
- * where a question would otherwise be asked, or is told to the assistant.
- * Of these the assistant is told two, and each only if the merchant chooses:
- * the store's own description, when they picked it as their business
- * description, and its contact address, when they picked it as their contact
- * answer. Where the store delivers, what delivery costs, how soon orders
+ * Only what something uses is kept. Each fact either decides what Settings
+ * asks or shows, or is told to the assistant. Of these the assistant is told
+ * one, and only if the merchant chooses: the store's own description, when
+ * they picked it as their business description. Where the store delivers, what delivery costs, how soon orders
  * leave and how shoppers can pay are not taken from here: the assistant
  * reads those from Shopify at the moment it is asked (see shipping.server.ts
  * and the shopper tools). A fact Shopify did not answer for is simply
@@ -35,8 +33,6 @@ export interface StoreFacts {
    * Decides which corner the chat sits in until the merchant picks one.
    */
   language?: string;
-  /** The store's public contact address. Told to shoppers only if the merchant chooses. */
-  contactEmail?: string;
   /**
    * ISO codes of the countries with a zone in the store's shipping profiles.
    * Right for a store that keeps its shipping there. On a store that has
@@ -86,13 +82,6 @@ export function cleanStoreFacts(input: unknown): StoreFacts {
   }
   if (typeof raw.language === "string" && /^[A-Z]{2,3}(_[A-Z0-9]{2,8})?$/.test(raw.language)) {
     facts.language = raw.language;
-  }
-  if (
-    typeof raw.contactEmail === "string" &&
-    raw.contactEmail.length <= 254 &&
-    /^[^\s@"<>]+@[^\s@"<>]+\.[^\s@"<>]+$/.test(raw.contactEmail)
-  ) {
-    facts.contactEmail = raw.contactEmail;
   }
 
   const shipsTo = codes(raw.shipsTo, /^[A-Z]{2}$/, 300);

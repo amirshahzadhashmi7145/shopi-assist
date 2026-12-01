@@ -62,7 +62,6 @@ const FACTS: StoreFacts = {
   syncedAt: "2026-11-26T10:00:00.000Z",
   description: "Small-batch snowboards, built in Canada.",
   currencyCode: "CAD",
-  contactEmail: "hello@alpine.example",
   shipsTo: ["US", "CA"],
 };
 
@@ -228,7 +227,7 @@ describe("Settings without typing", () => {
     expect(given(page.field("assistantName")).defaultValue).toBe("Ava");
     // Features are switches, policies and answers are lists.
     expect(page.host.querySelectorAll("s-switch[name]").length).toBe(7);
-    expect(page.host.querySelectorAll("s-select").length).toBeGreaterThan(15);
+    expect(page.host.querySelectorAll("s-select").length).toBeGreaterThan(10);
     expect(page.dirty()).toBe(false);
   });
 
@@ -619,17 +618,6 @@ describe("a text box appears only for Custom, or when asked for", () => {
       warranty: "1y",
       hours: "custom:Weekdays 10 to 4",
     });
-  });
-
-  it("the store's contact address is shown only once email is the picked answer", () => {
-    const page = open();
-    const address = () =>
-      [...page.host.querySelectorAll("s-text")].find(
-        (element) => element.textContent === "hello@alpine.example",
-      )!;
-    expect(page.shown(address())).toBe(false);
-    page.pick("ui.topic.contact", "email");
-    expect(page.shown(address())).toBe(true);
   });
 
   it("a note in the merchant's own words is offered as a button, and opens by itself where one exists", () => {
