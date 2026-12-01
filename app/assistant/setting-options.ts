@@ -13,6 +13,19 @@ import type { SettingsField } from "./settings.server";
 
 export const NOT_SET = "Not set";
 
+/**
+ * How "not set" travels from a list on the page to the server. A setting
+ * that is not set is the empty string everywhere else, but Shopify's select
+ * cannot carry one: an option whose value is empty sends its text instead
+ * ("Not set"), which no list of choices holds, so every save was refused
+ * while any pick was left unset. The page puts this in the option's place
+ * and both ends read it back as the empty string (`unsetToEmpty`).
+ */
+export const UNSET = "unset";
+
+/** What a list on the page sent, as the setting it stands for. */
+export const unsetToEmpty = (value: string): string => (value === UNSET ? "" : value);
+
 // ---------------------------------------------------------------------------
 // Store policies
 // ---------------------------------------------------------------------------

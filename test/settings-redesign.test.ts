@@ -14,12 +14,14 @@ import {
   SECTIONS,
   SECTION_FIELDS,
   TOPICS,
+  UNSET,
   cleanTopicAnswers,
   describeReturnConditions,
   describeTopics,
   fieldsOf,
   isSectionKey,
   sectionsWithErrors,
+  unsetToEmpty,
 } from "../app/assistant/setting-options";
 import {
   DEFAULT_SETTINGS,
@@ -503,6 +505,82 @@ describe("store policies as picks", () => {
       returnConditions: [],
       topics: {},
     });
+  });
+
+  it("saves a page whose picks are left on Not set, as a browser sends it", async () => {
+    // What Chrome sent for the Settings page of a store with most picks not
+    // set (read from the real page, drawn with Shopify's components). A list
+    // on "Not set" sends the word for it, never an empty value: Shopify's
+    // select sends an empty option's text instead ("Not set"), and with that
+    // every save was refused, the picks out of sight included.
+    const form = new FormData();
+    const sent: Record<string, string> = {
+      enabled: "on",
+      assistantName: "Ava",
+      greeting: "Hi there!",
+      accentColor: "#1F3D2F",
+      widgetPosition: "right",
+      chatRatings: "on",
+      retentionDays: "30",
+      orderLookupEnabled: "on",
+      orderFirstName: "optional",
+      orderCompany: "hidden",
+      orderAddress2: "optional",
+      returnWindow: "14",
+      exchanges: UNSET,
+      returnShipping: "customer",
+      refundMethod: UNSET,
+      returnPolicy: "",
+      shipsTo: UNSET,
+      processingTime: UNSET,
+      deliveryTime: "3_5",
+      shippingFee: UNSET,
+      shippingAmount: "",
+      shippingInfo: "",
+      aboutStore: "shopify",
+      businessDescription: "",
+      faq: "",
+      instructions: "",
+      topics: "{}",
+    };
+    for (const [name, value] of Object.entries(sent)) form.set(name, value);
+
+    const fields = fieldsOf(SECTIONS.map((section) => section.key));
+    const result = await saveSettings(SHOP_A, settingsFromForm(form, fields), db);
+    expect(result).toMatchObject({ ok: true });
+    expect(await getSettings(SHOP_A, db)).toMatchObject({
+      returnWindow: "14",
+      returnShipping: "customer",
+      deliveryTime: "3_5",
+      // Not set is stored as it always was.
+      exchanges: "",
+      refundMethod: "",
+      shipsTo: "",
+      processingTime: "",
+      shippingFee: "",
+    });
+
+    // The text an empty option used to send is still no choice at all.
+    form.set("exchanges", "Not set");
+    const refused = await saveSettings(SHOP_A, settingsFromForm(form, fields), db);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(Object.keys(refused.errors)).toEqual(["exchanges"]);
+  });
+
+  it("reads the word for Not set only from lists, never from what a merchant typed", () => {
+    const form = new FormData();
+    form.set("exchanges", UNSET);
+    form.set("assistantName", UNSET);
+    form.set("returnPolicy", UNSET);
+    expect(settingsFromForm(form, ["exchanges", "assistantName", "returnPolicy"])).toEqual({
+      exchanges: "",
+      assistantName: "unset",
+      returnPolicy: "unset",
+    });
+    // No list offers the word itself as an answer.
+    for (const choices of Object.values(POLICY_CHOICES)) expect(choices).not.toContain(UNSET);
+    expect(unsetToEmpty(UNSET)).toBe("");
+    expect(unsetToEmpty("yes")).toBe("yes");
   });
 
   it("refuses answers that are not readable instead of saving something else", async () => {

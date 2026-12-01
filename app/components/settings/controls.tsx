@@ -9,6 +9,7 @@
  */
 import type { ReactNode } from "react";
 
+import { UNSET } from "../../assistant/setting-options";
 import { Css } from "../Css";
 
 export const errorProp = (message: string | undefined) => (message ? { error: message } : {});
@@ -47,15 +48,17 @@ export function Pick({
   error?: string;
 }) {
   return (
+    // "Not set" is never an empty value here: Shopify's select would send
+    // the option's text in its place. See UNSET.
     <s-select
       name={name}
       label={label}
-      value={value}
+      value={value || UNSET}
       {...(details ? { details } : {})}
       {...errorProp(error)}
     >
       {options.map(([optionValue, optionLabel]) => (
-        <s-option key={optionValue} value={optionValue}>
+        <s-option key={optionValue} value={optionValue || UNSET}>
           {optionLabel}
         </s-option>
       ))}

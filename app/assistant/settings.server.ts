@@ -13,6 +13,7 @@ import {
   SHIPPING_FEES_WITH_AMOUNT,
   cleanTopicAnswers,
   describeReturnConditions,
+  unsetToEmpty,
   type ReturnCondition,
   type TopicAnswers,
 } from "./setting-options";
@@ -325,7 +326,10 @@ export function settingsFromForm(
         values[field] = null;
       }
     } else {
-      values[field] = String(form.get(field) ?? "");
+      const sent = String(form.get(field) ?? "");
+      // A list left on "Not set" sends a word of its own, never an empty
+      // value. Only for the lists: text a merchant typed is kept as typed.
+      values[field] = field in POLICY_CHOICES ? unsetToEmpty(sent) : sent;
     }
   }
   return values;

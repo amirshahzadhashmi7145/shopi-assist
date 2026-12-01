@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { SECTIONS, type SectionKey } from "../app/assistant/setting-options";
+import { SECTIONS, UNSET, type SectionKey } from "../app/assistant/setting-options";
 import type { AssistantSettings, SettingsErrors } from "../app/assistant/settings.server";
 import {
   NO_SHIPPING_RATES,
@@ -483,6 +483,43 @@ describe("how the chat looks is picked in the app", () => {
     page.choose("widgetPosition", "left");
     expect(page.draft().widgetPosition).toBe("left");
     expect(page.dirty()).toBe(true);
+  });
+});
+
+describe("a pick left on Not set", () => {
+  it("is never an option with an empty value, which Shopify's select would send as its text", () => {
+    const page = open();
+    const options = [...page.host.querySelectorAll("s-option")];
+    expect(options.length).toBeGreaterThan(40);
+    for (const option of options) expect(option.getAttribute("value")).toBeTruthy();
+    // The option for it carries the word for it, under the words the merchant reads.
+    const exchanges = page.field("exchanges");
+    expect([...exchanges.querySelectorAll("s-option")].map((option) => [option.getAttribute("value"), option.textContent])).toEqual([
+      [UNSET, "Not set"],
+      ["yes", "Exchanges offered"],
+      ["no", "No exchanges"],
+    ]);
+    // A setting that is not set starts on that option; one that is set, on its own.
+    expect(exchanges.getAttribute("value")).toBe(UNSET);
+    expect(open({ settings: { ...DEFAULTS, exchanges: "yes" } }).field("exchanges").getAttribute("value")).toBe("yes");
+  });
+
+  it("is read back as not set, so nothing counts as changed and nothing odd is saved", () => {
+    const page = open();
+    // As the select reports it when the merchant picks an answer and then Not set again.
+    page.pick("exchanges", "yes");
+    expect(page.draft().exchanges).toBe("yes");
+    expect(page.dirty()).toBe(true);
+    page.pick("exchanges", UNSET);
+    expect(page.draft().exchanges).toBe("");
+    expect(page.dirty()).toBe(false);
+
+    // The same for an answer to a common question.
+    page.pick("ui.topic.sizing", "small");
+    expect(page.draft().topics).toEqual({ sizing: "small" });
+    page.pick("ui.topic.sizing", UNSET);
+    expect(page.draft().topics).toEqual({});
+    expect(page.saved("topics")).toBe("{}");
   });
 });
 

@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { unsetToEmpty } from "../../assistant/setting-options";
 import type { AssistantSettings } from "../../assistant/settings.server";
 import {
   applyInput,
@@ -24,7 +25,8 @@ function readControl(target: EventTarget | null): ControlInput | null {
     name,
     tag: element.tagName.toLowerCase(),
     checked: element.checked === true,
-    value: typeof element.value === "string" ? element.value : "",
+    // A list left on "Not set" says so with a word of its own: see UNSET.
+    value: typeof element.value === "string" ? unsetToEmpty(element.value) : "",
     values: Array.isArray(element.values) ? element.values.map(String) : [],
   };
 }
