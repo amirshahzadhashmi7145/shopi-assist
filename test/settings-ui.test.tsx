@@ -811,14 +811,15 @@ describe("what Shopify already answers is not asked, and not reported either", (
     expect(live.isShown("shippingInfo")).toBe(true);
     expect(given(live.field("shippingInfo")).defaultValue).toBe("We ship to Canada and Mexico too.");
     expect(live.field("shippingInfo").getAttribute("label")).toBe("Your note on shipping (backup only)");
-    expect(live.field("shippingInfo").getAttribute("details")).toBe(
-      "Used only if Shopify can't be read. Leave empty to remove it.",
-    );
+    // The label says what it is for; no line of explanation under it.
+    expect(live.field("shippingInfo").hasAttribute("details")).toBe(false);
 
     cleanUp();
     const fallback = open({ settings: written });
     expect(fallback.isShown("shippingInfo")).toBe(true);
     expect(fallback.field("shippingInfo").getAttribute("label")).toBe("Your note on shipping");
+    expect(fallback.field("shippingInfo").hasAttribute("details")).toBe(false);
+    expect(fallback.field("returnPolicy").hasAttribute("details")).toBe(false);
 
     // With no note written, it is a button, not a text box.
     cleanUp();

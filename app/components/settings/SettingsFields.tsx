@@ -442,7 +442,6 @@ function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionPr
               <s-text-area
                 name="returnPolicy"
                 label="Your note on returns"
-                details="Added to your picks above. Leave empty to remove it."
                 rows={3}
                 maxLength={1500}
                 defaultValue={settings.returnPolicy}
@@ -519,11 +518,6 @@ function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionPr
               <s-text-area
                 name="shippingInfo"
                 label={liveRates ? "Your note on shipping (backup only)" : "Your note on shipping"}
-                details={
-                  liveRates
-                    ? "Used only if Shopify can't be read. Leave empty to remove it."
-                    : "Added to your picks above. Leave empty to remove it."
-                }
                 rows={3}
                 maxLength={1500}
                 defaultValue={settings.shippingInfo}
