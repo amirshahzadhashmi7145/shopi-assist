@@ -39,7 +39,7 @@ import { loadShippingRates } from "../assistant/shipping.server";
 import { toGraphqlFn } from "../assistant/shopify-clients.server";
 import type { StoreFacts } from "../assistant/store-facts";
 import { syncStoreFactsForPage } from "../assistant/store-facts.server";
-import { PAGE_WIDTH, PageColumns } from "../components/PageColumns";
+import { CardColumn, Cards, PAGE_WIDTH, PageColumns } from "../components/PageColumns";
 import { SettingsFields } from "../components/settings/SettingsFields";
 import { LivePreview } from "../components/settings/StorefrontPreview";
 import { useSettingsDraft } from "../components/settings/useSettingsDraft";
@@ -237,90 +237,143 @@ export default function Setup() {
   return (
     <s-page heading="Set up your assistant" inlineSize={PAGE_WIDTH}>
       <PageColumns aside={aside}>
-        <s-section heading={`Step ${step} of ${LAST_STEP}: ${current.title}`}>
-          {step === 1 && (
-            <s-paragraph>
-              Welcome! {settings.assistantName} already knows your products and reads your
-              published policies. Setup is switches and lists, with nothing to type. It takes
-              about two minutes, and everything can be changed later in Settings.
-            </s-paragraph>
-          )}
-          {step === 2 && (
-            <s-paragraph>
-              Pick the answers to what customers ask most. Anything left on Not set is answered
-              from your published policy pages instead.
-            </s-paragraph>
-          )}
-          {step === LAST_STEP && (
-            <s-stack direction="block" gap="small-200">
-              <s-stack direction="inline" gap="small" alignItems="center">
-                <s-heading>Turn on the chat widget</s-heading>
-                {embedStatus === "checking" && (
-                  <s-spinner size="base" accessibilityLabel="Checking widget status" />
-                )}
-                {embedStatus === "active" && <s-badge tone="success">On</s-badge>}
-                {embedStatus === "inactive" && <s-badge tone="warning">Off</s-badge>}
-              </s-stack>
-              <s-paragraph>
-                This is the one step Shopify asks you to do yourself. The button opens your
-                theme editor with the chat already switched on. Press{" "}
-                <s-text type="strong">Save</s-text> there, and the chat bubble appears on every
-                page of your store.
-              </s-paragraph>
-              <s-stack direction="inline" gap="small">
-                <s-button
-                  href={activateWidgetUrl(shop, apiKey)}
-                  target="_top"
-                  variant={embedStatus === "active" ? "secondary" : "primary"}
-                >
-                  {embedStatus === "active" ? "Open widget settings" : "Turn on chat widget"}
-                </s-button>
-                <s-button href={`https://${shop}`} target="_blank" variant="tertiary">
-                  View storefront
-                </s-button>
-              </s-stack>
-            </s-stack>
-          )}
-        </s-section>
-
         {step < LAST_STEP ? (
-          <StepForm
-            key={step}
-            step={step}
-            sections={current.sections}
-            settings={settings}
-            facts={facts}
-            shipping={shipping}
-            errors={errors}
-            shop={shop}
-            saving={saving}
-            onSubmit={handleSubmit}
-          />
-        ) : (
-          <s-section heading="Try it as a customer">
-            <s-stack direction="block" gap="base">
-              <s-box maxInlineSize="420px">
-                <LivePreview
-                  settings={settings}
-                  unsaved={false}
-                  ready={llmReady}
-                  fetcherKey="setup-preview"
-                />
-              </s-box>
-              <form onSubmit={handleSubmit}>
-                <input type="hidden" name="step" value={step} />
-                <input type="hidden" name="intent" value="finish" />
-                <s-stack direction="inline" gap="small">
-                  <s-button href={`/app/setup?step=${step - 1}`} variant="tertiary">
-                    Back
-                  </s-button>
-                  <s-button type="submit" variant="primary" {...(saving ? { loading: true } : {})}>
-                    {completed ? "Done" : "Finish setup"}
-                  </s-button>
+          <>
+            <s-section heading={`Step ${step} of ${LAST_STEP}: ${current.title}`}>
+              {step === 1 && (
+                <s-paragraph>
+                  Welcome! {settings.assistantName} already knows your products and reads your
+                  published policies. Setup is switches and lists, with nothing to type. It takes
+                  about two minutes, and everything can be changed later in Settings.
+                </s-paragraph>
+              )}
+              {step === 2 && (
+                <s-paragraph>
+                  Pick the answers to what customers ask most. Anything left on Not set is answered
+                  from your published policy pages instead.
+                </s-paragraph>
+              )}
+              {step === LAST_STEP && (
+                <s-stack direction="block" gap="small-200">
+                  <s-stack direction="inline" gap="small" alignItems="center">
+                    <s-heading>Turn on the chat widget</s-heading>
+                    {embedStatus === "checking" && (
+                      <s-spinner size="base" accessibilityLabel="Checking widget status" />
+                    )}
+                    {embedStatus === "active" && <s-badge tone="success">On</s-badge>}
+                    {embedStatus === "inactive" && <s-badge tone="warning">Off</s-badge>}
+                  </s-stack>
+                  <s-paragraph>
+                    This is the one step Shopify asks you to do yourself. The button opens your
+                    theme editor with the chat already switched on. Press{" "}
+                    <s-text type="strong">Save</s-text> there, and the chat bubble appears on every
+                    page of your store.
+                  </s-paragraph>
+                  <s-stack direction="inline" gap="small">
+                    <s-button
+                      href={activateWidgetUrl(shop, apiKey)}
+                      target="_top"
+                      variant={embedStatus === "active" ? "secondary" : "primary"}
+                    >
+                      {embedStatus === "active" ? "Open widget settings" : "Turn on chat widget"}
+                    </s-button>
+                    <s-button href={`https://${shop}`} target="_blank" variant="tertiary">
+                      View storefront
+                    </s-button>
+                  </s-stack>
                 </s-stack>
-              </form>
-            </s-stack>
-          </s-section>
+              )}
+            </s-section>
+            <StepForm
+              key={step}
+              step={step}
+              sections={current.sections}
+              settings={settings}
+              facts={facts}
+              shipping={shipping}
+              errors={errors}
+              shop={shop}
+              saving={saving}
+              onSubmit={handleSubmit}
+            />
+          </>
+        ) : (
+          // Side by side, so the last step fits on one screen.
+          <Cards>
+            <CardColumn>
+              <s-section heading={`Step ${step} of ${LAST_STEP}: ${current.title}`}>
+                {step === 1 && (
+                  <s-paragraph>
+                    Welcome! {settings.assistantName} already knows your products and reads your
+                    published policies. Setup is switches and lists, with nothing to type. It takes
+                    about two minutes, and everything can be changed later in Settings.
+                  </s-paragraph>
+                )}
+                {step === 2 && (
+                  <s-paragraph>
+                    Pick the answers to what customers ask most. Anything left on Not set is answered
+                    from your published policy pages instead.
+                  </s-paragraph>
+                )}
+                {step === LAST_STEP && (
+                  <s-stack direction="block" gap="small-200">
+                    <s-stack direction="inline" gap="small" alignItems="center">
+                      <s-heading>Turn on the chat widget</s-heading>
+                      {embedStatus === "checking" && (
+                        <s-spinner size="base" accessibilityLabel="Checking widget status" />
+                      )}
+                      {embedStatus === "active" && <s-badge tone="success">On</s-badge>}
+                      {embedStatus === "inactive" && <s-badge tone="warning">Off</s-badge>}
+                    </s-stack>
+                    <s-paragraph>
+                      This is the one step Shopify asks you to do yourself. The button opens your
+                      theme editor with the chat already switched on. Press{" "}
+                      <s-text type="strong">Save</s-text> there, and the chat bubble appears on every
+                      page of your store.
+                    </s-paragraph>
+                    <s-stack direction="inline" gap="small">
+                      <s-button
+                        href={activateWidgetUrl(shop, apiKey)}
+                        target="_top"
+                        variant={embedStatus === "active" ? "secondary" : "primary"}
+                      >
+                        {embedStatus === "active" ? "Open widget settings" : "Turn on chat widget"}
+                      </s-button>
+                      <s-button href={`https://${shop}`} target="_blank" variant="tertiary">
+                        View storefront
+                      </s-button>
+                    </s-stack>
+                  </s-stack>
+                )}
+              </s-section>
+            </CardColumn>
+            <CardColumn>
+              <s-section heading="Try it as a customer">
+                <s-stack direction="block" gap="base">
+                  <s-box maxInlineSize="420px">
+                    <LivePreview
+                      settings={settings}
+                      unsaved={false}
+                      ready={llmReady}
+                      fetcherKey="setup-preview"
+                    />
+                  </s-box>
+                  <form onSubmit={handleSubmit}>
+                    <input type="hidden" name="step" value={step} />
+                    <input type="hidden" name="intent" value="finish" />
+                    <s-stack direction="inline" gap="small">
+                      <s-button href={`/app/setup?step=${step - 1}`} variant="tertiary">
+                        Back
+                      </s-button>
+                      <s-button type="submit" variant="primary" {...(saving ? { loading: true } : {})}>
+                        {completed ? "Done" : "Finish setup"}
+                      </s-button>
+                    </s-stack>
+                  </form>
+                </s-stack>
+              </s-section>
+            </CardColumn>
+          </Cards>
         )}
       </PageColumns>
     </s-page>

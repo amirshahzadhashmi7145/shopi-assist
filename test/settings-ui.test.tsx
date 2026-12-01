@@ -786,8 +786,8 @@ describe("what Shopify already answers is not asked, and not reported either", (
       "Returns",
       "Shipping",
       "About your store",
-      "Common questions",
       "Anything else",
+      "Common questions",
     ]);
     for (const section of sections) {
       expect(

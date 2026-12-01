@@ -197,7 +197,7 @@ export function Columns({
     <s-query-container>
       <s-grid
         gap={tight ? "small-200 base" : "base"}
-        gridTemplateColumns="@container (inline-size > 520px) 1fr 1fr, 1fr"
+        gridTemplateColumns="@container (inline-size > 330px) 1fr 1fr, 1fr"
       >
         {children}
       </s-grid>

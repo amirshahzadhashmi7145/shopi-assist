@@ -47,6 +47,7 @@ import type { AssistantSettings, SettingsErrors } from "../../assistant/settings
 import type { ShippingView } from "../../assistant/shipping";
 import type { StoreFacts } from "../../assistant/store-facts";
 import { Css } from "../Css";
+import { CardColumn, Cards } from "../PageColumns";
 import {
   ACCENT_PRESETS,
   WIDGET_POSITIONS,
@@ -105,116 +106,119 @@ function AssistantSection({ settings, errors, draft }: SectionProps) {
       [...RETENTION_CHOICES, settings.retentionDays].sort((a, b) => a - b);
 
   return (
-    <>
-      <s-section heading="Storefront chat">
-        <Toggle
-          name="enabled"
-          label="Show the chat on my store"
-          details="Switch off to pause. The chat bubble is hidden from customers until you switch it back on."
-          on={settings.enabled}
-        />
-      </s-section>
-
-      <s-section heading="Name and welcome">
-        <s-stack direction="block" gap="base">
-          <s-text-field
-            name="assistantName"
-            label="Assistant name"
-            details={`Shown at the top of the chat, and what the assistant calls itself. Leave empty for ${DEFAULT_ASSISTANT_NAME}.`}
-            placeholder={DEFAULT_ASSISTANT_NAME}
-            maxLength={40}
-            autocomplete="off"
-            defaultValue={settings.assistantName}
-            {...errorProp(errors.assistantName)}
-          />
-          <s-choice-list
-            name="ui.greetingMode"
-            label="Welcome message"
-            details="The first thing customers see when they open the chat."
-          >
-            {GREETING_PRESETS.map((text, index) => (
-              <s-choice key={text} value={String(index)} {...selected(start.greetingMode === String(index))}>
-                {text}
-              </s-choice>
-            ))}
-            <s-choice value={CUSTOM} {...selected(start.greetingMode === CUSTOM)}>
-              Write my own
-            </s-choice>
-          </s-choice-list>
-          <Reveal open={ui.greetingMode === CUSTOM}>
-            <s-text-area
-              name="ui.greetingText"
-              label="Your welcome message"
-              rows={2}
-              maxLength={300}
-              defaultValue={start.greetingText}
-              {...errorProp(errors.greeting)}
-            />
-          </Reveal>
-          <input type="hidden" name="greeting" value={draft.draft.greeting} />
-        </s-stack>
-      </s-section>
-
-      <s-section heading="Appearance">
-        <s-stack direction="block" gap="base">
-          <Swatches
-            name="ui.accentMode"
-            label="Chat color"
-            value={start.accentMode}
-            picked={ui.accentMode}
-            options={ACCENT_PRESETS}
-            other={{ value: CUSTOM, label: "Custom color" }}
-          />
-          <Reveal open={ui.accentMode === CUSTOM}>
-            <s-color-field
-              name="ui.accentText"
-              label="Your color"
-              defaultValue={start.accentText}
-              {...errorProp(errors.accentColor)}
-            />
-          </Reveal>
-          {/* Out of sight, a refused colour is still said. */}
-          {errors.accentColor && ui.accentMode !== CUSTOM && (
-            <s-text tone="critical">{errors.accentColor}</s-text>
-          )}
-          <input type="hidden" name="accentColor" value={draft.draft.accentColor} />
-          <s-choice-list
-            name="widgetPosition"
-            label="Position on the page"
-            {...errorProp(errors.widgetPosition)}
-          >
-            {WIDGET_POSITIONS.map((position) => (
-              <s-choice
-                key={position}
-                value={position}
-                {...selected(settings.widgetPosition === position)}
-              >
-                {WIDGET_POSITION_LABELS[position]}
-              </s-choice>
-            ))}
-          </s-choice-list>
-        </s-stack>
-      </s-section>
-
-      <s-section heading="Ratings and privacy">
-        <s-stack direction="block" gap="base">
+    <Cards>
+      <CardColumn>
+        <s-section heading="Storefront chat">
           <Toggle
-            name="chatRatings"
-            label="Chat ratings"
-            details="Customers rate a chat with a thumbs-up or thumbs-down. You see the ratings under Conversations."
-            on={settings.chatRatings}
+            name="enabled"
+            label="Show the chat on my store"
+            details="Switch off to pause. The chat bubble is hidden from customers until you switch it back on."
+            on={settings.enabled}
           />
-          <Pick
-            name="retentionDays"
-            label="Keep chat transcripts for"
-            details="Conversations with no activity for this long are deleted automatically."
-            value={String(settings.retentionDays)}
-            options={retention.map((days) => [String(days), retentionLabel(days)] as const)}
-            error={errors.retentionDays}
-          />
-        </s-stack>
-      </s-section>
-    </>
+        </s-section>
+
+        <s-section heading="Name and welcome">
+          <s-stack direction="block" gap="base">
+            <s-text-field
+              name="assistantName"
+              label="Assistant name"
+              details={`Shown at the top of the chat, and what the assistant calls itself. Leave empty for ${DEFAULT_ASSISTANT_NAME}.`}
+              placeholder={DEFAULT_ASSISTANT_NAME}
+              maxLength={40}
+              autocomplete="off"
+              defaultValue={settings.assistantName}
+              {...errorProp(errors.assistantName)}
+            />
+            <s-choice-list
+              name="ui.greetingMode"
+              label="Welcome message"
+              details="The first thing customers see when they open the chat."
+            >
+              {GREETING_PRESETS.map((text, index) => (
+                <s-choice key={text} value={String(index)} {...selected(start.greetingMode === String(index))}>
+                  {text}
+                </s-choice>
+              ))}
+              <s-choice value={CUSTOM} {...selected(start.greetingMode === CUSTOM)}>
+                Write my own
+              </s-choice>
+            </s-choice-list>
+            <Reveal open={ui.greetingMode === CUSTOM}>
+              <s-text-area
+                name="ui.greetingText"
+                label="Your welcome message"
+                rows={2}
+                maxLength={300}
+                defaultValue={start.greetingText}
+                {...errorProp(errors.greeting)}
+              />
+            </Reveal>
+            <input type="hidden" name="greeting" value={draft.draft.greeting} />
+          </s-stack>
+        </s-section>
+      </CardColumn>
+      <CardColumn>
+        <s-section heading="Appearance">
+          <s-stack direction="block" gap="base">
+            <Swatches
+              name="ui.accentMode"
+              label="Chat color"
+              value={start.accentMode}
+              picked={ui.accentMode}
+              options={ACCENT_PRESETS}
+              other={{ value: CUSTOM, label: "Custom color" }}
+            />
+            <Reveal open={ui.accentMode === CUSTOM}>
+              <s-color-field
+                name="ui.accentText"
+                label="Your color"
+                defaultValue={start.accentText}
+                {...errorProp(errors.accentColor)}
+              />
+            </Reveal>
+            {/* Out of sight, a refused colour is still said. */}
+            {errors.accentColor && ui.accentMode !== CUSTOM && (
+              <s-text tone="critical">{errors.accentColor}</s-text>
+            )}
+            <input type="hidden" name="accentColor" value={draft.draft.accentColor} />
+            <s-choice-list
+              name="widgetPosition"
+              label="Position on the page"
+              {...errorProp(errors.widgetPosition)}
+            >
+              {WIDGET_POSITIONS.map((position) => (
+                <s-choice
+                  key={position}
+                  value={position}
+                  {...selected(settings.widgetPosition === position)}
+                >
+                  {WIDGET_POSITION_LABELS[position]}
+                </s-choice>
+              ))}
+            </s-choice-list>
+          </s-stack>
+        </s-section>
+
+        <s-section heading="Ratings and privacy">
+          <s-stack direction="block" gap="base">
+            <Toggle
+              name="chatRatings"
+              label="Chat ratings"
+              details="Customers rate a chat with a thumbs-up or thumbs-down. You see the ratings under Conversations."
+              on={settings.chatRatings}
+            />
+            <Pick
+              name="retentionDays"
+              label="Keep chat transcripts for"
+              details="Conversations with no activity for this long are deleted automatically."
+              value={String(settings.retentionDays)}
+              options={retention.map((days) => [String(days), retentionLabel(days)] as const)}
+              error={errors.retentionDays}
+            />
+          </s-stack>
+        </s-section>
+      </CardColumn>
+    </Cards>
   );
 }
 
@@ -338,162 +342,165 @@ function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionPr
   const knowsWhere = liveRates ? shipping.delivers : fromZones;
 
   return (
-    <>
-      <s-section heading="Returns">
-        <s-stack direction="block" gap="base">
-          <Columns>
-            <Pick
-              name="returnWindow"
-              label="Return window"
-              value={settings.returnWindow}
-              options={policyOptions("returnWindow")}
-              error={errors.returnWindow}
-            />
-            <Pick
-              name="exchanges"
-              label="Exchanges"
-              value={settings.exchanges}
-              options={policyOptions("exchanges")}
-              error={errors.exchanges}
-            />
-          </Columns>
-          <Reveal open={!noReturns}>
-            <s-stack direction="block" gap="base">
-              <Columns>
-                <Pick
-                  name="returnShipping"
-                  label="Return shipping"
-                  value={settings.returnShipping}
-                  options={policyOptions("returnShipping")}
-                  error={errors.returnShipping}
-                />
-                <Pick
-                  name="refundMethod"
-                  label="Refund method"
-                  value={settings.refundMethod}
-                  options={policyOptions("refundMethod")}
-                  error={errors.refundMethod}
-                />
-              </Columns>
-              <s-stack direction="block" gap="small">
-                <s-text>Return eligibility</s-text>
-                <Columns tight>
-                  {RETURN_CONDITIONS.map((condition) => (
-                    <s-checkbox
-                      key={condition}
-                      name="returnConditions"
-                      value={condition}
-                      label={RETURN_CONDITION_LABELS[condition]}
-                      {...(settings.returnConditions.includes(condition)
-                        ? { defaultChecked: true }
-                        : {})}
-                    />
-                  ))}
+    <Cards>
+      <CardColumn>
+        <s-section heading="Returns">
+          <s-stack direction="block" gap="base">
+            <Columns>
+              <Pick
+                name="returnWindow"
+                label="Return window"
+                value={settings.returnWindow}
+                options={policyOptions("returnWindow")}
+                error={errors.returnWindow}
+              />
+              <Pick
+                name="exchanges"
+                label="Exchanges"
+                value={settings.exchanges}
+                options={policyOptions("exchanges")}
+                error={errors.exchanges}
+              />
+            </Columns>
+            <Reveal open={!noReturns}>
+              <s-stack direction="block" gap="base">
+                <Columns>
+                  <Pick
+                    name="returnShipping"
+                    label="Return shipping"
+                    value={settings.returnShipping}
+                    options={policyOptions("returnShipping")}
+                    error={errors.returnShipping}
+                  />
+                  <Pick
+                    name="refundMethod"
+                    label="Refund method"
+                    value={settings.refundMethod}
+                    options={policyOptions("refundMethod")}
+                    error={errors.refundMethod}
+                  />
                 </Columns>
-                {errors.returnConditions && (
-                  <s-text tone="critical">{errors.returnConditions}</s-text>
-                )}
+                <s-stack direction="block" gap="small">
+                  <s-text>Return eligibility</s-text>
+                  <Columns tight>
+                    {RETURN_CONDITIONS.map((condition) => (
+                      <s-checkbox
+                        key={condition}
+                        name="returnConditions"
+                        value={condition}
+                        label={RETURN_CONDITION_LABELS[condition]}
+                        {...(settings.returnConditions.includes(condition)
+                          ? { defaultChecked: true }
+                          : {})}
+                      />
+                    ))}
+                  </Columns>
+                  {errors.returnConditions && (
+                    <s-text tone="critical">{errors.returnConditions}</s-text>
+                  )}
+                </s-stack>
               </s-stack>
-            </s-stack>
-          </Reveal>
-          <AddOwnWords
-            open={ui.open.returnPolicy}
-            label="Add a note in your own words"
-            onOpen={() => draft.open("returnPolicy")}
-          >
-            <s-text-area
-              name="returnPolicy"
-              label="Your note on returns"
-              details="Added to your picks above. Leave empty to remove it."
-              rows={3}
-              maxLength={1500}
-              defaultValue={settings.returnPolicy}
-              {...errorProp(errors.returnPolicy)}
-            />
-          </AddOwnWords>
-        </s-stack>
-      </s-section>
-
-      <s-section heading="Shipping">
-        <s-stack direction="block" gap="base">
-          {/* Asked only when Shopify has no list to give: its own says it better. */}
-          <Reveal open={!knowsWhere}>
-            <Pick
-              name="shipsTo"
-              label="Shipping regions"
-              value={settings.shipsTo}
-              options={policyOptions("shipsTo")}
-              error={errors.shipsTo}
-            />
-          </Reveal>
-          <Columns>
-            {/* Asked only where the store has not set it in Shopify. */}
-            <Reveal open={!shipping.processing}>
+            </Reveal>
+            <AddOwnWords
+              open={ui.open.returnPolicy}
+              label="Add a note in your own words"
+              onOpen={() => draft.open("returnPolicy")}
+            >
+              <s-text-area
+                name="returnPolicy"
+                label="Your note on returns"
+                details="Added to your picks above. Leave empty to remove it."
+                rows={3}
+                maxLength={1500}
+                defaultValue={settings.returnPolicy}
+                {...errorProp(errors.returnPolicy)}
+              />
+            </AddOwnWords>
+          </s-stack>
+        </s-section>
+      </CardColumn>
+      <CardColumn>
+        <s-section heading="Shipping">
+          <s-stack direction="block" gap="base">
+            {/* Asked only when Shopify has no list to give: its own says it better. */}
+            <Reveal open={!knowsWhere}>
               <Pick
-                name="processingTime"
-                label="Order processing time"
-                value={settings.processingTime}
-                options={policyOptions("processingTime")}
-                error={errors.processingTime}
+                name="shipsTo"
+                label="Shipping regions"
+                value={settings.shipsTo}
+                options={policyOptions("shipsTo")}
+                error={errors.shipsTo}
               />
             </Reveal>
-            {/* Asked only where the store's rates in Shopify do not all say it themselves. */}
-            <Reveal open={!(liveRates && shipping.deliveryTimes)}>
-              <Pick
-                name="deliveryTime"
-                label="Delivery time"
-                value={settings.deliveryTime}
-                options={policyOptions("deliveryTime")}
-                error={errors.deliveryTime}
-              />
-            </Reveal>
-            {/* Asked only while Shopify's own rates cannot be read. */}
-            <Reveal open={!liveRates}>
-              <Pick
-                name="shippingFee"
-                label="Shipping fees"
-                value={settings.shippingFee}
-                options={policyOptions("shippingFee")}
-                error={errors.shippingFee}
-              />
-            </Reveal>
-            <Reveal open={!liveRates && takesAmount}>
-              <s-number-field
-                name="shippingAmount"
-                label={values.shippingFee === "flat" ? "Flat rate" : "Free on orders over"}
-                min={0}
-                step={0.01}
-                {...(facts.currencyCode ? { suffix: facts.currencyCode } : {})}
-                defaultValue={settings.shippingAmount}
-                {...errorProp(errors.shippingAmount)}
-              />
-            </Reveal>
-          </Columns>
-          {/* Always within reach: a note that has fallen behind must be easy to change or clear. */}
-          <AddOwnWords
-            open={ui.open.shippingInfo}
-            label={
-              liveRates ? "Add a note for when Shopify can't be read" : "Add a note in your own words"
-            }
-            onOpen={() => draft.open("shippingInfo")}
-          >
-            <s-text-area
-              name="shippingInfo"
-              label={liveRates ? "Your note on shipping (backup only)" : "Your note on shipping"}
-              details={
-                liveRates
-                  ? "Used only if Shopify can't be read. Leave empty to remove it."
-                  : "Added to your picks above. Leave empty to remove it."
+            <Columns>
+              {/* Asked only where the store has not set it in Shopify. */}
+              <Reveal open={!shipping.processing}>
+                <Pick
+                  name="processingTime"
+                  label="Order processing time"
+                  value={settings.processingTime}
+                  options={policyOptions("processingTime")}
+                  error={errors.processingTime}
+                />
+              </Reveal>
+              {/* Asked only where the store's rates in Shopify do not all say it themselves. */}
+              <Reveal open={!(liveRates && shipping.deliveryTimes)}>
+                <Pick
+                  name="deliveryTime"
+                  label="Delivery time"
+                  value={settings.deliveryTime}
+                  options={policyOptions("deliveryTime")}
+                  error={errors.deliveryTime}
+                />
+              </Reveal>
+              {/* Asked only while Shopify's own rates cannot be read. */}
+              <Reveal open={!liveRates}>
+                <Pick
+                  name="shippingFee"
+                  label="Shipping fees"
+                  value={settings.shippingFee}
+                  options={policyOptions("shippingFee")}
+                  error={errors.shippingFee}
+                />
+              </Reveal>
+              <Reveal open={!liveRates && takesAmount}>
+                <s-number-field
+                  name="shippingAmount"
+                  label={values.shippingFee === "flat" ? "Flat rate" : "Free on orders over"}
+                  min={0}
+                  step={0.01}
+                  {...(facts.currencyCode ? { suffix: facts.currencyCode } : {})}
+                  defaultValue={settings.shippingAmount}
+                  {...errorProp(errors.shippingAmount)}
+                />
+              </Reveal>
+            </Columns>
+            {/* Always within reach: a note that has fallen behind must be easy to change or clear. */}
+            <AddOwnWords
+              open={ui.open.shippingInfo}
+              label={
+                liveRates ? "Add a note for when Shopify can't be read" : "Add a note in your own words"
               }
-              rows={3}
-              maxLength={1500}
-              defaultValue={settings.shippingInfo}
-              {...errorProp(errors.shippingInfo)}
-            />
-          </AddOwnWords>
-        </s-stack>
-      </s-section>
-    </>
+              onOpen={() => draft.open("shippingInfo")}
+            >
+              <s-text-area
+                name="shippingInfo"
+                label={liveRates ? "Your note on shipping (backup only)" : "Your note on shipping"}
+                details={
+                  liveRates
+                    ? "Used only if Shopify can't be read. Leave empty to remove it."
+                    : "Added to your picks above. Leave empty to remove it."
+                }
+                rows={3}
+                maxLength={1500}
+                defaultValue={settings.shippingInfo}
+                {...errorProp(errors.shippingInfo)}
+              />
+            </AddOwnWords>
+          </s-stack>
+        </s-section>
+      </CardColumn>
+    </Cards>
   );
 }
 
@@ -506,144 +513,147 @@ function KnowledgeSection({ settings, facts, errors, shop, draft }: SectionProps
   const { values, ui } = draft.state;
 
   return (
-    <>
-      <s-section heading="About your store">
-        <s-stack direction="block" gap="base">
-          <s-choice-list
-            name="aboutStore"
-            label="What the assistant is told your business is"
-            {...errorProp(errors.aboutStore)}
-          >
-            <s-choice value="shopify" {...selected(settings.aboutStore === "shopify")}>
-              Use my store description from Shopify
-            </s-choice>
-            <s-choice value="custom" {...selected(settings.aboutStore === "custom")}>
-              Write my own
-            </s-choice>
-            <s-choice value="none" {...selected(settings.aboutStore === "none")}>
-              Nothing: the catalog says enough
-            </s-choice>
-          </s-choice-list>
-          <Reveal open={values.aboutStore === "shopify"}>
-            {facts.description ? (
-              <SyncedLine label="Store description" value={facts.description} state="synced" />
-            ) : (
-              <SyncedLine
-                label="Store description"
-                value={
-                  facts.syncedAt
-                    ? "Your store has no description in Shopify, so the assistant goes by your catalog."
-                    : "Shopify couldn't be reached to check."
-                }
-                state={facts.syncedAt ? "missing" : "unknown"}
-              >
-                {facts.syncedAt && (
-                  <s-link href={adminUrl(shop, "online_store/preferences")} target="_top">
-                    Add one in Shopify
-                  </s-link>
-                )}
-              </SyncedLine>
-            )}
-          </Reveal>
-          <Reveal open={values.aboutStore === "custom"}>
-            <s-text-area
-              name="businessDescription"
-              label="Your description"
-              details="A few sentences: what you sell and who it is for."
-              rows={4}
-              maxLength={1500}
-              defaultValue={settings.businessDescription}
-              {...errorProp(errors.businessDescription)}
-            />
-          </Reveal>
-        </s-stack>
-      </s-section>
+    <Cards>
+      <CardColumn>
+        <s-section heading="About your store">
+          <s-stack direction="block" gap="base">
+            <s-choice-list
+              name="aboutStore"
+              label="What the assistant is told your business is"
+              {...errorProp(errors.aboutStore)}
+            >
+              <s-choice value="shopify" {...selected(settings.aboutStore === "shopify")}>
+                Use my store description from Shopify
+              </s-choice>
+              <s-choice value="custom" {...selected(settings.aboutStore === "custom")}>
+                Write my own
+              </s-choice>
+              <s-choice value="none" {...selected(settings.aboutStore === "none")}>
+                Nothing: the catalog says enough
+              </s-choice>
+            </s-choice-list>
+            <Reveal open={values.aboutStore === "shopify"}>
+              {facts.description ? (
+                <SyncedLine label="Store description" value={facts.description} state="synced" />
+              ) : (
+                <SyncedLine
+                  label="Store description"
+                  value={
+                    facts.syncedAt
+                      ? "Your store has no description in Shopify, so the assistant goes by your catalog."
+                      : "Shopify couldn't be reached to check."
+                  }
+                  state={facts.syncedAt ? "missing" : "unknown"}
+                >
+                  {facts.syncedAt && (
+                    <s-link href={adminUrl(shop, "online_store/preferences")} target="_top">
+                      Add one in Shopify
+                    </s-link>
+                  )}
+                </SyncedLine>
+              )}
+            </Reveal>
+            <Reveal open={values.aboutStore === "custom"}>
+              <s-text-area
+                name="businessDescription"
+                label="Your description"
+                details="A few sentences: what you sell and who it is for."
+                rows={4}
+                maxLength={1500}
+                defaultValue={settings.businessDescription}
+                {...errorProp(errors.businessDescription)}
+              />
+            </Reveal>
+          </s-stack>
+        </s-section>
 
-      <s-section heading="Common questions">
-        <s-stack direction="block" gap="base">
-          <s-paragraph color="subdued">
-            Pick an answer and the assistant uses it. Left on Not set, it says it isn&apos;t sure
-            and points the customer to your store.
-          </s-paragraph>
-          {errors.topics && <s-banner tone="critical">{errors.topics}</s-banner>}
-          <Columns>
-            {TOPICS.map((topic) => (
-              <s-stack key={topic.key} direction="block" gap="small">
-                <Pick
-                  name={`ui.topic.${topic.key}`}
-                  label={topic.label}
-                  details={`“${topic.asks}”`}
-                  value={start.topicPick[topic.key] ?? ""}
-                  options={[
-                    ["", NOT_SET],
-                    ...topic.options.map((option) => [option.value, option.label] as const),
-                    [CUSTOM, "Custom answer"],
-                  ]}
-                />
-                <Reveal open={ui.topicPick[topic.key] === CUSTOM}>
-                  <s-text-field
-                    name={`ui.topicText.${topic.key}`}
-                    label={`Your answer: ${topic.label.toLowerCase()}`}
-                    labelAccessibilityVisibility="exclusive"
-                    placeholder="Your answer"
-                    maxLength={300}
-                    defaultValue={start.topicText[topic.key] ?? ""}
+        <s-section heading="Anything else">
+          <s-stack direction="block" gap="base">
+            <AddOwnWords
+              open={ui.open.faq}
+              label="Add your own questions and answers"
+              onOpen={() => draft.open("faq")}
+            >
+              <s-text-area
+                name="faq"
+                label="Other questions customers often ask"
+                details="One per line, question then answer. Leave empty to remove them."
+                rows={5}
+                maxLength={3000}
+                defaultValue={settings.faq}
+                {...errorProp(errors.faq)}
+              />
+            </AddOwnWords>
+            <AddOwnWords
+              open={ui.open.instructions}
+              label="Add custom instructions"
+              onOpen={() => draft.open("instructions")}
+            >
+              <s-text-area
+                name="instructions"
+                label="Anything else the assistant should know or do"
+                details="Treat this as public: a determined customer can get the assistant to repeat it, so include nothing confidential."
+                rows={4}
+                maxLength={2000}
+                defaultValue={settings.instructions}
+                {...errorProp(errors.instructions)}
+              />
+            </AddOwnWords>
+          </s-stack>
+        </s-section>
+      </CardColumn>
+      <CardColumn>
+        <s-section heading="Common questions">
+          <s-stack direction="block" gap="base">
+            <s-paragraph color="subdued">
+              Pick an answer and the assistant uses it. Left on Not set, it says it isn&apos;t sure
+              and points the customer to your store.
+            </s-paragraph>
+            {errors.topics && <s-banner tone="critical">{errors.topics}</s-banner>}
+            <Columns>
+              {TOPICS.map((topic) => (
+                <s-stack key={topic.key} direction="block" gap="small">
+                  <Pick
+                    name={`ui.topic.${topic.key}`}
+                    label={topic.label}
+                    details={`“${topic.asks}”`}
+                    value={start.topicPick[topic.key] ?? ""}
+                    options={[
+                      ["", NOT_SET],
+                      ...topic.options.map((option) => [option.value, option.label] as const),
+                      [CUSTOM, "Custom answer"],
+                    ]}
                   />
-                </Reveal>
-                {topic.key === "contact" && (
-                  <Reveal open={ui.topicPick.contact === "email"}>
-                    <SyncedLine
-                      label="Contact email"
-                      value={
-                        facts.contactEmail ??
-                        "Not found in Shopify. The assistant points customers to your store's website instead."
-                      }
-                      state={facts.contactEmail ? "synced" : facts.syncedAt ? "missing" : "unknown"}
+                  <Reveal open={ui.topicPick[topic.key] === CUSTOM}>
+                    <s-text-field
+                      name={`ui.topicText.${topic.key}`}
+                      label={`Your answer: ${topic.label.toLowerCase()}`}
+                      labelAccessibilityVisibility="exclusive"
+                      placeholder="Your answer"
+                      maxLength={300}
+                      defaultValue={start.topicText[topic.key] ?? ""}
                     />
                   </Reveal>
-                )}
-              </s-stack>
-            ))}
-          </Columns>
-          <input type="hidden" name="topics" value={JSON.stringify(draft.draft.topics)} />
-        </s-stack>
-      </s-section>
-
-      <s-section heading="Anything else">
-        <s-stack direction="block" gap="base">
-          <AddOwnWords
-            open={ui.open.faq}
-            label="Add your own questions and answers"
-            onOpen={() => draft.open("faq")}
-          >
-            <s-text-area
-              name="faq"
-              label="Other questions customers often ask"
-              details="One per line, question then answer. Leave empty to remove them."
-              rows={5}
-              maxLength={3000}
-              defaultValue={settings.faq}
-              {...errorProp(errors.faq)}
-            />
-          </AddOwnWords>
-          <AddOwnWords
-            open={ui.open.instructions}
-            label="Add custom instructions"
-            onOpen={() => draft.open("instructions")}
-          >
-            <s-text-area
-              name="instructions"
-              label="Anything else the assistant should know or do"
-              details="Treat this as public: a determined customer can get the assistant to repeat it, so include nothing confidential."
-              rows={4}
-              maxLength={2000}
-              defaultValue={settings.instructions}
-              {...errorProp(errors.instructions)}
-            />
-          </AddOwnWords>
-        </s-stack>
-      </s-section>
-    </>
+                  {topic.key === "contact" && (
+                    <Reveal open={ui.topicPick.contact === "email"}>
+                      <SyncedLine
+                        label="Contact email"
+                        value={
+                          facts.contactEmail ??
+                          "Not found in Shopify. The assistant points customers to your store's website instead."
+                        }
+                        state={facts.contactEmail ? "synced" : facts.syncedAt ? "missing" : "unknown"}
+                      />
+                    </Reveal>
+                  )}
+                </s-stack>
+              ))}
+            </Columns>
+            <input type="hidden" name="topics" value={JSON.stringify(draft.draft.topics)} />
+          </s-stack>
+        </s-section>
+      </CardColumn>
+    </Cards>
   );
 }
 

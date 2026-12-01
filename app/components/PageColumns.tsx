@@ -133,3 +133,37 @@ export function PageColumns({ children, aside, top, bottom, startAgainOn }: Page
     </div>
   );
 }
+
+/**
+ * How a page's sections are set out within its content: side by side in two
+ * columns where there is room, so the page fits on one screen without
+ * scrolling, and one under the other where there is not.
+ */
+const CARDS_CSS = `
+.shopi-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.shopi-cards-column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}`;
+
+/** A page's sections, in the columns they are given in. */
+export function Cards({ children }: { children: ReactNode }) {
+  return (
+    <div className="shopi-cards">
+      <Css rules={CARDS_CSS} />
+      {children}
+    </div>
+  );
+}
+
+/** The sections that stand one under the other in one of those columns. */
+export function CardColumn({ children }: { children: ReactNode }) {
+  return <div className="shopi-cards-column">{children}</div>;
+}

@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { PAGE_WIDTH, PageColumns } from "../app/components/PageColumns";
+import { CardColumn, Cards, PAGE_WIDTH, PageColumns } from "../app/components/PageColumns";
 import { SectionNav } from "../app/components/settings/SettingsFields";
 
 const ROUTES = join(process.cwd(), "app", "routes");
@@ -109,6 +109,29 @@ describe("the frame a page is laid out in", () => {
     const bar = renderToStaticMarkup(<SectionNav active="orders" errors={{}} onChange={() => {}} />);
     expect(bar).toContain('.shopi-nav-item[aria-pressed="true"]');
     expect(bar).not.toMatch(/<style>[^<]*&(quot|#x27|gt|lt|amp);/);
+  });
+
+  it("sets a page's sections side by side where there is room, so the page fits on one screen", () => {
+    const cards = renderToStaticMarkup(
+      <Cards>
+        <CardColumn>
+          <p>one</p>
+          <p>two</p>
+        </CardColumn>
+        <CardColumn>
+          <p>three</p>
+        </CardColumn>
+      </Cards>,
+    );
+    expect(cards).toMatch(
+      /<div class="shopi-cards-column"><p>one<\/p><p>two<\/p><\/div><div class="shopi-cards-column"><p>three<\/p><\/div>/,
+    );
+    // As many columns as fit at a width a section can still be read at; one under the other below that.
+    expect(cards).toContain("grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));");
+    // The long parts of Settings, Home's side column and the last setup step use it.
+    const settings = readFileSync(join(process.cwd(), "app/components/settings/SettingsFields.tsx"), "utf8");
+    expect((settings.match(/<Cards>/g) ?? []).length).toBe(3);
+    expect(readFileSync(join(ROUTES, "app.setup.tsx"), "utf8")).toContain("<Cards>");
   });
 
   it("is what every page puts its content in", () => {
