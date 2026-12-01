@@ -5,17 +5,26 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import {
   ChatError,
+  TRACKING_NOT_CONFIRMED,
   handleChatTurn,
   maskForStorage,
   readCart,
   type ChatTurnInput,
 } from "../app/assistant/chat.server";
 import { DailyBudget, RateLimiter } from "../app/assistant/rate-limit";
+import {
+  MARKET_SHIPPING_QUERY,
+  SHIPPING_MODEL_QUERY,
+  SHIPPING_RATES_QUERY,
+  SHIPPING_SETUP_QUERY,
+} from "../app/assistant/shipping.server";
 import { defineTool } from "../app/assistant/tools/registry";
 import { z } from "zod";
+import { fieldsOf } from "../app/assistant/setting-options";
 import {
   DEFAULT_SETTINGS,
   describeQuickPolicies,
+  describeShippingPicks,
   getSettings,
   getSetupState,
   markSetupCompleted,
@@ -128,7 +137,7 @@ describe("handleChatTurn", () => {
   it("offers a signed-in shopper only the orders that can be returned right now", async () => {
     await saveSettings(
       SHOP_A,
-      { orderLookupEnabled: true, recogniseCustomers: true, allowReturns: true },
+      { orderLookupEnabled: true, allowReturns: true },
       db,
     );
     const order = (number: number) => ({ id: `gid://shopify/Order/${number}`, name: `#${number}` });
@@ -177,8 +186,118 @@ describe("handleChatTurn", () => {
     expect(returnChecks).toHaveLength(3);
   });
 
+  describe("a tracking number the model made up", () => {
+    const shipped = (name: string, trackingInfo: unknown[]) => ({
+      id: `gid://shopify/Order/${name.slice(1)}`,
+      name,
+      email: "buyer@example.com",
+      processedAt: "2026-11-20T09:00:00Z",
+      cancelledAt: null,
+      displayFinancialStatus: "PAID",
+      displayFulfillmentStatus: "FULFILLED",
+      fulfillments: [{ status: "SUCCESS", displayStatus: "DELIVERED", deliveredAt: "2026-11-26T10:00:00Z", estimatedDeliveryAt: null, trackingInfo }],
+    });
+    const adminFor = (order: ReturnType<typeof shipped>) =>
+      fakeGraphql({ shop: { name: "Shop A" }, orders: { nodes: [order] } });
+    const lookUp = (number: string) => callTool("get_order_status", { orderNumber: number, email: "buyer@example.com" });
+    // What a shopper was really told for an order with no tracking: the
+    // number of the order before it, with its last digit changed.
+    const madeUp =
+      "Order #1010 was delivered on November 26, 2026. The tracking number is 1010100101010, and you can track it [here](https://track.example/p/1010100101010).";
+    const honest = "Order #1010 was delivered on November 26, 2026. No tracking number has been added to it yet.";
+    const usage = { inputTokens: 100, outputTokens: 10 };
+
+    it("is not sent: the model is told, looks the order up again and answers from what it finds", async () => {
+      await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
+      const provider = scriptedProvider([
+        { ...lookUp("1010"), usage },
+        { ...text(madeUp), usage },
+        { ...lookUp("1010"), usage },
+        { ...text(honest), usage },
+      ]);
+      const result = await turn(
+        { message: "tracking for 1010, buyer@example.com", admin: adminFor(shipped("#1010", [])) },
+        { provider },
+      );
+
+      expect(result.reply).toBe(honest);
+      expect(result.reply).not.toContain("1010100101010");
+      // The second run carries the correction, on top of the same instructions.
+      const [first, , third] = provider.requests.map((request) => request.messages[0].content as string);
+      expect(first).not.toMatch(/Correction:/);
+      expect(third).toMatch(/Correction: your draft reply gave a tracking number or tracking link that your tools did not return/);
+      expect(third.startsWith(first)).toBe(true);
+      // The tool told the model in words that there is none.
+      const told = provider.requests[1].messages.at(-1)!.content as string;
+      expect(told).toContain("No tracking number or tracking link has been added to this shipment.");
+      // Only what was sent is kept, so the made-up number cannot be read back later.
+      const transcript = await getConversationTranscript(db, SHOP_A, result.conversationId);
+      expect(transcript!.messages.map((message) => message.content).join(" ")).not.toContain("1010100101010");
+    });
+
+    it("is replaced by a plain sentence when the model gives it a second time", async () => {
+      await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
+      const provider = scriptedProvider([{ ...text(madeUp), usage }]);
+      const result = await turn(
+        { message: "tracking for 1010", admin: adminFor(shipped("#1010", [])) },
+        { provider },
+      );
+
+      expect(provider.requests).toHaveLength(2);
+      expect(result.reply).toBe(TRACKING_NOT_CONFIRMED);
+      expect(result.reply).not.toMatch(/\d{6}/);
+      const transcript = await getConversationTranscript(db, SHOP_A, result.conversationId);
+      expect(transcript!.messages.at(-1)!.content).toBe(TRACKING_NOT_CONFIRMED);
+    });
+
+    it("leaves a real tracking number alone, and asks the model nothing twice", async () => {
+      await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
+      const real =
+        "Your order #1011 was delivered on November 26, 2026. The tracking number is 1010100101011, and you can track it [here](https://track.example/p/1010100101011).";
+      const provider = scriptedProvider([lookUp("1011"), text(real)]);
+      const tracked = shipped("#1011", [
+        { company: "Other", number: "1010100101011", url: "https://track.example/p/1010100101011" },
+      ]);
+      const result = await turn(
+        { message: "tracking for 1011, buyer@example.com", admin: adminFor(tracked) },
+        { provider },
+      );
+
+      expect(result.reply).toBe(real);
+      expect(provider.requests).toHaveLength(2);
+      for (const request of provider.requests) {
+        expect(request.messages[0].content as string).not.toMatch(/Correction:/);
+      }
+    });
+
+    it("does not let a number from an earlier answer stand in for one looked up now", async () => {
+      await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
+      const tracked = shipped("#1011", [
+        { company: "Other", number: "1010100101011", url: "https://track.example/p/1010100101011" },
+      ]);
+      const first = await turn(
+        { message: "tracking for 1011, buyer@example.com", admin: adminFor(tracked) },
+        { provider: scriptedProvider([lookUp("1011"), text("The tracking number is 1010100101011.")]) },
+      );
+
+      // Next message, nothing looked up: the same number from memory is not
+      // good enough either. The model has to look the order up again.
+      const provider = scriptedProvider([
+        text("As I said, the tracking number is 1010100101011."),
+        lookUp("1011"),
+        text("The tracking number is 1010100101011."),
+      ]);
+      const again = await turn(
+        { message: "what was the tracking number?", conversationId: first.conversationId, admin: adminFor(tracked) },
+        { provider },
+      );
+      expect(again.reply).toBe("The tracking number is 1010100101011.");
+      expect(provider.requests).toHaveLength(3);
+    });
+  });
+
   it("answers again when the model asks a known shopper for an email or phone number", async () => {
-    await saveSettings(SHOP_A, { orderLookupEnabled: true, recogniseCustomers: true }, db);
+    await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
     const admin = () =>
       fakeGraphql({
         shop: { name: "Shop A" },
@@ -339,7 +458,7 @@ describe("handleChatTurn", () => {
     await turn({ admin: fakeGraphql({ shop: { name: "Shop A" } }) }, { provider });
 
     expect(provider.requests[0].tools.map((tool) => tool.name)).toContain("get_order_status");
-    expect(provider.requests[0].messages[0].content).toContain("the order number and proof that it is theirs");
+    expect(provider.requests[0].messages[0].content).toContain("with the order number alone, so look it up as soon as you have the number");
   });
 
   it("puts the merchant's guidance and the server-side shop name in the prompt", async () => {
@@ -363,6 +482,8 @@ describe("handleChatTurn", () => {
     await saveSettings(
       SHOP_A,
       {
+        // "Write my own", as the Settings page saves it with the words.
+        aboutStore: "custom",
         businessDescription: "Small-batch snowboards for beginners.",
         returnPolicy: "30 days, unused, free return label.",
         shippingInfo: "Ships next business day from Calgary.",
@@ -380,13 +501,143 @@ describe("handleChatTurn", () => {
     for (const fact of [
       "Small-batch snowboards for beginners.",
       "30 days, unused, free return label.",
-      "Ships next business day from Calgary.",
       "Do you wax boards? Yes, free on request.",
     ]) {
       expect(system).toContain(fact);
     }
+    // What the owner wrote about shipping is not among the standing notes:
+    // delivery is read from the store's settings when a shopper asks, and
+    // the note is only what the shipping tool falls back on.
+    expect(system).not.toContain("Ships next business day from Calgary.");
     // Owner notes come after the fixed rules, which they cannot override.
     expect(system.indexOf("Rules:")).toBeLessThan(system.indexOf("Notes from the store owner"));
+  });
+
+  it("reads the store's delivery settings once in a turn, and again in the next", async () => {
+    const asked: string[] = [];
+    // A store that keeps its shipping with its markets.
+    const admin = (async (query: string) => {
+      asked.push(query);
+      if (query === SHIPPING_MODEL_QUERY) return { shop: { features: { marketDrivenShipping: true } } };
+      if (query === SHIPPING_SETUP_QUERY) {
+        return {
+          deliveryPromiseSettings: { processingTime: "P1D" },
+          all: { pageInfo: { hasNextPage: false }, nodes: [] },
+          own: { pageInfo: { hasNextPage: false }, nodes: [] },
+        };
+      }
+      if (query === MARKET_SHIPPING_QUERY) {
+        return {
+          markets: {
+            pageInfo: { hasNextPage: false },
+            nodes: [
+              {
+                id: "gid://shopify/Market/1",
+                name: "Canada",
+                status: "ACTIVE",
+                conditions: {
+                  regionsCondition: {
+                    applicationLevel: "SPECIFIED",
+                    regions: {
+                      pageInfo: { hasNextPage: false },
+                      nodes: [{ __typename: "MarketRegionCountry", name: "Canada", code: "CA" }],
+                    },
+                  },
+                },
+                parentMarkets: { nodes: [] },
+                delivery: {
+                  shipping: {
+                    isEnabled: true,
+                    optionDefinitions: {
+                      pageInfo: { hasNextPage: false },
+                      nodes: [
+                        {
+                          __typename: "DeliveryFlatRateOptionDefinition",
+                          description: null,
+                          isActive: true,
+                          freeDeliveryMinimumValue: null,
+                          name: "International Shipping",
+                          flatGroups: {
+                            pageInfo: { hasNextPage: false },
+                            nodes: [
+                              {
+                                conditions: { collectionsCount: null },
+                                rate: {
+                                  price: { amount: "30.0", currencyCode: "USD" },
+                                  transitTimeMinSeconds: null,
+                                  transitTimeMaxSeconds: null,
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        };
+      }
+      return { shop: { name: "Shop A" } };
+    }) as NonNullable<ChatTurnInput["admin"]>;
+    const reads = () => asked.filter((query) => query === MARKET_SHIPPING_QUERY).length;
+
+    // The assistant asks twice in one turn: once for a country, once for all of them.
+    const provider = scriptedProvider([
+      callTool("get_shipping_info", { country: "CA" }, "call_1"),
+      callTool("get_shipping_info", {}, "call_2"),
+      text("Delivery to Canada is 30.00 USD."),
+    ]);
+    await turn({ message: "what is delivery to Canada?", admin }, { provider });
+    expect(reads()).toBe(1);
+    // Both answers came from that one read, and from the markets, never the old profiles.
+    const results = provider.requests[2].messages.filter((entry) => entry.role === "tool");
+    expect(results).toHaveLength(2);
+    for (const result of results) expect(result.content).toContain("30.00 USD");
+    expect(asked).not.toContain(SHIPPING_RATES_QUERY);
+
+    // The next message reads Shopify again: nothing is kept between turns.
+    await turn(
+      { message: "and now?", admin },
+      { provider: scriptedProvider([callTool("get_shipping_info", { country: "CA" }), text("Still 30.00 USD.")]) },
+    );
+    expect(reads()).toBe(2);
+  });
+
+  it("tells the assistant the owner's delivery picks itself only when it has no shipping tool to ask", async () => {
+    await saveSettings(
+      SHOP_A,
+      { shipsTo: "domestic", shippingFee: "free", processingTime: "same_day", deliveryTime: "5_8", returnWindow: "30" },
+      db,
+    );
+    const picks = [
+      "Shipping area: the store's home country only. No international shipping.",
+      "Shipping cost: free on every order.",
+      "Dispatch: orders usually ship the same business day.",
+      "Delivery: usually 5 to 8 business days after the order ships.",
+    ];
+    const system = async (overrides: Partial<ChatTurnInput>) => {
+      const provider = scriptedProvider([text("ok")]);
+      await turn(overrides, { provider });
+      return {
+        tools: provider.requests[0].tools.map((tool) => tool.name),
+        prompt: provider.requests[0].messages[0].content as string,
+      };
+    };
+
+    // With the tool, delivery is the tool's to answer: the picks are its
+    // fallback and are not standing notes, where they could contradict Shopify.
+    const withTool = await system({});
+    expect(withTool.tools).toContain("get_shipping_info");
+    for (const pick of picks) expect(withTool.prompt).not.toContain(pick);
+    expect(withTool.prompt).toContain("Returns: accepted within 30 days of delivery.");
+
+    // Without it, the picks are all there is, so the assistant is told them.
+    const without = await system({ storefront: undefined });
+    expect(without.tools).not.toContain("get_shipping_info");
+    for (const pick of picks) expect(without.prompt).toContain(pick);
   });
 
   it("gives the assistant only the abilities the merchant ticked", async () => {
@@ -399,35 +650,31 @@ describe("handleChatTurn", () => {
       };
     };
 
-    // Defaults: cart and checkout on, order status and returns off.
+    // Defaults: order status and returns off. The cart, ordering and the way
+    // to the checkout are not settings: every store has them.
+    const SHOPPING = ["add_to_cart", "remove_from_cart", "clear_cart", "place_order", "start_checkout"];
     const byDefault = await names();
-    expect(byDefault.tools).toEqual(
-      expect.arrayContaining(["add_to_cart", "place_order", "start_checkout"]),
-    );
+    expect(byDefault.tools).toEqual(expect.arrayContaining(SHOPPING));
     expect(byDefault.system).toContain("start the order in that same reply");
     expect(byDefault.system).toContain("never say an order has been placed");
     expect(byDefault.tools).not.toContain("request_return");
     expect(byDefault.tools).not.toContain("get_order_status");
     expect(byDefault.system).toContain("you cannot start a return");
 
-    await saveSettings(
-      SHOP_A,
-      { allowAddToCart: false, allowCheckout: false, allowReturns: true, returnWindow: "14" },
-      db,
-    );
+    await saveSettings(SHOP_A, { allowReturns: true, returnWindow: "14" }, db);
     const changed = await names();
-    expect(changed.tools).not.toContain("add_to_cart");
-    expect(changed.tools).not.toContain("start_checkout");
-    expect(changed.tools).not.toContain("place_order");
-    expect(changed.system).not.toContain("pay on delivery");
-
-    // Pay-on-delivery orders are opt-in and ride on the checkout summary.
-    expect(byDefault.system).not.toContain("pay on delivery");
-    await saveSettings(SHOP_A, { allowAddToCart: true, allowCheckout: true, allowChatOrders: true }, db);
-    expect((await names()).system).toContain("'Order here, pay on delivery' button");
+    expect(changed.tools).toEqual(expect.arrayContaining(SHOPPING));
+    // No store's assistant takes an order in the chat: paying on delivery,
+    // like any way of paying, is picked on the checkout page.
+    for (const prompt of [byDefault.system, changed.system]) {
+      expect(prompt).not.toContain("Order here");
+      expect(prompt).not.toContain("order form");
+      // Nor is any store's assistant told it cannot add to the cart or start a checkout.
+      expect(prompt).not.toMatch(/cannot add items to the cart|cannot start a checkout|cannot change the cart/i);
+    }
+    expect(byDefault.system).toContain("they choose how to pay on the checkout page");
+    expect(byDefault.tools).not.toContain("place_chat_order");
     expect(changed.tools).toContain("request_return");
-    expect(changed.system).toContain("You cannot add items to the cart");
-    expect(changed.system).toContain("You cannot start a checkout");
     expect(changed.system).toContain("a return is a request the store will review");
     expect(changed.system).toContain("Returns: accepted within 14 days of delivery.");
   });
@@ -503,24 +750,21 @@ describe("handleChatTurn", () => {
     expect(await db.conversationOrder.count()).toBe(0);
   });
 
-  it("allows lookups by order number alone only when both order settings are on", async () => {
+  it("allows lookups by order number alone on every store with order status on, and on no other", async () => {
     const system = async () => {
       const provider = scriptedProvider([text("ok")]);
       await turn({ admin: fakeGraphql({ shop: { name: "Shop A" } }) }, { provider });
       return provider.requests[0].messages[0].content as string;
     };
 
-    await saveSettings(SHOP_A, { orderLookupEnabled: false, orderLookupByNumber: true }, db);
+    await saveSettings(SHOP_A, { orderLookupEnabled: false }, db);
     expect(await system()).toMatch(/you cannot look up orders/);
 
-    await saveSettings(SHOP_A, { orderLookupEnabled: true, orderLookupByNumber: false }, db);
-    expect(await system()).toMatch(/proof that it is theirs/);
-
-    await saveSettings(SHOP_A, { orderLookupByNumber: true }, db);
+    await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
     expect(await system()).toMatch(/with the order number alone, so look it up as soon as you have the number/);
   });
 
-  it("recognises a signed-in customer's own orders, only when the merchant allows it", async () => {
+  it("recognises a signed-in customer's own orders, on every store with order status on", async () => {
     const adminFor = (name: string) =>
       fakeGraphql({
         shop: { name: "Shop A" },
@@ -533,7 +777,7 @@ describe("handleChatTurn", () => {
       return { system: provider.requests[0].messages[0].content as string, admin };
     };
 
-    await saveSettings(SHOP_A, { orderLookupEnabled: true, recogniseCustomers: true }, db);
+    await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
     const signedIn = await prompt({ customerId: "7001", admin: adminFor("#2001") });
     expect(signedIn.system).toContain("#2001 (on their account: they are signed in)");
     expect(signedIn.system).toMatch(/This shopper is signed in/);
@@ -555,13 +799,13 @@ describe("handleChatTurn", () => {
     expect(guest.system).not.toMatch(/signed in/);
     expect(guest.system).not.toContain("#2002");
 
-    // Nor does anyone while the merchant has it switched off.
-    await saveSettings(SHOP_A, { recogniseCustomers: false }, db);
+    // Nor does anyone while the merchant has order status switched off.
+    await saveSettings(SHOP_A, { orderLookupEnabled: false }, db);
     const off = await prompt({ visitorId: "visitor-0003", customerId: "7003", admin: adminFor("#2003") });
     expect(off.system).not.toContain("#2003");
 
     // Staff trying the assistant in the admin are not a customer.
-    await saveSettings(SHOP_A, { recogniseCustomers: true }, db);
+    await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
     const preview = await prompt({ preview: true, customerId: "7004", admin: adminFor("#2004") });
     expect(preview.system).not.toContain("#2004");
   });
@@ -644,7 +888,7 @@ describe("handleChatTurn", () => {
     }
   });
 
-  it("removes one-click add from product cards when add to cart is off", async () => {
+  it("sends product cards with the variant to add, so the widget can offer Add to cart", async () => {
     const product = {
       id: "gid://shopify/Product/1",
       title: "Trail Mug",
@@ -662,21 +906,17 @@ describe("handleChatTurn", () => {
       compareAtPriceRange: { maxVariantPrice: { amount: "0.0", currencyCode: "USD" } },
       variants: { nodes: [{ id: "gid://shopify/ProductVariant/101", availableForSale: true }] },
     };
-    const ask = () =>
-      turn(
-        { storefront: fakeGraphql({ products: { nodes: [product] } }) },
-        {
-          provider: scriptedProvider([
-            { content: null, toolCalls: [{ id: "c1", name: "get_best_sellers", arguments: "{}" }] },
-            text("Try the Trail Mug."),
-          ]),
-        },
-      );
+    const result = await turn(
+      { storefront: fakeGraphql({ products: { nodes: [product] } }) },
+      {
+        provider: scriptedProvider([
+          { content: null, toolCalls: [{ id: "c1", name: "get_best_sellers", arguments: "{}" }] },
+          text("Try the Trail Mug."),
+        ]),
+      },
+    );
 
-    expect((await ask()).cards[0].variantId).toBe("101");
-    await saveSettings(SHOP_A, { allowAddToCart: false }, db);
-    const off = await ask();
-    expect(off.cards[0]).toMatchObject({ title: "Trail Mug", variantId: null });
+    expect(result.cards[0]).toMatchObject({ title: "Trail Mug", variantId: "101" });
   });
 
   it("runs a staff preview as a shopper but keeps it out of the conversation log", async () => {
@@ -1084,40 +1324,22 @@ describe("settings", () => {
     });
   });
 
-  it("asks for nothing typed in the setup tour, and keeps typed settings folded away in Settings", async () => {
-    const TYPED = /<s-(text-field|text-area|number-field)\b/;
-    const fields = readFileSync("app/components/AssistantFields.tsx", "utf8");
-    const component = (name: string) => {
-      const start = fields.indexOf(`function ${name}(`);
-      expect(start).toBeGreaterThan(-1);
-      const end = fields.indexOf("\nexport function ", start + 1);
-      return fields.slice(start, end < 0 ? undefined : end);
-    };
+  it("saving one part of Settings, or one tour step, leaves the other parts alone", async () => {
+    await saveSettings(
+      SHOP_A,
+      { orderCompany: "required", assistantName: "Mia", topics: { warranty: "1y" } },
+      db,
+    );
 
-    // The tour shows the abilities and the policy picks: ticks and lists only.
-    const tour = readFileSync("app/routes/app.setup.tsx", "utf8");
-    expect(tour).not.toMatch(TYPED);
-    expect(tour.match(/<(\w+Fields)\b/g)).toEqual(["<AbilityFields", "<QuickPolicyFields"]);
-    for (const name of ["AbilityFields", "OrderFormFields", "QuickPolicyFields", "RetentionField"]) {
-      expect(component(name)).not.toMatch(TYPED);
-    }
-
-    // On the Settings page everything typed comes after the fold.
-    const page = readFileSync("app/routes/app.settings.tsx", "utf8");
-    const fold = page.indexOf("<details");
-    expect(fold).toBeGreaterThan(-1);
-    expect(page.slice(0, fold)).not.toMatch(TYPED);
-    expect(page.slice(0, fold)).not.toMatch(/<(Personality|PaymentWording|Business|Policy|Question)Fields/);
-
-    // Saving a tour step leaves what was typed in Settings alone.
-    await saveSettings(SHOP_A, { orderPaymentName: "Pay the courier", assistantName: "Mia" }, db);
-    const { FIELD_GROUPS } = await import("../app/components/AssistantFields");
-    const step = settingsFromForm(new FormData(), [...FIELD_GROUPS.abilities, ...FIELD_GROUPS.quickPolicies]);
-    expect(Object.keys(step)).not.toContain("orderPaymentName");
+    // The tour's policies step submits nothing about the assistant or orders.
+    const step = settingsFromForm(new FormData(), fieldsOf(["policies"]));
+    expect(Object.keys(step)).not.toContain("orderCompany");
+    expect(Object.keys(step)).not.toContain("topics");
     await saveSettings(SHOP_A, step, db);
     expect(await getSettings(SHOP_A, db)).toMatchObject({
-      orderPaymentName: "Pay the courier",
+      orderCompany: "required",
       assistantName: "Mia",
+      topics: { warranty: "1y" },
     });
   });
 
@@ -1160,10 +1382,13 @@ describe("settings", () => {
     expect(describeQuickPolicies(await getSettings(SHOP_A, db)).split("\n")).toEqual([
       "Returns: accepted within 30 days of delivery.",
       "Return shipping: free for the customer.",
-      "Dispatch: orders usually ship the same business day.",
-      "Delivery: usually 5 to 8 business days after the order ships.",
-      "Shipping area: the store's home country only. No international shipping.",
     ]);
+    // Everything about delivery is read from Shopify; the picks are only the fallback.
+    expect(describeShippingPicks(await getSettings(SHOP_A, db))).toEqual({
+      area: "Shipping area: the store's home country only. No international shipping.",
+      dispatch: "Dispatch: orders usually ship the same business day.",
+      deliveryTime: "Delivery: usually 5 to 8 business days after the order ships.",
+    });
 
     // "No returns" drops the return-shipping line, which would contradict it.
     await saveSettings(SHOP_A, { returnWindow: "none" }, db);
@@ -1173,9 +1398,30 @@ describe("settings", () => {
   });
 
   it("rejects a dropdown value that is not one of the choices", async () => {
-    const result = await saveSettings(SHOP_A, { returnWindow: "45", shipsTo: "mars" }, db);
+    const result = await saveSettings(SHOP_A, { returnWindow: "soon", shipsTo: "mars" }, db);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(Object.keys(result.errors).sort()).toEqual(["returnWindow", "shipsTo"]);
+  });
+
+  it("takes a return window of the merchant's own: any whole number of days up to a year", async () => {
+    for (const days of ["1", "45", "100", "365"]) {
+      expect(await saveSettings(SHOP_A, { returnWindow: days }, db), days).toMatchObject({ ok: true });
+      expect((await getSettings(SHOP_A, db)).returnWindow).toBe(days);
+    }
+    expect(describeQuickPolicies({ ...(await getSettings(SHOP_A, db)), returnWindow: "45" })).toContain(
+      "Returns: accepted within 45 days of delivery.",
+    );
+    expect(describeQuickPolicies({ ...(await getSettings(SHOP_A, db)), returnWindow: "1" })).toContain(
+      "Returns: accepted within 1 day of delivery.",
+    );
+
+    for (const odd of ["0", "366", "045", "4.5", "-3", "30 days", " 30", "1e2"]) {
+      const result = await saveSettings(SHOP_A, { returnWindow: odd }, db);
+      expect(result.ok, odd).toBe(false);
+      if (!result.ok) expect(result.errors.returnWindow).toBe("Enter a number of days from 1 to 365.");
+    }
+    // The last good one is what is kept.
+    expect((await getSettings(SHOP_A, db)).returnWindow).toBe("365");
   });
 
   it("rejects out-of-range values with a message per field", async () => {

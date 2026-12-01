@@ -1,0 +1,460 @@
+/**
+ * Everything a merchant picks in Settings instead of typing it: what is
+ * stored, what the merchant reads, and what the assistant is told.
+ *
+ * The settings pages draw their lists from here and the server checks what
+ * is saved against the same lists, so a choice can never be offered that the
+ * server would refuse, and a new choice is added in one place.
+ *
+ * Nothing here touches Shopify, the database or an LLM.
+ */
+import { DEFAULT_GREETING } from "./assistant-defaults";
+import type { SettingsField } from "./settings.server";
+
+export const NOT_SET = "Not set";
+
+/**
+ * How "not set" travels from a list on the page to the server. A setting
+ * that is not set is the empty string everywhere else, but Shopify's select
+ * cannot carry one: an option whose value is empty sends its text instead
+ * ("Not set"), which no list of choices holds, so every save was refused
+ * while any pick was left unset. The page puts this in the option's place
+ * and both ends read it back as the empty string (`unsetToEmpty`).
+ */
+export const UNSET = "unset";
+
+/** What a list on the page sent, as the setting it stands for. */
+export const unsetToEmpty = (value: string): string => (value === UNSET ? "" : value);
+
+// ---------------------------------------------------------------------------
+// Store policies
+// ---------------------------------------------------------------------------
+
+/** Policy picks. The empty string always means "not set". */
+export const POLICY_CHOICES = {
+  returnWindow: ["", "none", "7", "14", "30", "60", "90"],
+  returnShipping: ["", "customer", "free"],
+  exchanges: ["", "yes", "no"],
+  refundMethod: ["", "original", "credit", "either"],
+  processingTime: ["", "same_day", "1_2", "3_5"],
+  deliveryTime: ["", "2_4", "3_5", "5_8", "7_14"],
+  shipsTo: ["", "domestic", "international"],
+  shippingFee: ["", "free", "free_over", "flat", "calculated"],
+} as const;
+
+export type PolicyField = keyof typeof POLICY_CHOICES;
+
+/**
+ * The return window is the one pick that is not only a list: beside the
+ * usual lengths the merchant can give a number of days of their own. Stored
+ * as the list's own values ("", "none", "30") or that number as text ("45").
+ */
+export const MAX_RETURN_DAYS = 365;
+
+/** A number of days a return window can be, as text: "1" to "365", no leading zero. */
+export const isReturnDays = (value: string): boolean =>
+  /^[1-9]\d{0,2}$/.test(value) && Number(value) <= MAX_RETURN_DAYS;
+
+/** Not set, no returns, or a number of days. */
+export const isReturnWindow = (value: unknown): value is string =>
+  typeof value === "string" && (value === "" || value === "none" || isReturnDays(value));
+
+/** What the merchant reads for each pick. Every choice must have a label. */
+export const POLICY_LABELS: {
+  [Field in PolicyField]: Record<(typeof POLICY_CHOICES)[Field][number], string>;
+} = {
+  returnWindow: {
+    "": NOT_SET,
+    none: "No returns",
+    "7": "7 days",
+    "14": "14 days",
+    "30": "30 days",
+    "60": "60 days",
+    "90": "90 days",
+  },
+  returnShipping: { "": NOT_SET, customer: "The customer pays", free: "Free returns" },
+  exchanges: { "": NOT_SET, yes: "Exchanges offered", no: "No exchanges" },
+  refundMethod: {
+    "": NOT_SET,
+    original: "Original payment method",
+    credit: "Store credit",
+    either: "Customer chooses",
+  },
+  processingTime: {
+    "": NOT_SET,
+    same_day: "Same business day",
+    "1_2": "1 to 2 business days",
+    "3_5": "3 to 5 business days",
+  },
+  deliveryTime: {
+    "": NOT_SET,
+    "2_4": "2 to 4 business days",
+    "3_5": "3 to 5 business days",
+    "5_8": "5 to 8 business days",
+    "7_14": "7 to 14 business days",
+  },
+  shipsTo: { "": NOT_SET, domestic: "My country only", international: "Internationally" },
+  shippingFee: {
+    "": NOT_SET,
+    free: "Free on every order",
+    free_over: "Free over an order amount",
+    flat: "Flat rate per order",
+    calculated: "Calculated at checkout",
+  },
+};
+
+/** The shipping picks that come with an amount: the threshold, or the rate. */
+export const SHIPPING_FEES_WITH_AMOUNT: readonly string[] = ["free_over", "flat"];
+
+/** What an item must be, or must not be, to be returned. Several can apply. */
+export const RETURN_CONDITIONS = [
+  // What an item must be to come back...
+  "unused",
+  "unwashed",
+  "packaging",
+  "tags",
+  "complete",
+  "receipt",
+  // ...what never comes back...
+  "no_sale",
+  "no_custom",
+  "no_gift_cards",
+  "no_hygiene",
+  "no_perishable",
+  "no_digital",
+  // ...and what always can.
+  "faulty_ok",
+] as const;
+export type ReturnCondition = (typeof RETURN_CONDITIONS)[number];
+
+/**
+ * How the conditions are set out for ticking: two short lists side by side,
+ * each under the words its entries finish, and under them the one that
+ * overrides the rest. Every condition is in exactly one of them.
+ */
+export const RETURN_CONDITION_GROUPS = [
+  {
+    key: "must",
+    label: "Returned items must be",
+    conditions: ["unused", "unwashed", "packaging", "tags", "complete", "receipt"],
+  },
+  {
+    key: "never",
+    label: "Can't be returned",
+    conditions: ["no_sale", "no_custom", "no_gift_cards", "no_hygiene", "no_perishable", "no_digital"],
+  },
+  { key: "always", label: "", conditions: ["faulty_ok"] },
+] as const satisfies ReadonlyArray<{ key: string; label: string; conditions: readonly ReturnCondition[] }>;
+
+/** What the merchant ticks, under its list's heading. Short, so it never wraps. */
+export const RETURN_CONDITION_SHORT: Record<ReturnCondition, string> = {
+  unused: "Unused and unworn",
+  unwashed: "Unwashed and unaltered",
+  packaging: "In original packaging",
+  tags: "With tags attached",
+  complete: "Complete, with all parts",
+  receipt: "With proof of purchase",
+  no_sale: "Sale items",
+  no_custom: "Personalised items",
+  no_gift_cards: "Gift cards",
+  no_hygiene: "Opened hygiene items",
+  no_perishable: "Perishable items",
+  no_digital: "Digital products",
+  faulty_ok: "Faulty items can always be returned",
+};
+
+/** Each condition in words that stand on their own, as it is read out. */
+export const RETURN_CONDITION_LABELS: Record<ReturnCondition, string> = {
+  unused: "Unused and unworn",
+  unwashed: "Unwashed and unaltered",
+  packaging: "In original packaging",
+  tags: "Tags still attached",
+  complete: "All parts and accessories included",
+  receipt: "Proof of purchase needed",
+  no_sale: "Sale items can't be returned",
+  no_custom: "Personalised items can't be returned",
+  no_gift_cards: "Gift cards can't be returned",
+  no_hygiene: "Opened hygiene items can't be returned",
+  no_perishable: "Perishable items can't be returned",
+  no_digital: "Digital products can't be returned",
+  faulty_ok: "Faulty items can always be returned",
+};
+
+const RETURN_CONDITION_SAYS: Record<ReturnCondition, string> = {
+  unused: "Items must be unused and unworn.",
+  unwashed: "Items must be unwashed and unaltered.",
+  packaging: "Items must be in their original packaging.",
+  tags: "Tags must still be attached.",
+  complete: "Items must come back with all their parts, accessories and any free gift.",
+  receipt: "Proof of purchase is needed.",
+  no_sale: "Sale items cannot be returned.",
+  no_custom: "Personalised or made-to-order items cannot be returned.",
+  no_gift_cards: "Gift cards cannot be returned.",
+  no_hygiene:
+    "For hygiene reasons, items such as underwear, swimwear, earrings and cosmetics cannot be returned once opened or worn.",
+  no_perishable: "Perishable items such as food and flowers cannot be returned.",
+  no_digital: "Digital products and downloads cannot be returned.",
+  faulty_ok:
+    "An item that arrives faulty, damaged or not as ordered can always be returned, whatever the other conditions say.",
+};
+
+/** The picked conditions as one line for the assistant, or nothing. */
+export function describeReturnConditions(conditions: readonly ReturnCondition[]): string {
+  const picked = RETURN_CONDITIONS.filter((condition) => conditions.includes(condition));
+  return picked.length
+    ? `Return conditions: ${picked.map((condition) => RETURN_CONDITION_SAYS[condition]).join(" ")}`
+    : "";
+}
+
+// ---------------------------------------------------------------------------
+// Common questions
+// ---------------------------------------------------------------------------
+
+/** Marks an answer the merchant wrote, as opposed to one picked from the list. */
+export const CUSTOM_PREFIX = "custom:";
+export const MAX_CUSTOM_ANSWER = 300;
+
+interface TopicOption {
+  value: string;
+  /** What the merchant picks. */
+  label: string;
+  /** What the assistant is told. */
+  says: string;
+}
+
+interface Topic {
+  key: string;
+  label: string;
+  /** The kind of question it answers, shown to the merchant as a hint. */
+  asks: string;
+  options: readonly TopicOption[];
+}
+
+/**
+ * Questions shoppers ask most that a store's catalog and policy pages do not
+ * answer. Each has a few ready answers; the merchant picks one, writes their
+ * own, or leaves it unset, in which case the assistant says it is not sure.
+ */
+export const TOPICS = [
+  {
+    key: "warranty",
+    label: "Warranty",
+    asks: "Is there a warranty?",
+    options: [
+      { value: "none", label: "No warranty", says: "Warranty: products are sold without a warranty." },
+      { value: "30d", label: "30 days", says: "Warranty: products have a 30-day warranty." },
+      { value: "90d", label: "90 days", says: "Warranty: products have a 90-day warranty." },
+      { value: "6m", label: "6 months", says: "Warranty: products have a 6-month warranty." },
+      { value: "1y", label: "1 year", says: "Warranty: products have a 1-year warranty." },
+      { value: "2y", label: "2 years", says: "Warranty: products have a 2-year warranty." },
+      { value: "lifetime", label: "Lifetime", says: "Warranty: products have a lifetime warranty." },
+      {
+        value: "manufacturer",
+        label: "Manufacturer's warranty",
+        says: "Warranty: products are covered by their manufacturer's warranty, whose length depends on the product.",
+      },
+    ],
+  },
+  {
+    key: "hours",
+    label: "Support hours",
+    asks: "When can I reach a person?",
+    options: [
+      {
+        value: "weekdays_9_5",
+        label: "Monday to Friday, 9am to 5pm",
+        says: "Support hours: the store's team answers Monday to Friday, 9am to 5pm, store time.",
+      },
+      {
+        value: "weekdays_9_6",
+        label: "Monday to Friday, 9am to 6pm",
+        says: "Support hours: the store's team answers Monday to Friday, 9am to 6pm, store time.",
+      },
+      {
+        value: "mon_sat_9_6",
+        label: "Monday to Saturday, 9am to 6pm",
+        says: "Support hours: the store's team answers Monday to Saturday, 9am to 6pm, store time.",
+      },
+      {
+        value: "everyday_9_5",
+        label: "Every day, 9am to 5pm",
+        says: "Support hours: the store's team answers every day, 9am to 5pm, store time.",
+      },
+      {
+        value: "everyday_9_9",
+        label: "Every day, 9am to 9pm",
+        says: "Support hours: the store's team answers every day, 9am to 9pm, store time.",
+      },
+    ],
+  },
+] as const satisfies readonly Topic[];
+
+export type TopicKey = (typeof TOPICS)[number]["key"];
+/** Per topic: a listed answer's value, or "custom:" followed by the merchant's own words. */
+export type TopicAnswers = Partial<Record<TopicKey, string>>;
+
+export const TOPIC_KEYS = TOPICS.map((topic) => topic.key) as TopicKey[];
+
+const isTopicKey = (key: string): key is TopicKey => (TOPIC_KEYS as string[]).includes(key);
+
+/** A stored answer split into what the list shows and what was typed. */
+export function readTopicAnswer(stored: string | undefined): { pick: string; text: string } {
+  const value = stored ?? "";
+  return value.startsWith(CUSTOM_PREFIX)
+    ? { pick: "custom", text: value.slice(CUSTOM_PREFIX.length) }
+    : { pick: value, text: "" };
+}
+
+/**
+ * Keeps the answers that are real: a known topic with a listed answer, or the
+ * merchant's own words. Anything else is dropped, so a stale or tampered
+ * value never reaches the assistant.
+ */
+export function cleanTopicAnswers(input: unknown): TopicAnswers {
+  const answers: TopicAnswers = {};
+  if (!input || typeof input !== "object" || Array.isArray(input)) return answers;
+  for (const [key, raw] of Object.entries(input as Record<string, unknown>)) {
+    if (!isTopicKey(key) || typeof raw !== "string") continue;
+    const topic = TOPICS.find((entry) => entry.key === key)!;
+    if (raw.startsWith(CUSTOM_PREFIX)) {
+      const text = raw.slice(CUSTOM_PREFIX.length).replace(/\s+/g, " ").trim();
+      if (text) answers[key] = CUSTOM_PREFIX + text.slice(0, MAX_CUSTOM_ANSWER);
+    } else if (topic.options.some((option) => option.value === raw)) {
+      answers[key] = raw;
+    }
+  }
+  return answers;
+}
+
+/** The chosen answers as plain lines for the assistant. Unset topics say nothing. */
+export function describeTopics(answers: TopicAnswers): string {
+  const lines: string[] = [];
+  for (const topic of TOPICS) {
+    const { pick, text } = readTopicAnswer(answers[topic.key]);
+    if (pick === "custom") {
+      if (text) lines.push(`${topic.label}: ${text}`);
+      continue;
+    }
+    const option = topic.options.find((entry) => entry.value === pick);
+    if (!option) continue;
+    lines.push(option.says);
+  }
+  return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// The assistant itself
+// ---------------------------------------------------------------------------
+
+/** Ready-made welcome messages. The first is the default. */
+export const GREETING_PRESETS: readonly string[] = [
+  DEFAULT_GREETING,
+  "Hello! Looking for something, or need help with an order?",
+  "Welcome! Ask me about products, shipping or returns.",
+];
+
+/** Where "About the business" comes from. */
+export const ABOUT_STORE_CHOICES = ["shopify", "custom", "none"] as const;
+export type AboutStore = (typeof ABOUT_STORE_CHOICES)[number];
+
+/** How long transcripts are kept, to pick from. */
+export const RETENTION_CHOICES: readonly number[] = [7, 30, 90, 180, 365];
+
+export const retentionLabel = (days: number) =>
+  days === 365 ? "1 year" : days === 1 ? "1 day" : `${days} days`;
+
+// ---------------------------------------------------------------------------
+// The address form
+// ---------------------------------------------------------------------------
+
+/**
+ * What the form for a change of delivery address asks for, as in Shopify's
+ * own checkout settings, which apps cannot read. The first value of each is
+ * Shopify's default for a new store.
+ */
+export const ORDER_FORM_CHOICES = {
+  orderFirstName: ["optional", "required"],
+  orderCompany: ["hidden", "optional", "required"],
+  orderAddress2: ["optional", "hidden", "required"],
+} as const;
+
+export type OrderFormField = keyof typeof ORDER_FORM_CHOICES;
+
+export const ORDER_FORM_LABELS: {
+  [Field in OrderFormField]: Record<(typeof ORDER_FORM_CHOICES)[Field][number], string>;
+} = {
+  orderFirstName: {
+    optional: "Only require last name",
+    required: "Require first and last name",
+  },
+  orderCompany: { hidden: "Don't include", optional: "Optional", required: "Required" },
+  orderAddress2: { optional: "Optional", hidden: "Don't include", required: "Required" },
+};
+
+// ---------------------------------------------------------------------------
+// The four parts of Settings
+// ---------------------------------------------------------------------------
+
+export const SECTIONS = [
+  { key: "assistant", label: "Assistant" },
+  { key: "orders", label: "Orders" },
+  { key: "policies", label: "Policies" },
+  { key: "knowledge", label: "Knowledge" },
+] as const;
+
+export type SectionKey = (typeof SECTIONS)[number]["key"];
+
+export const isSectionKey = (value: unknown): value is SectionKey =>
+  SECTIONS.some((section) => section.key === value);
+
+/**
+ * Which settings each part shows, and so which ones a form for that part may
+ * change. A page reads exactly these from what is submitted.
+ */
+export const SECTION_FIELDS = {
+  assistant: [
+    "enabled",
+    "assistantName",
+    "greeting",
+    "accentColor",
+    "widgetPosition",
+    "chatRatings",
+    "retentionDays",
+  ],
+  orders: [
+    "orderLookupEnabled",
+    "allowOrderCancel",
+    "allowAddressChange",
+    "orderFirstName",
+    "orderCompany",
+    "orderAddress2",
+    "allowOrderEdit",
+    "allowReturns",
+  ],
+  policies: [
+    "returnWindow",
+    "returnConditions",
+    "returnShipping",
+    "exchanges",
+    "refundMethod",
+    "returnPolicy",
+    "processingTime",
+    "deliveryTime",
+    "shipsTo",
+    "shippingFee",
+    "shippingAmount",
+    "shippingInfo",
+  ],
+  knowledge: ["aboutStore", "businessDescription", "topics", "faq", "instructions"],
+} as const satisfies Record<SectionKey, readonly SettingsField[]>;
+
+/** The settings of several parts together, for a form that shows them all. */
+export const fieldsOf = (sections: readonly SectionKey[]): SettingsField[] =>
+  sections.flatMap((section) => [...SECTION_FIELDS[section]]);
+
+/** The parts that hold a field the server refused, so the merchant is taken to it. */
+export function sectionsWithErrors(errors: Partial<Record<SettingsField, string>>): SectionKey[] {
+  return SECTIONS.map((section) => section.key).filter((key) =>
+    (SECTION_FIELDS[key] as readonly SettingsField[]).some((field) => errors[field]),
+  );
+}

@@ -586,9 +586,6 @@ describe("the tools that start a change", () => {
       admin: adminApi(order, statusLookup),
       settings: {
         orderLookupEnabled: true,
-        orderLookupByNumber: true,
-        allowAddToCart: true,
-        allowCheckout: true,
         allowReturns: true,
         allowOrderCancel: true,
         allowAddressChange: true,

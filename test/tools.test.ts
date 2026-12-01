@@ -13,8 +13,6 @@ import { fakeGraphql, storefrontProduct, toolContext } from "./helpers/fakes";
 
 const SHOPPER_DEFAULTS = {
   orderLookupEnabled: false,
-  allowAddToCart: true,
-  allowCheckout: true,
   allowReturns: false,
 };
 
@@ -679,6 +677,34 @@ describe("get_order_status", () => {
     expect(result.content.toLowerCase()).not.toContain("buyer@example.com");
   });
 
+  it("notes the tracking it gave, and says in words when a shipment has none", async () => {
+    const withTracking = enabled(fakeGraphql({ orders: { nodes: [order] } }));
+    const given = await run("get_order_status", { orderNumber: "1001", email: "buyer@example.com" }, withTracking);
+    expect(given.json.shipments[0].noTracking).toBeUndefined();
+    // What a reply may state about tracking in this turn, and nothing else.
+    expect(withTracking.turn.tracking).toEqual(["1Z999", "https://ups.example/1Z999"]);
+
+    // Shipped with no tracking added: an empty list was once filled in by the
+    // model with a number made from another order's.
+    const bare = {
+      ...order,
+      fulfillments: order.fulfillments.map((fulfillment) => ({ ...fulfillment, trackingInfo: [] })),
+    };
+    const without = enabled(fakeGraphql({ orders: { nodes: [bare] } }));
+    const none = await run("get_order_status", { orderNumber: "1001", email: "buyer@example.com" }, without);
+    expect(none.json.shipments[0].tracking).toEqual([]);
+    expect(none.json.shipments[0].noTracking).toMatch(
+      /No tracking number or tracking link has been added to this shipment\. Tell the shopper exactly that\. Never give a tracking number or link for it/,
+    );
+    expect(without.turn.tracking ?? []).toEqual([]);
+    expect(none.content).not.toMatch(/1Z999/);
+
+    // The number alone gives no tracking, and notes none.
+    const basics = enabled(fakeGraphql({ orders: { nodes: [order] } }));
+    await run("get_order_status", { orderNumber: "1001" }, basics);
+    expect(basics.turn.tracking ?? []).toEqual([]);
+  });
+
   it("says where the parcel really is, and what can be returned once the order is proved", async () => {
     const delivered = {
       ...order,
@@ -735,7 +761,7 @@ describe("get_order_status", () => {
       { orderNumber: "1001" },
       {
         ...withReturns(basicsAdmin),
-        settings: { ...SHOPPER_DEFAULTS, orderLookupEnabled: true, orderLookupByNumber: true, allowReturns: true },
+        settings: { ...SHOPPER_DEFAULTS, orderLookupEnabled: true, allowReturns: true },
       },
     );
     expect(basics.json.shipments[0]).toMatchObject({ status: "DELIVERED", delivered: true });
@@ -779,17 +805,21 @@ describe("get_order_status", () => {
     expect(blank.ok).toBe(true);
   });
 
-  it("still asks for the email for any other order, and matches known orders by id", async () => {
+  it("gives only the basics for any other order, and matches known orders by id", async () => {
     const admin = fakeGraphql({ orders: { nodes: [{ ...order, id: "gid://shopify/Order/1001" }] } });
     const context = {
       ...enabled(admin),
       knownOrders: [{ id: "gid://shopify/Order/1005", name: "#1005", source: "placed" as const }],
     };
 
+    // Knowing one order proves nothing about another: its number alone gets
+    // the basic status, with no tracking and nothing personal.
     const other = await run("get_order_status", { orderNumber: "1001" }, context);
-    expect(other.json.error).toMatch(/email address or the phone number used on the order is needed too/);
-    // Nothing was looked up, so nothing about order 1001 leaked.
-    expect(admin.calls).toHaveLength(0);
+    expect(other.json).toMatchObject({ order: "#1001", paymentStatus: "PAID" });
+    expect(other.json.shipments[0].tracking).toBeUndefined();
+    expect(other.json.returns).toBeUndefined();
+    expect(other.content).not.toMatch(/1Z999|ups\.example|buyer@/i);
+    expect(other.json.note).toMatch(/Basic status only/);
 
     // A known name whose id no longer matches what Shopify returns is refused.
     const renamed = await run(
@@ -878,13 +908,12 @@ describe("get_order_status", () => {
     expect(admin.calls[0].query).not.toMatch(/phone/);
   });
 
-  it("gives only the basics from the order number alone, and only when the merchant allows it", async () => {
+  it("gives only the basics from the order number alone", async () => {
     const byNumber = (admin: ReturnType<typeof fakeGraphql>) => {
       const context = enabled(admin);
       const remembered: string[] = [];
       return {
         ...context,
-        settings: { ...context.settings, orderLookupByNumber: true },
         rememberOrder: async (found: { name: string }) => {
           remembered.push(found.name);
         },
@@ -931,12 +960,6 @@ describe("get_order_status", () => {
       attempts.push(await run("get_order_status", { orderNumber: String(1001 + index) }, limited));
     }
     expect(attempts.at(-1)!.json.error).toMatch(/Too many order lookups/);
-
-    // Without the merchant's opt-in, a number alone gets nothing.
-    const admin = fakeGraphql({ orders: { nodes: [order] } });
-    const off = await run("get_order_status", { orderNumber: "1001" }, enabled(admin));
-    expect(off.json.error).toMatch(/needed too/);
-    expect(admin.calls).toHaveLength(0);
   });
 
   it("gives the same answer for a wrong email as for a missing order", async () => {
@@ -1164,7 +1187,10 @@ describe("place_order", () => {
     ]);
     expect(result.json.itemsTotal).toBe("$143.50");
     // The model is told the order is not placed yet.
-    expect(result.json.note).toMatch(/not placed until they complete it/);
+    expect(result.json.note).toMatch(/not placed until they finish there/);
+    // One way on from the summary, and the checkout page does the rest.
+    expect(result.json.note).toMatch(/The way on from it is its Go to checkout button/);
+    expect(result.json.note).toMatch(/delivery, taxes, discounts and payment are all handled on the checkout page/);
     expect(result.json.note).toMatch(/lists everything in the cart/);
   });
 
@@ -1201,17 +1227,6 @@ describe("place_order", () => {
       expect((await run("place_order", args, context)).json.error).toMatch(/Invalid arguments/);
     }
     expect(storefront.calls).toHaveLength(0);
-  });
-
-  it("needs both checkout and add to cart switched on", async () => {
-    for (const off of [{ allowCheckout: false }, { allowAddToCart: false }]) {
-      const context = toolContext({
-        storefront: fakeGraphql({ nodes: [variant("101")] }),
-        settings: { ...SHOPPER_DEFAULTS, ...off },
-      });
-      const result = await run("place_order", { items: [{ variantId: "101" }] }, context);
-      expect(result.json.error).toMatch(/Unknown tool/);
-    }
   });
 
   it("is never offered to the merchant assistant", () => {
@@ -1277,17 +1292,6 @@ describe("changing the cart", () => {
     expect(result.actions).toEqual([{ type: "clear_cart" }]);
   });
 
-  it("is off when the merchant does not let the assistant touch the cart", async () => {
-    const context = toolContext({
-      cart,
-      settings: { ...SHOPPER_DEFAULTS, allowAddToCart: false },
-    });
-    expect((await run("clear_cart", {}, context)).json.error).toMatch(/Unknown tool/);
-    expect((await run("remove_from_cart", { variantId: "103" }, context)).json.error).toMatch(
-      /Unknown tool/,
-    );
-  });
-
   it("is never offered to the merchant assistant", () => {
     const names = toolsFor(allTools, toolContext({ audience: "merchant", admin: fakeGraphql({}) })).map(
       (tool) => tool.name,
@@ -1305,13 +1309,18 @@ describe("start_checkout", () => {
     expect(result.json.note).toMatch(/Do not say an order has been placed/);
   });
 
-  it("is unavailable when the merchant switched it off, as is add to cart", async () => {
-    const context = toolContext({
-      storefront: fakeGraphql({}),
-      settings: { ...SHOPPER_DEFAULTS, allowCheckout: false, allowAddToCart: false },
-    });
-    expect((await run("start_checkout", {}, context)).json.error).toMatch(/Unknown tool/);
-    expect((await run("add_to_cart", { variantId: "101" }, context)).json.error).toMatch(/Unknown tool/);
+  it("is there on every store, with the cart and ordering tools: none of them is a setting", () => {
+    // Everything a merchant can switch is off here, and they are still offered.
+    const context = toolContext({ storefront: fakeGraphql({}), settings: SHOPPER_DEFAULTS });
+    expect(toolsFor(allTools, context).map((tool) => tool.name)).toEqual(
+      expect.arrayContaining([
+        "add_to_cart",
+        "remove_from_cart",
+        "clear_cart",
+        "place_order",
+        "start_checkout",
+      ]),
+    );
   });
 });
 

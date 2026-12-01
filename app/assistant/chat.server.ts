@@ -17,7 +17,19 @@ import {
   type DailyBudget,
   type RateLimiter,
 } from "./rate-limit";
-import { DEFAULT_SETTINGS, describeQuickPolicies, getSettings } from "./settings.server";
+import { describeTopics } from "./setting-options";
+import {
+  aboutBusiness,
+  DEFAULT_SETTINGS,
+  describeQuickPolicies,
+  describeShippingPicks,
+  shippingPicksText,
+  getSettings,
+} from "./settings.server";
+import type { ShippingRates } from "./shipping";
+import { loadShippingRates } from "./shipping.server";
+import { NO_FACTS } from "./store-facts";
+import { getStoredFacts, refreshStoreFactsIfStale } from "./store-facts.server";
 import { GRANT_LIFETIME_MS, grantSecret, signGrant } from "./action-grant.server";
 import { getShopName, isDevelopmentStore, ordersOfCustomer } from "./shopify-clients.server";
 import {
@@ -32,6 +44,7 @@ import {
 import { allTools } from "./tools";
 import {
   asksForProof,
+  statesUnknownTracking,
   asksReturnReason,
   asksWhichOrder,
   asksYesOrNo,
@@ -49,9 +62,17 @@ import type {
 } from "./types";
 
 export const MAX_MESSAGE_LENGTH = 2000;
+/** How long a turn waits for the store's facts to be read again before going ahead. */
+const FACTS_WAIT_MS = 2000;
 const HISTORY_MESSAGES = 20;
 /** A turn that has not finished by now is abandoned; the widget gives up at 60s. */
 const TURN_DEADLINE_MS = 50_000;
+/**
+ * Sent in place of a reply that twice gave a tracking number or link no tool
+ * returned. It claims nothing about the order either way.
+ */
+export const TRACKING_NOT_CONFIRMED =
+  "I couldn't confirm the tracking details for that order just now. Please ask me again in a moment, or contact the store.";
 
 export type ChatErrorCode =
   | "invalid_request"
@@ -323,12 +344,12 @@ export async function handleChatTurn(
   }
 
   // A shopper signed in to their store account: their own recent orders are
-  // known without proof. The id is the one Shopify signed onto the request.
+  // known without proof, on every store with order status on. The id is the
+  // one Shopify signed onto the request.
   const signedIn =
     input.audience === "shopper" &&
     !input.preview &&
     Boolean(input.customerId) &&
-    settings.recogniseCustomers &&
     settings.orderLookupEnabled;
   if (signedIn && input.admin) {
     // The admin client is the signed shop's own, so only its orders can come back.
@@ -338,6 +359,31 @@ export async function handleChatTurn(
     }
   }
   const secret = grantSecret();
+
+  // What Shopify says about the store itself (its description, its
+  // language), as stored. When that is more than a few minutes old it is read
+  // again first, briefly: if Shopify is slow the turn goes ahead with what it
+  // has and the fresh answer is there for the next one.
+  let facts = NO_FACTS;
+  if (input.audience === "shopper") {
+    facts = await getStoredFacts(input.shop, deps.db);
+    const refresh = refreshStoreFactsIfStale(
+      input.shop,
+      facts,
+      { admin: input.admin, storefront: input.storefront },
+      { db: deps.db, now },
+    );
+    if (refresh) {
+      await Promise.race([refresh, new Promise((resolve) => setTimeout(resolve, FACTS_WAIT_MS))]);
+      facts = await getStoredFacts(input.shop, deps.db);
+    }
+  }
+  // The merchant's own picks about delivery: what the shipping tool falls
+  // back on for anything Shopify does not answer.
+  const shippingPicks = describeShippingPicks(settings, facts);
+  // One read of the store's shipping settings serves the whole turn, however
+  // often the assistant asks within it. The next turn reads them again.
+  let shippingRead: Promise<ShippingRates> | undefined;
 
   // 5. Run the model with the tools this audience is allowed to use.
   const context: ToolContext = {
@@ -357,14 +403,18 @@ export async function handleChatTurn(
         : undefined,
     settings: {
       orderLookupEnabled: settings.orderLookupEnabled,
-      orderLookupByNumber: settings.orderLookupEnabled && settings.orderLookupByNumber,
-      allowAddToCart: settings.allowAddToCart,
-      allowCheckout: settings.allowCheckout,
       allowReturns: settings.allowReturns,
       allowOrderCancel: settings.allowOrderCancel,
       allowAddressChange: settings.allowAddressChange,
       allowOrderEdit: settings.allowOrderEdit,
     },
+    // Shipping rates are asked of Shopify in the turn the assistant needs them.
+    shippingRates:
+      input.audience === "shopper" && input.admin
+        ? () => (shippingRead ??= loadShippingRates(input.admin))
+        : undefined,
+    shippingPicks,
+    shippingNote: settings.shippingInfo.trim().slice(0, 1500) || undefined,
     isTestStore: () => isDevelopmentStore(input.shop, input.admin),
     // A grant names this shop and this chat, and stops working after a while.
     grantOrderAction:
@@ -402,6 +452,7 @@ export async function handleChatTurn(
     now: deps.now,
   };
   const tools = toolsFor(deps.tools, context);
+  const hasShippingTool = tools.some((tool) => tool.name === "get_shipping_info");
   const shopName = await getShopName(input.shop, input.admin, now.getTime());
 
   const systemPrompt = buildSystemPrompt({
@@ -409,28 +460,31 @@ export async function handleChatTurn(
     shopName,
     assistantName: settings.assistantName,
     abilities: {
-      addToCart: tools.some((tool) => tool.name === "add_to_cart"),
-      checkout: tools.some((tool) => tool.name === "start_checkout"),
-      placeOrder: tools.some((tool) => tool.name === "place_order"),
-      chatOrders:
-        settings.allowChatOrders && tools.some((tool) => tool.name === "start_checkout"),
       returns: tools.some((tool) => tool.name === "request_return"),
       cancelOrder: tools.some((tool) => tool.name === "cancel_order"),
       changeAddress: tools.some((tool) => tool.name === "change_delivery_address"),
       changeItems: tools.some((tool) => tool.name === "change_order_items"),
+      shipping: hasShippingTool,
+      payment: tools.some((tool) => tool.name === "get_payment_methods"),
     },
     signedIn,
-    quickPolicies: describeQuickPolicies(settings),
+    // With the shipping tool, everything about delivery comes from it: the
+    // owner's picks and note are its fallback and stay out of the prompt.
+    quickPolicies: [
+      describeQuickPolicies(settings),
+      hasShippingTool ? "" : shippingPicksText(shippingPicks),
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    topicNotes: describeTopics(settings.topics),
     knowledge: {
-      businessDescription: settings.businessDescription,
+      businessDescription: aboutBusiness(settings, facts),
       returnPolicy: settings.returnPolicy,
-      shippingInfo: settings.shippingInfo,
+      shippingInfo: hasShippingTool ? "" : settings.shippingInfo,
       faq: settings.faq,
     },
     merchantInstructions: settings.instructions,
     orderLookupEnabled: tools.some((tool) => tool.name === "get_order_status"),
-    orderLookupByNumber:
-      settings.orderLookupByNumber && tools.some((tool) => tool.name === "get_order_status"),
     cart: context.cart,
     knownOrders: orders,
     latestMessage: message,
@@ -448,7 +502,7 @@ export async function handleChatTurn(
       signal,
     });
 
-  let turn;
+  let turn: Awaited<ReturnType<typeof run>>;
   try {
     turn = await run();
     // The orders this chat already knows are the shopper's need no proof, and
@@ -470,6 +524,29 @@ export async function handleChatTurn(
       );
       turn.usage.inputTokens += first.inputTokens;
       turn.usage.outputTokens += first.outputTokens;
+    }
+    // A tracking number or link in the reply has to be one a tool returned
+    // in this turn. A model has made one up for an order that had none, from
+    // another order's seen earlier in the chat. Such a draft is not sent: the
+    // model is told and answers again, and if it does it again the shopper
+    // gets a plain sentence instead of a made-up number.
+    if (input.audience === "shopper") {
+      const shopperSaid = [...history.filter((entry) => entry.role === "user"), { content: message }]
+        .map((entry) => entry.content)
+        .join(" ");
+      const unknown = () => statesUnknownTracking(turn.reply, context.turn.tracking ?? [], shopperSaid);
+      if (unknown()) {
+        const first = turn.usage;
+        turn = await run(
+          "\n\nCorrection: your draft reply gave a tracking number or tracking link that your tools did not return in this reply. That is never allowed. Look the order up again now with your tool, and give a tracking number or link only if the tool's answer for that same order lists it, copied exactly. If the answer lists no tracking, tell the shopper that no tracking number has been added to that order yet.",
+        );
+        turn.usage.inputTokens += first.inputTokens;
+        turn.usage.outputTokens += first.outputTokens;
+        if (unknown()) {
+          console.warn(`[shopi-assist] reply withheld shop=${input.shop} reason=unknown_tracking`);
+          turn = { ...turn, reply: TRACKING_NOT_CONFIRMED, cards: [], actions: [] };
+        }
+      }
     }
   } catch (error) {
     // Log the kind of failure only. Provider error messages can echo request
@@ -549,11 +626,7 @@ export async function handleChatTurn(
   return {
     conversationId: conversation.id,
     reply: lifted ? lifted.text : turn.reply,
-    // With add to cart switched off, cards link to the product but offer
-    // nothing to add or pick.
-    cards: settings.allowAddToCart
-      ? turn.cards
-      : turn.cards.map((card) => ({ ...card, variantId: null, variants: undefined })),
+    cards: turn.cards,
     // The server's own answers win over ones read out of the reply.
     actions: quick
       ? [{ type: "choices", options: quick, other: true }]

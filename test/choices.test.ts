@@ -5,6 +5,7 @@ import {
   asksWhichOrder,
   asksYesOrNo,
   liftChoices,
+  statesUnknownTracking,
 } from "../app/assistant/choices";
 
 describe("answers as buttons", () => {
@@ -122,5 +123,51 @@ describe("answers as buttons", () => {
     expect(asksReturnReason("Could you tell me the reason you'd like to return order #1012?")).toBe(true);
     expect(asksReturnReason("Your return request has been sent with the reason you gave.")).toBe(false);
     expect(asksReturnReason("Which order would you like to return?")).toBe(false);
+  });
+});
+
+describe("a tracking number or link the tools did not return", () => {
+  const known = ["1010100101011", "https://track.example/p/1010100101011"];
+
+  it("is caught: the number made up for another order by changing a digit", () => {
+    // What a shopper was really told, for an order that had no tracking at all.
+    expect(
+      statesUnknownTracking(
+        "Order #1010 was delivered on November 26, 2026. The tracking number is 1010100101010, and you can track it [here](https://track.example/p/1010100101010).",
+        [],
+      ),
+    ).toBe(true);
+    // Also when another order's was looked up in the same turn.
+    expect(statesUnknownTracking("The tracking number is 1010100101010.", known)).toBe(true);
+    expect(statesUnknownTracking("Tracking: 1Z-999-AA1-0123.", known)).toBe(true);
+    // A link is checked whatever its label says.
+    expect(statesUnknownTracking("You can track it [here](https://track.example/p/999).", known)).toBe(true);
+    expect(statesUnknownTracking("Track it at https://carrier.example/x1", known)).toBe(true);
+  });
+
+  it("lets through what the tools returned, however it is written out", () => {
+    for (const reply of [
+      "Your order #1011 was delivered on November 26, 2026. The tracking number is 1010100101011, and you can track it [here](https://track.example/p/1010100101011).",
+      "Tracking number: 1010 1001 01011.",
+      "You can track it here: https://track.example/p/1010100101011.",
+      "Tracking number **1010100101011** (track it [here](https://track.example/p/1010100101011)).",
+    ]) {
+      expect(statesUnknownTracking(reply, known), reply).toBe(false);
+    }
+  });
+
+  it("leaves alone a reply that gives no tracking details", () => {
+    for (const reply of [
+      "No tracking number has been added to order #1010 yet.",
+      "Order #1010 was delivered on 2026-11-26. If you would like to track the parcel, please give the email address or phone number used on the order.",
+      "To share tracking I need the phone number on the order. Is it +103198754964?",
+      "Your order #100234 has shipped. I'll share tracking once you confirm your email.",
+      // Nothing about tracking: other numbers are not this check's business.
+      "The Trail Mug (SKU 8840123456) is in stock.",
+    ]) {
+      expect(statesUnknownTracking(reply, [], "my phone is +103198754964"), reply).toBe(false);
+    }
+    // A phone number is let through only because the shopper wrote it.
+    expect(statesUnknownTracking("To track it, is your phone +103198754964?", [])).toBe(true);
   });
 });
