@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import {
   ChatError,
+  TRACKING_NOT_CONFIRMED,
   handleChatTurn,
   maskForStorage,
   readCart,
@@ -183,6 +184,116 @@ describe("handleChatTurn", () => {
       { type: "choices", options: ["#3001", "#3002", "#3003"], other: true },
     ]);
     expect(returnChecks).toHaveLength(3);
+  });
+
+  describe("a tracking number the model made up", () => {
+    const shipped = (name: string, trackingInfo: unknown[]) => ({
+      id: `gid://shopify/Order/${name.slice(1)}`,
+      name,
+      email: "buyer@example.com",
+      processedAt: "2026-11-20T09:00:00Z",
+      cancelledAt: null,
+      displayFinancialStatus: "PAID",
+      displayFulfillmentStatus: "FULFILLED",
+      fulfillments: [{ status: "SUCCESS", displayStatus: "DELIVERED", deliveredAt: "2026-11-26T10:00:00Z", estimatedDeliveryAt: null, trackingInfo }],
+    });
+    const adminFor = (order: ReturnType<typeof shipped>) =>
+      fakeGraphql({ shop: { name: "Shop A" }, orders: { nodes: [order] } });
+    const lookUp = (number: string) => callTool("get_order_status", { orderNumber: number, email: "buyer@example.com" });
+    // What a shopper was really told for an order with no tracking: the
+    // number of the order before it, with its last digit changed.
+    const madeUp =
+      "Order #1010 was delivered on November 26, 2026. The tracking number is 1010100101010, and you can track it [here](https://track.example/p/1010100101010).";
+    const honest = "Order #1010 was delivered on November 26, 2026. No tracking number has been added to it yet.";
+    const usage = { inputTokens: 100, outputTokens: 10 };
+
+    it("is not sent: the model is told, looks the order up again and answers from what it finds", async () => {
+      await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
+      const provider = scriptedProvider([
+        { ...lookUp("1010"), usage },
+        { ...text(madeUp), usage },
+        { ...lookUp("1010"), usage },
+        { ...text(honest), usage },
+      ]);
+      const result = await turn(
+        { message: "tracking for 1010, buyer@example.com", admin: adminFor(shipped("#1010", [])) },
+        { provider },
+      );
+
+      expect(result.reply).toBe(honest);
+      expect(result.reply).not.toContain("1010100101010");
+      // The second run carries the correction, on top of the same instructions.
+      const [first, , third] = provider.requests.map((request) => request.messages[0].content as string);
+      expect(first).not.toMatch(/Correction:/);
+      expect(third).toMatch(/Correction: your draft reply gave a tracking number or tracking link that your tools did not return/);
+      expect(third.startsWith(first)).toBe(true);
+      // The tool told the model in words that there is none.
+      const told = provider.requests[1].messages.at(-1)!.content as string;
+      expect(told).toContain("No tracking number or tracking link has been added to this shipment.");
+      // Only what was sent is kept, so the made-up number cannot be read back later.
+      const transcript = await getConversationTranscript(db, SHOP_A, result.conversationId);
+      expect(transcript!.messages.map((message) => message.content).join(" ")).not.toContain("1010100101010");
+    });
+
+    it("is replaced by a plain sentence when the model gives it a second time", async () => {
+      await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
+      const provider = scriptedProvider([{ ...text(madeUp), usage }]);
+      const result = await turn(
+        { message: "tracking for 1010", admin: adminFor(shipped("#1010", [])) },
+        { provider },
+      );
+
+      expect(provider.requests).toHaveLength(2);
+      expect(result.reply).toBe(TRACKING_NOT_CONFIRMED);
+      expect(result.reply).not.toMatch(/\d{6}/);
+      const transcript = await getConversationTranscript(db, SHOP_A, result.conversationId);
+      expect(transcript!.messages.at(-1)!.content).toBe(TRACKING_NOT_CONFIRMED);
+    });
+
+    it("leaves a real tracking number alone, and asks the model nothing twice", async () => {
+      await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
+      const real =
+        "Your order #1011 was delivered on November 26, 2026. The tracking number is 1010100101011, and you can track it [here](https://track.example/p/1010100101011).";
+      const provider = scriptedProvider([lookUp("1011"), text(real)]);
+      const tracked = shipped("#1011", [
+        { company: "Other", number: "1010100101011", url: "https://track.example/p/1010100101011" },
+      ]);
+      const result = await turn(
+        { message: "tracking for 1011, buyer@example.com", admin: adminFor(tracked) },
+        { provider },
+      );
+
+      expect(result.reply).toBe(real);
+      expect(provider.requests).toHaveLength(2);
+      for (const request of provider.requests) {
+        expect(request.messages[0].content as string).not.toMatch(/Correction:/);
+      }
+    });
+
+    it("does not let a number from an earlier answer stand in for one looked up now", async () => {
+      await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
+      const tracked = shipped("#1011", [
+        { company: "Other", number: "1010100101011", url: "https://track.example/p/1010100101011" },
+      ]);
+      const first = await turn(
+        { message: "tracking for 1011, buyer@example.com", admin: adminFor(tracked) },
+        { provider: scriptedProvider([lookUp("1011"), text("The tracking number is 1010100101011.")]) },
+      );
+
+      // Next message, nothing looked up: the same number from memory is not
+      // good enough either. The model has to look the order up again.
+      const provider = scriptedProvider([
+        text("As I said, the tracking number is 1010100101011."),
+        lookUp("1011"),
+        text("The tracking number is 1010100101011."),
+      ]);
+      const again = await turn(
+        { message: "what was the tracking number?", conversationId: first.conversationId, admin: adminFor(tracked) },
+        { provider },
+      );
+      expect(again.reply).toBe("The tracking number is 1010100101011.");
+      expect(provider.requests).toHaveLength(3);
+    });
   });
 
   it("answers again when the model asks a known shopper for an email or phone number", async () => {

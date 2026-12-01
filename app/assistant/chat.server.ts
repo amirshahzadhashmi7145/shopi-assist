@@ -44,6 +44,7 @@ import {
 import { allTools } from "./tools";
 import {
   asksForProof,
+  statesUnknownTracking,
   asksReturnReason,
   asksWhichOrder,
   asksYesOrNo,
@@ -66,6 +67,12 @@ const FACTS_WAIT_MS = 2000;
 const HISTORY_MESSAGES = 20;
 /** A turn that has not finished by now is abandoned; the widget gives up at 60s. */
 const TURN_DEADLINE_MS = 50_000;
+/**
+ * Sent in place of a reply that twice gave a tracking number or link no tool
+ * returned. It claims nothing about the order either way.
+ */
+export const TRACKING_NOT_CONFIRMED =
+  "I couldn't confirm the tracking details for that order just now. Please ask me again in a moment, or contact the store.";
 
 export type ChatErrorCode =
   | "invalid_request"
@@ -495,7 +502,7 @@ export async function handleChatTurn(
       signal,
     });
 
-  let turn;
+  let turn: Awaited<ReturnType<typeof run>>;
   try {
     turn = await run();
     // The orders this chat already knows are the shopper's need no proof, and
@@ -517,6 +524,29 @@ export async function handleChatTurn(
       );
       turn.usage.inputTokens += first.inputTokens;
       turn.usage.outputTokens += first.outputTokens;
+    }
+    // A tracking number or link in the reply has to be one a tool returned
+    // in this turn. A model has made one up for an order that had none, from
+    // another order's seen earlier in the chat. Such a draft is not sent: the
+    // model is told and answers again, and if it does it again the shopper
+    // gets a plain sentence instead of a made-up number.
+    if (input.audience === "shopper") {
+      const shopperSaid = [...history.filter((entry) => entry.role === "user"), { content: message }]
+        .map((entry) => entry.content)
+        .join(" ");
+      const unknown = () => statesUnknownTracking(turn.reply, context.turn.tracking ?? [], shopperSaid);
+      if (unknown()) {
+        const first = turn.usage;
+        turn = await run(
+          "\n\nCorrection: your draft reply gave a tracking number or tracking link that your tools did not return in this reply. That is never allowed. Look the order up again now with your tool, and give a tracking number or link only if the tool's answer for that same order lists it, copied exactly. If the answer lists no tracking, tell the shopper that no tracking number has been added to that order yet.",
+        );
+        turn.usage.inputTokens += first.inputTokens;
+        turn.usage.outputTokens += first.outputTokens;
+        if (unknown()) {
+          console.warn(`[shopi-assist] reply withheld shop=${input.shop} reason=unknown_tracking`);
+          turn = { ...turn, reply: TRACKING_NOT_CONFIRMED, cards: [], actions: [] };
+        }
+      }
     }
   } catch (error) {
     // Log the kind of failure only. Provider error messages can echo request

@@ -1699,14 +1699,30 @@ const getOrderStatus = defineTool({
         cancelled: Boolean(order.cancelledAt),
         paymentStatus: order.displayFinancialStatus,
         fulfillmentStatus: order.displayFulfillmentStatus,
-        shipments: order.fulfillments.map((fulfillment) => ({
-          ...shipmentState(fulfillment),
-          tracking: fulfillment.trackingInfo.map((tracking) => ({
-            carrier: tracking.company,
-            number: tracking.number,
-            url: tracking.url,
-          })),
-        })),
+        shipments: order.fulfillments.map((fulfillment) => {
+          const tracking = fulfillment.trackingInfo
+            .filter((entry) => entry.number || entry.url)
+            .map((entry) => ({ carrier: entry.company, number: entry.number, url: entry.url }));
+          // What the reply may state about tracking is what was read here,
+          // and nothing else: see statesUnknownTracking.
+          for (const entry of tracking) {
+            for (const given of [entry.number, entry.url]) {
+              if (given) (context.turn.tracking ??= []).push(given);
+            }
+          }
+          return {
+            ...shipmentState(fulfillment),
+            tracking,
+            // Said in so many words: left to an empty list, a model has made
+            // a number up from another order's.
+            ...(tracking.length
+              ? {}
+              : {
+                  noTracking:
+                    "No tracking number or tracking link has been added to this shipment. Tell the shopper exactly that. Never give a tracking number or link for it: not from another order, not from earlier in the chat.",
+                }),
+          };
+        }),
         returns,
         aboutProof: order.proofNote,
         note: returns

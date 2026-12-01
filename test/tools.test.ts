@@ -677,6 +677,34 @@ describe("get_order_status", () => {
     expect(result.content.toLowerCase()).not.toContain("buyer@example.com");
   });
 
+  it("notes the tracking it gave, and says in words when a shipment has none", async () => {
+    const withTracking = enabled(fakeGraphql({ orders: { nodes: [order] } }));
+    const given = await run("get_order_status", { orderNumber: "1001", email: "buyer@example.com" }, withTracking);
+    expect(given.json.shipments[0].noTracking).toBeUndefined();
+    // What a reply may state about tracking in this turn, and nothing else.
+    expect(withTracking.turn.tracking).toEqual(["1Z999", "https://ups.example/1Z999"]);
+
+    // Shipped with no tracking added: an empty list was once filled in by the
+    // model with a number made from another order's.
+    const bare = {
+      ...order,
+      fulfillments: order.fulfillments.map((fulfillment) => ({ ...fulfillment, trackingInfo: [] })),
+    };
+    const without = enabled(fakeGraphql({ orders: { nodes: [bare] } }));
+    const none = await run("get_order_status", { orderNumber: "1001", email: "buyer@example.com" }, without);
+    expect(none.json.shipments[0].tracking).toEqual([]);
+    expect(none.json.shipments[0].noTracking).toMatch(
+      /No tracking number or tracking link has been added to this shipment\. Tell the shopper exactly that\. Never give a tracking number or link for it/,
+    );
+    expect(without.turn.tracking ?? []).toEqual([]);
+    expect(none.content).not.toMatch(/1Z999/);
+
+    // The number alone gives no tracking, and notes none.
+    const basics = enabled(fakeGraphql({ orders: { nodes: [order] } }));
+    await run("get_order_status", { orderNumber: "1001" }, basics);
+    expect(basics.turn.tracking ?? []).toEqual([]);
+  });
+
   it("says where the parcel really is, and what can be returned once the order is proved", async () => {
     const delivered = {
       ...order,

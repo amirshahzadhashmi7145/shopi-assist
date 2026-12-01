@@ -202,6 +202,49 @@ export function asksReturnReason(reply: string): boolean {
   );
 }
 
+/** Letters and digits only, lower case: how a tracking number is compared. */
+const bare = (value: string) => value.replace(/[^a-z0-9]/gi, "").toLowerCase();
+
+/**
+ * True when the reply gives a tracking number or a tracking link that no
+ * tool returned in this turn. A model shown one order's tracking number has
+ * made one up for another order that had none, by changing a digit.
+ *
+ * Only sentences about tracking are looked at. In them, a link must be one
+ * the tools returned, and anything that reads as a tracking number (eight
+ * or more letters and digits, six of them digits) must be one too, unless
+ * the shopper wrote it themselves (a phone number read back to them) or it
+ * is a date.
+ */
+export function statesUnknownTracking(
+  reply: string,
+  known: readonly string[],
+  shopperSaid = "",
+): boolean {
+  if (!/track/i.test(reply)) return false;
+  const numbers = known.map(bare).filter(Boolean);
+  const links = known.map((value) => value.trim().replace(/[).,]+$/, ""));
+  const said = bare(shopperSaid);
+
+  for (const sentence of reply.split(/(?<=[.!?])\s+|\n+/)) {
+    if (!/track/i.test(sentence)) continue;
+    const urls = sentence.match(/https?:\/\/[^\s)\]>"]+/gi) ?? [];
+    for (const url of urls) {
+      if (!links.includes(url.replace(/[).,]+$/, ""))) return true;
+    }
+    // A link's address holds the number too: checked above, not again here.
+    const words = urls.reduce((text, url) => text.replace(url, " "), sentence);
+    for (const token of words.match(/[A-Za-z0-9][A-Za-z0-9-]{6,38}[A-Za-z0-9]/g) ?? []) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(token)) continue;
+      const value = bare(token);
+      if (value.length < 8 || value.replace(/\D/g, "").length < 6) continue;
+      if (numbers.includes(value) || (said && said.includes(value))) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
 /** True when the reply asks the shopper for an email address or a phone number. */
 export function asksForProof(reply: string): boolean {
   return reply.includes("?") && /\b(e-?mail|phone number)\b/i.test(reply);

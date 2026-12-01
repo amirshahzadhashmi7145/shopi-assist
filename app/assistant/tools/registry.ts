@@ -106,6 +106,11 @@ export interface ToolContext {
      * checked, by name ("#1008"). Unset when the turn did not check.
      */
     returnableOrders?: string[];
+    /**
+     * Every tracking number and tracking link a tool gave the model in this
+     * turn. A reply may state no other: see statesUnknownTracking.
+     */
+    tracking?: string[];
   };
   /** Injected clock for tests. */
   now: () => Date;
