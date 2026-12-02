@@ -83,7 +83,16 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // store's language until the merchant picks one, and on a first visit that
   // language has only just been learned. Saved before it was, the form would
   // keep the wrong corner for good.
-  const [settings, knowledgeFile] = await Promise.all([getSettings(shop), knowledgeFileInfo(shop)]);
+  const [settings, knowledgeFile] = await Promise.all([
+    getSettings(shop),
+    // The page never fails for want of the document: it is shown as none.
+    knowledgeFileInfo(shop).catch((error: unknown) => {
+      console.error(
+        `[shopi-assist] could not read the uploaded document shop=${shop} error=${error instanceof Error ? error.name : "unknown"}`,
+      );
+      return null;
+    }),
+  ]);
   return {
     shop,
     settings,
