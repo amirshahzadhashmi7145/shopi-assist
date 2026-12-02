@@ -300,7 +300,7 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
             <Reveal open={values.allowAddressChange} nested>
               <s-choice-list
                 name="addressChangeMode"
-                label="When a customer changes the address"
+                label="How does your store charge for delivery?"
                 {...errorProp(errors.addressChangeMode)}
               >
                 {ADDRESS_CHANGE_MODES.map((mode) => (

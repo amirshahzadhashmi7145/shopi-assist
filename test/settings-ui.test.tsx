@@ -327,8 +327,8 @@ describe("a feature's own options appear only once it is on", () => {
 
     const choices = [...page.field("addressChangeMode").querySelectorAll("s-choice")];
     expect(choices.map((choice) => [choice.getAttribute("value"), choice.firstChild!.textContent, choice.querySelector('[slot="details"]')!.textContent])).toEqual([
-      ["direct", "Change the address on the order", "For stores that charge the same delivery everywhere. The delivery charge stays as it was."],
-      ["reorder", "Cancel the order so the customer orders again", "For stores whose delivery charge depends on the address. The new order is priced at checkout."],
+      ["direct", "Same delivery charge everywhere", "The address is updated on the order. Nothing is recalculated."],
+      ["reorder", "Delivery charge depends on location", "The order is cancelled and a new order is placed, with shipping charges recalculated."],
     ]);
     // Changing the address on the order is what a store starts with.
     expect(choices.map((choice) => given(choice).defaultSelected === true)).toEqual([true, false]);

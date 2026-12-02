@@ -383,12 +383,12 @@ export type AddressChangeMode = (typeof ADDRESS_CHANGE_MODES)[number];
 /** What the merchant reads for each: the choice, and when it is the one to pick. */
 export const ADDRESS_CHANGE_LABELS: Record<AddressChangeMode, { label: string; details: string }> = {
   direct: {
-    label: "Change the address on the order",
-    details: "For stores that charge the same delivery everywhere. The delivery charge stays as it was.",
+    label: "Same delivery charge everywhere",
+    details: "The address is updated on the order. Nothing is recalculated.",
   },
   reorder: {
-    label: "Cancel the order so the customer orders again",
-    details: "For stores whose delivery charge depends on the address. The new order is priced at checkout.",
+    label: "Delivery charge depends on location",
+    details: "The order is cancelled and a new order is placed, with shipping charges recalculated.",
   },
 };
 
