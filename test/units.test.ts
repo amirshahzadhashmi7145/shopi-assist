@@ -134,10 +134,10 @@ describe("LLM configuration", () => {
 });
 
 describe("how freely the model words its answers", () => {
-  it("is low unless the app server says otherwise", () => {
-    expect(DEFAULT_TEMPERATURE).toBe(0.2);
-    expect(readTemperature({})).toBe(0.2);
-    expect(readTemperature({ OPENAI_TEMPERATURE: "0" })).toBe(0);
+  it("is as low as it goes unless the app server says otherwise", () => {
+    expect(DEFAULT_TEMPERATURE).toBe(0);
+    expect(readTemperature({})).toBe(0);
+    expect(readTemperature({ OPENAI_TEMPERATURE: "0.2" })).toBe(0.2);
     expect(readTemperature({ OPENAI_TEMPERATURE: "0.7" })).toBe(0.7);
     expect(readTemperature({ OPENAI_TEMPERATURE: " 1 " })).toBe(1);
     // "default", or set to nothing: none is sent, and the model uses its own.
@@ -145,7 +145,7 @@ describe("how freely the model words its answers", () => {
     expect(readTemperature({ OPENAI_TEMPERATURE: "" })).toBeUndefined();
     // Not a temperature: the app's own stands, not the model's.
     for (const odd of ["hot", "-1", "2.5", "NaN"]) {
-      expect(readTemperature({ OPENAI_TEMPERATURE: odd }), odd).toBe(0.2);
+      expect(readTemperature({ OPENAI_TEMPERATURE: odd }), odd).toBe(0);
     }
   });
 
@@ -539,6 +539,30 @@ describe("system prompts", () => {
     const off = buildSystemPrompt({ ...input, audience: "shopper" });
     expect(off).toMatch(/you cannot look up orders/);
     expect(off).not.toMatch(/with the order number alone, so look it up/);
+  });
+
+  it("leaves the items, the quantity and the reason of a return to the shopper's form, where the widget draws one", () => {
+    const form = buildSystemPrompt({
+      ...input,
+      audience: "shopper",
+      abilities: { returns: true, returnForm: true },
+    });
+    expect(form).toMatch(/- Returns: the shopper asks for a return of their own order in a form that your return tool shows/);
+    expect(form).toMatch(/You never pick the items, the quantity or the reason, and you never send a request yourself\./);
+    expect(form).toMatch(/do not list the order's items, do not ask which items or why, and do not say that a return has been requested/);
+    // Nothing left from the way a return is taken in words.
+    expect(form).not.toMatch(/allItems|offer these as choices|Changed my mind/);
+    expect(form).toMatch(/a request the store will review, not an approval, and never promise a refund/);
+
+    // A widget that cannot draw the form: the shopper still says it in the chat.
+    const words = buildSystemPrompt({ ...input, audience: "shopper", abilities: { returns: true } });
+    expect(words).toMatch(/- Returns: you can send the store a return request/);
+    expect(words).toMatch(/offer these as choices with allowOther: Changed my mind/);
+    expect(words).not.toMatch(/in a form that your return tool shows/);
+
+    // The form is nothing without returns.
+    const off = buildSystemPrompt({ ...input, audience: "shopper", abilities: { returns: false, returnForm: true } });
+    expect(off).toMatch(/- Returns: you cannot start a return\./);
   });
 
   it("explains order changes only as far as the store allows them", () => {

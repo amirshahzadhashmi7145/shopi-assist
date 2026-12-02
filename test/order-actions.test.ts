@@ -502,6 +502,198 @@ describe("changing the items", () => {
   });
 });
 
+describe("a return request from the form", () => {
+  const item = (id: number, title: string, quantity: number) => ({
+    quantity,
+    fulfillmentLineItem: { id: `gid://shopify/FulfillmentLineItem/${id}`, lineItem: { title } },
+  });
+  /** What the store's system holds for the order: two mugs and a blanket can go back. */
+  const returnsApi = (
+    items = [item(501, "Trail Mug", 2), item(502, "Camp Blanket", 1)],
+    overrides: Record<string, Handler> = {},
+  ) =>
+    routedGraphql({
+      ShopiAssistReturnableItems: () => ({
+        returnableFulfillments: { nodes: [{ returnableFulfillmentLineItems: { nodes: items } }] },
+      }),
+      ShopiAssistReturnReasons: () => ({
+        returnReasonDefinitions: {
+          nodes: [
+            { id: "gid://shopify/ReturnReasonDefinition/7", handle: "too-small" },
+            { id: "gid://shopify/ReturnReasonDefinition/5", handle: "other-reason" },
+          ],
+        },
+      }),
+      ShopiAssistReturnRequest: () => ({
+        returnRequest: { return: { name: "#1005-R1", status: "REQUESTED" }, userErrors: [] },
+      }),
+      ...overrides,
+    });
+  const form = (body: Record<string, unknown>, admin = returnsApi(), given = grant({ kind: "return" })) =>
+    act({ step: "return", ...body }, admin, given);
+
+  beforeEach(async () => {
+    await saveSettings(SHOP, { allowReturns: true }, db);
+  });
+
+  it("sends the store exactly what the shopper ticked, how many, and why", async () => {
+    const conversation = await createConversation(db, {
+      shop: SHOP,
+      audience: "shopper",
+      visitorId: "visitor-0001",
+    });
+    const { result, admin } = form(
+      { items: [{ id: "501", quantity: 2 }, { id: "502", quantity: 1 }], reason: "too_small" },
+      returnsApi(),
+      grant({ kind: "return", conversationId: conversation.id }),
+    );
+
+    expect(await result).toEqual({
+      ok: true,
+      step: "return",
+      order: { name: "#1005" },
+      message:
+        "Your return request for order #1005 has been sent: 2 × Trail Mug, 1 × Camp Blanket. It is a request, not an approval: the store will reply by email with its decision and the return instructions.",
+    });
+    // What can be returned is read again, then the request is sent. Nothing
+    // asks whether the order can still be changed: a return is for one that shipped.
+    expect(operations(admin)).toEqual([
+      "ShopiAssistReturnableItems",
+      "ShopiAssistReturnReasons",
+      "ShopiAssistReturnRequest",
+    ]);
+    expect(admin.calls[2].variables).toEqual({
+      input: {
+        orderId: ORDER_ID,
+        returnLineItems: [
+          {
+            fulfillmentLineItemId: "gid://shopify/FulfillmentLineItem/501",
+            quantity: 2,
+            customerNote: "Too small",
+            returnReasonDefinitionId: "gid://shopify/ReturnReasonDefinition/7",
+          },
+          {
+            fulfillmentLineItemId: "gid://shopify/FulfillmentLineItem/502",
+            quantity: 1,
+            customerNote: "Too small",
+            returnReasonDefinitionId: "gid://shopify/ReturnReasonDefinition/7",
+          },
+        ],
+      },
+    });
+    // The chat is told, so the assistant knows what was sent.
+    const said = await recentMessages(db, SHOP, conversation.id, 10);
+    expect(said.map((message) => message.content)).toEqual([
+      "(I sent a return request with the form.)",
+      expect.stringContaining("2 × Trail Mug, 1 × Camp Blanket"),
+    ]);
+  });
+
+  it("sends only part of an order when only part is ticked", async () => {
+    const { result, admin } = form({ items: [{ id: "501", quantity: 1 }], reason: "changed_my_mind" });
+    expect((await result).message).toContain("has been sent: 1 × Trail Mug.");
+    const lines = (admin.calls[2].variables!.input as { returnLineItems: unknown[] }).returnLineItems;
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ quantity: 1, customerNote: "Changed my mind" });
+  });
+
+  it("takes the shopper's own words for a reason that is not on the list", async () => {
+    const { result, admin } = form({
+      items: [{ id: "502", quantity: 1 }],
+      reason: "other",
+      note: "  It arrived   after the trip was over ",
+    });
+    await result;
+    const [line] = (admin.calls[2].variables!.input as { returnLineItems: Array<Record<string, unknown>> }).returnLineItems;
+    expect(line.customerNote).toBe("Other: It arrived after the trip was over");
+    expect(line.returnReasonDefinitionId).toBe("gid://shopify/ReturnReasonDefinition/5");
+
+    // "Other" with nothing said is asked for, and can be put right on the same form.
+    const silent = await failure(form({ items: [{ id: "502", quantity: 1 }], reason: "other" }).result);
+    expect(silent).toMatchObject({ code: "invalid_order", status: 400, message: "Tell us the reason in a few words." });
+  });
+
+  it("refuses a form that picks nothing, or gives no reason, and sends nothing", async () => {
+    for (const body of [
+      { items: [], reason: "too_small" },
+      { reason: "too_small" },
+      { items: [{ id: "501", quantity: 1 }] },
+      { items: [{ id: "501", quantity: 1 }], reason: "because" },
+      { items: [{ id: "501", quantity: 0 }], reason: "too_small" },
+      { items: [{ id: "501", quantity: 1.5 }], reason: "too_small" },
+      { items: [{ id: "gid://shopify/FulfillmentLineItem/501", quantity: 1 }], reason: "too_small" },
+      { items: "501", reason: "too_small" },
+    ]) {
+      const { result, admin } = form(body);
+      const error = await failure(result);
+      expect(error.code, JSON.stringify(body)).toBe("invalid_order");
+      expect(error.status).toBe(400);
+      expect(admin.calls).toHaveLength(0);
+    }
+  });
+
+  it("goes by what can be returned now, not by what the browser sends back", async () => {
+    for (const items of [
+      // Not on this order's list at all.
+      [{ id: "999", quantity: 1 }],
+      // More than can go back.
+      [{ id: "501", quantity: 3 }],
+      // The same item twice, to get round that.
+      [{ id: "501", quantity: 1 }, { id: "501", quantity: 1 }],
+      // One good line does not carry a bad one through.
+      [{ id: "502", quantity: 1 }, { id: "999", quantity: 1 }],
+    ]) {
+      const { result, admin } = form({ items, reason: "too_small" });
+      const error = await failure(result);
+      expect(error.code, JSON.stringify(items)).toBe("unavailable");
+      expect(error.message).toBe("What can be returned from order #1005 has changed. Please ask the assistant again.");
+      // Read, and nothing sent.
+      expect(operations(admin)).toEqual(["ShopiAssistReturnableItems"]);
+    }
+
+    // Returned meanwhile from somewhere else: the form's own list is out of date.
+    const gone = form({ items: [{ id: "501", quantity: 1 }], reason: "too_small" }, returnsApi([]));
+    expect((await failure(gone.result)).code).toBe("unavailable");
+  });
+
+  it("needs a grant for a return: one for another change will not do, nor will switching returns off", async () => {
+    const borrowed = form({ items: [{ id: "501", quantity: 1 }], reason: "too_small" }, returnsApi(), grant({ kind: "cancel" }));
+    expect((await failure(borrowed.result)).status).toBe(410);
+    expect(borrowed.admin.calls).toHaveLength(0);
+
+    await saveSettings(SHOP, { allowReturns: false }, db);
+    const off = form({ items: [{ id: "501", quantity: 1 }], reason: "too_small" });
+    expect((await failure(off.result)).code).toBe("disabled");
+    expect(off.admin.calls).toHaveLength(0);
+  });
+
+  it("says so when the store's system turns the request down, and counts no request against the order", async () => {
+    const refusing = () =>
+      returnsApi(undefined, {
+        ShopiAssistReturnRequest: () => ({
+          returnRequest: { return: null, userErrors: [{ message: "Something about 12 Analytical Way" }] },
+        }),
+      });
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const error = await failure(form({ items: [{ id: "501", quantity: 1 }], reason: "too_small" }, refusing()).result);
+      expect(error.code).toBe("order_failed");
+      expect(error.message).toBe(
+        "The store's system did not accept the return request. Nothing was sent. Please contact the store.",
+      );
+    }
+  });
+
+  it("stops one order being used to pile up requests", async () => {
+    const send = () => form({ items: [{ id: "501", quantity: 1 }], reason: "too_small" });
+    for (let sent = 0; sent < 3; sent += 1) await send().result;
+    const fourth = send();
+    const error = await failure(fourth.result);
+    expect(error.code).toBe("unavailable");
+    expect(error.message).toMatch(/Several return requests were already sent for this order today/);
+    expect(operations(fourth.admin)).not.toContain("ShopiAssistReturnRequest");
+  });
+});
+
 describe("what a confirmation must carry", () => {
   it("gives one answer for every kind of bad grant, and touches nothing", async () => {
     const admin = adminApi();

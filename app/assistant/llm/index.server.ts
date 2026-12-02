@@ -50,10 +50,12 @@ export function getLlmStatus(env: Env = process.env): LlmStatus {
 
 /**
  * How freely the model words its answers, unless the app server says
- * otherwise. Low, so an answer stays close to what the tools returned: at
- * the model's own default (1) it has filled a gap with something made up.
+ * otherwise. None at all: the same question gets the answer that follows
+ * most directly from what the tools returned. At the model's own default (1)
+ * it has filled a gap with something made up, and at 0.2 it still acted for
+ * a shopper without asking.
  */
-export const DEFAULT_TEMPERATURE = 0.2;
+export const DEFAULT_TEMPERATURE = 0;
 
 /**
  * The temperature to send, from `OPENAI_TEMPERATURE`. Not set: the app's

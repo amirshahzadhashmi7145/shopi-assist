@@ -2,10 +2,10 @@
  * Grants: short-lived, signed permission slips for one change to one order.
  *
  * The assistant never changes an order itself. When a shopper has proved an
- * order is theirs and asks to cancel or change it, a tool hands the widget a
- * grant. The widget shows a card with a button, and only when the shopper
- * presses it does the grant come back to the server, which checks the
- * signature and then acts. So:
+ * order is theirs and asks to cancel or change it, or to return something
+ * from it, a tool hands the widget a grant. The widget shows a card with a
+ * button, and only when the shopper presses it does the grant come back to
+ * the server, which checks the signature and then acts. So:
  *
  *  - the model cannot cancel or change anything on its own, whatever it is
  *    told or tricked into saying;
@@ -15,7 +15,7 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-export type OrderActionKind = "cancel" | "cancel_request" | "address" | "edit";
+export type OrderActionKind = "cancel" | "cancel_request" | "address" | "edit" | "return";
 
 export interface OrderActionGrant {
   /** The shop the order belongs to. Checked against the signed request. */

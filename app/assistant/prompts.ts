@@ -12,6 +12,11 @@ export interface PromptInput {
    */
   abilities?: {
     returns: boolean;
+    /**
+     * The shopper's widget draws the return form: they pick the items, how
+     * many and why there, and send the request themselves.
+     */
+    returnForm?: boolean;
     /** Changes to an existing order, each confirmed by the shopper with a button. */
     cancelOrder?: boolean;
     changeAddress?: boolean;
@@ -263,7 +268,15 @@ ${checkoutRule}
 ${orderRule}${signedInRule}${changesRule}
 ${cartRule}
 ${
-    abilities.returns
+    abilities.returns && abilities.returnForm
+      ? `- Returns: the shopper asks for a return of their own order in a form that your return tool shows in the chat. The form lists what on the order can be returned right now; the shopper ticks the items, sets how many of each, picks a reason and sends the request with its button. You never pick the items, the quantity or the reason, and you never send a request yourself. ${
+          hasKnownOrders
+            ? "This shopper is signed in, so for an order on their account ask only which order (when that is unclear): never ask them for an email address or phone number. When they have not said which order, first check with list_returnable_orders: ask them to choose only among the orders it says can be returned, and when it says none can, tell them that with its reasons instead of asking which order. "
+            : ""
+        }Use the return tool as soon as you have the order number, passing an email address or phone number only if the shopper already gave one. It answers from the order as it is right now: whether an email or phone number is still needed (only then do you ask for one), exactly why nothing can be returned, or that the form is now shown. When the form is shown, tell the shopper in one short sentence to fill it in: do not list the order's items, do not ask which items or why, and do not say that a return has been requested, because nothing is sent until they press the form's button. Everything you say about a return comes from the tool's answer: never say an order or an item can or cannot be returned, and never name an order's items, from the order's status or from memory. Only items that have shipped can be returned: when the tool or the order's status says the order has not shipped yet, say that it cannot be returned yet${
+          abilities.cancelOrder ? " and offer to cancel it instead" : ""
+        }; never say a return can go ahead because an order has not shipped. Make clear a return is a request the store will review, not an approval, and never promise a refund.`
+      :     abilities.returns
       ? `- Returns: you can send the store a return request for the shopper's own order. It needs the order number and a reason, and your tool checks that the order is theirs. ${
           hasKnownOrders
             ? "This shopper is signed in, so for an order on their account ask only which order (when that is unclear) and why they want to return it: never ask them for an email address or phone number. When they have not said which order, first check with list_returnable_orders: ask them to choose only among the orders it says can be returned, and when it says none can, tell them that with its reasons instead of asking which order. "

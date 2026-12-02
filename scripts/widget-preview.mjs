@@ -44,6 +44,38 @@ function cannedReply(message) {
       cards: PRODUCTS.map(card),
     };
   }
+  if (/return (an|my|the) order|send .* back/i.test(message)) {
+    return {
+      reply: "Here is what can be returned from order **#1010**. Fill in the form below.",
+      cards: [],
+      actions: [
+        {
+          type: "order_action",
+          kind: "return",
+          order: "#1010",
+          token: "preview-token-preview-token-preview",
+          title: "Return items from order #1010",
+          lines: [],
+          note: "The store reviews your request and replies by email. It is a request, not an approval.",
+          confirmLabel: "Request return",
+          items: [
+            { id: "501", title: PRODUCTS[0].title, quantity: 2 },
+            { id: "502", title: PRODUCTS[2].title, quantity: 1 },
+            { id: "503", title: PRODUCTS[1].title, quantity: 3 },
+          ],
+          reasons: [
+            { value: "changed_my_mind", label: "Changed my mind" },
+            { value: "not_as_described", label: "Not as described" },
+            { value: "wrong_item", label: "Wrong item" },
+            { value: "damaged_or_defective", label: "Damaged or defective" },
+            { value: "too_small", label: "Too small" },
+            { value: "too_big", label: "Too big" },
+            { value: "other", label: "Other" },
+          ],
+        },
+      ],
+    };
+  }
   if (/return|refund|policy/i.test(message)) {
     return {
       reply: "You can return unused items within **30 days** of delivery for a full refund. Return shipping is free for orders over $50. The full details are in our [refund policy](/policies/refund-policy).",
@@ -163,7 +195,7 @@ function page(url) {
   <div class="grid">
     ${PRODUCTS.map((product) => `<div class="tile"><img src="/img/${product.handle}.svg" alt=""><div>${product.title}<br>$${Number(product.price).toFixed(2)}</div></div>`).join("")}
   </div>
-  <p class="note">Preview only. Try: "What are your best sellers?", "What's your return policy?", "Add the mug to my cart", "I want to order two mugs and a blanket", "Checkout", or "error" to see the failure state.</p>
+  <p class="note">Preview only. Try: "What are your best sellers?", "What's your return policy?", "Add the mug to my cart", "I want to order two mugs and a blanket", "Checkout", "I want to return an order", or "error" to see the failure state.</p>
 </main>
 
 <div
@@ -246,6 +278,19 @@ const server = createServer(async (request, response) => {
         return send(200, "application/json", JSON.stringify({
           ok: true,
           countries: [{ code: "CA", name: "Canada" }, { code: "US", name: "United States" }],
+        }));
+      }
+      let raw = "";
+      for await (const chunk of request) raw += chunk;
+      const asked = JSON.parse(raw || "{}");
+      if (asked.step === "return") {
+        const names = { 501: PRODUCTS[0].title, 502: PRODUCTS[2].title, 503: PRODUCTS[1].title };
+        const what = (asked.items || []).map((item) => `${item.quantity} × ${names[item.id]}`).join(", ");
+        return send(200, "application/json", JSON.stringify({
+          ok: true,
+          step: "return",
+          order: { name: "#1010" },
+          message: `Your return request for order #1010 has been sent: ${what}. It is a request, not an approval: the store will reply by email with its decision and the return instructions.`,
         }));
       }
       // The preview has no checkout to open and no orders to change.

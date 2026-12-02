@@ -51,6 +51,7 @@ import {
   liftChoices,
 } from "./choices";
 import { toolsFor, type ToolContext, type ToolDefinition } from "./tools/registry";
+import { RETURN_FORM } from "./returns.server";
 import { checkReturnable, RETURN_REASON_LABELS } from "./tools/shopper";
 import type {
   Audience,
@@ -461,6 +462,10 @@ export async function handleChatTurn(
     assistantName: settings.assistantName,
     abilities: {
       returns: tools.some((tool) => tool.name === "request_return"),
+      // Only a widget that can draw the return form is given it: an older
+      // one still tells the assistant what to return, in words.
+      returnForm:
+        Boolean(context.grantOrderAction) && Boolean(context.clientSupports?.includes(RETURN_FORM)),
       cancelOrder: tools.some((tool) => tool.name === "cancel_order"),
       changeAddress: tools.some((tool) => tool.name === "change_delivery_address"),
       changeItems: tools.some((tool) => tool.name === "change_order_items"),

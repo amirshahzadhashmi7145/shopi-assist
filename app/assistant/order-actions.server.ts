@@ -39,6 +39,14 @@ import {
   type UserError,
 } from "./orders.server";
 import { clientKey, rateLimiter as defaultRateLimiter, type RateLimiter } from "./rate-limit";
+import {
+  loadReturnableItems,
+  RETURN_REASON_KINDS,
+  RETURN_REASON_NAMES,
+  returnItemKey,
+  sendReturnRequest,
+  type ReturnableItem,
+} from "./returns.server";
 import { getSettings, type AssistantSettings } from "./settings.server";
 import { appendExchange } from "./store.server";
 import type { GraphqlFn, Money } from "./types";
@@ -297,6 +305,7 @@ export const ORDER_ACTION_STEPS: readonly OrderActionKind[] = [
   "cancel_request",
   "address",
   "edit",
+  "return",
 ];
 
 const HOUR_MS = 3_600_000;
@@ -306,6 +315,7 @@ const SETTING: Record<OrderActionKind, keyof AssistantSettings> = {
   cancel_request: "allowOrderCancel",
   address: "allowAddressChange",
   edit: "allowOrderEdit",
+  return: "allowReturns",
 };
 
 const GONE = "This has expired. Please ask the assistant again.";
@@ -483,7 +493,93 @@ const PRESSED: Record<OrderActionKind, string> = {
   cancel_request: "(I confirmed the cancellation request with the button.)",
   address: "(I entered a new delivery address in the form.)",
   edit: "(I confirmed the change to my order with the button.)",
+  return: "(I sent a return request with the form.)",
 };
+
+/** What the return form sends: which items, how many of each, and why. */
+const returnSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        id: z.string().regex(/^\d{1,20}$/),
+        quantity: z.number().int().min(1).max(99),
+      }),
+    )
+    .min(1)
+    .max(30),
+  reason: z.enum(RETURN_REASON_KINDS),
+  note: z.string().trim().max(300).optional(),
+});
+
+/**
+ * Sends the store the return request the shopper made in the form: the
+ * items they ticked, how many of each, and their reason.
+ *
+ * What can be returned is read from Shopify again here. The form's own list
+ * is only what was true when it was drawn, and what comes back from a
+ * browser is never taken as it is: an item not on the order's returnable
+ * list, twice in the request, or in a greater quantity than can be returned
+ * refuses the whole request, so nothing is sent that the shopper did not see.
+ */
+async function requestReturn(
+  admin: GraphqlFn,
+  grant: OrderActionGrant,
+  body: Record<string, unknown>,
+  deps: { rateLimiter: RateLimiter; now: number },
+): Promise<string> {
+  const asked = returnSchema.safeParse(body);
+  if (!asked.success) {
+    // Not "invalid_request": that is an expired form, which a second press cannot mend.
+    throw new OrderError("invalid_order", 400, "Tick what you want to return and pick a reason.");
+  }
+  const { items, reason } = asked.data;
+  const words = asked.data.note?.replace(/\s+/g, " ").trim() ?? "";
+  if (reason === "other" && words.length < 3) {
+    throw new OrderError("invalid_order", 400, "Tell us the reason in a few words.");
+  }
+
+  const returnable = await loadReturnableItems(admin, grant.orderId);
+  const lines: Array<{ item: ReturnableItem; quantity: number }> = [];
+  for (const wanted of items) {
+    const item = returnable.find((candidate) => returnItemKey(candidate) === wanted.id);
+    if (!item || wanted.quantity > item.quantity || lines.some((line) => line.item === item)) {
+      throw new OrderError(
+        "unavailable",
+        409,
+        `What can be returned from order ${grant.orderName} has changed. Please ask the assistant again.`,
+      );
+    }
+    lines.push({ item, quantity: wanted.quantity });
+  }
+
+  const sent = await sendReturnRequest(
+    admin,
+    {
+      shop: grant.shop,
+      orderId: grant.orderId,
+      lines,
+      reasonKind: reason,
+      note: words ? `${RETURN_REASON_NAMES[reason]}: ${words}` : RETURN_REASON_NAMES[reason],
+    },
+    deps,
+  );
+  if (!sent.ok) {
+    throw sent.why === "too_many"
+      ? new OrderError(
+          "unavailable",
+          409,
+          "Several return requests were already sent for this order today. Please contact the store for anything more.",
+        )
+      : new OrderError(
+          "order_failed",
+          502,
+          "The store's system did not accept the return request. Nothing was sent. Please contact the store.",
+        );
+  }
+
+  const what = lines.map((line) => `${line.quantity} × ${line.item.title}`).join(", ");
+  return `Your return request for order ${grant.orderName} has been sent: ${what}. It is a request, not an approval: the store will reply by email with its decision and the return instructions.`;
+}
 
 const actionSchema = z.object({ token: z.string().min(20).max(8000) });
 
@@ -526,19 +622,31 @@ export async function handleOrderAction(
   }
 
   try {
-    // Read again now: the order may have started shipping since the card was shown.
-    const order = await loadActionOrder(input.admin, grant.orderId);
-    const blocked = blocker(order);
-    if (blocked) throw new OrderError("unavailable", 409, blockerMessage(order, blocked));
+    let message: string;
+    let orderName = grant.orderName;
+    if (grant.kind === "return") {
+      // A return is for an order that has shipped: the test for "too late to
+      // change" does not apply. What can be returned is read from Shopify now.
+      message = await requestReturn(input.admin, grant, input.body, {
+        rateLimiter: deps.rateLimiter,
+        now: now.getTime(),
+      });
+    } else {
+      // Read again now: the order may have started shipping since the card was shown.
+      const order = await loadActionOrder(input.admin, grant.orderId);
+      const blocked = blocker(order);
+      if (blocked) throw new OrderError("unavailable", 409, blockerMessage(order, blocked));
+      orderName = order.name;
 
-    const message =
-      grant.kind === "cancel"
-        ? await cancelOrder(input.admin, order, grant)
-        : grant.kind === "cancel_request"
-          ? await requestCancellation(input.admin, order, grant, now)
-          : grant.kind === "address"
-            ? await changeAddress(input.admin, order, grant, input.body, orderFormOptions(settings))
-            : await editItems(input.admin, order, grant);
+      message =
+        grant.kind === "cancel"
+          ? await cancelOrder(input.admin, order, grant)
+          : grant.kind === "cancel_request"
+            ? await requestCancellation(input.admin, order, grant, now)
+            : grant.kind === "address"
+              ? await changeAddress(input.admin, order, grant, input.body, orderFormOptions(settings))
+              : await editItems(input.admin, order, grant);
+    }
 
     console.info(`[shopi-assist] order action done shop=${input.shop} kind=${grant.kind}`);
     if (grant.conversationId) {
@@ -552,7 +660,7 @@ export async function handleOrderAction(
         { now },
       ).catch(() => undefined);
     }
-    return { ok: true, step: grant.kind, order: { name: order.name }, message };
+    return { ok: true, step: grant.kind, order: { name: orderName }, message };
   } catch (error) {
     if (error instanceof OrderError) throw error;
     console.error(

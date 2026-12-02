@@ -1376,6 +1376,118 @@ describe("request_return", () => {
     expect(admin.calls).toHaveLength(0);
   });
 
+  describe("for a widget that draws the return form", () => {
+    const granted: Array<Record<string, unknown>> = [];
+    const withForm = (admin: ReturnType<typeof fakeGraphql>, supports: string[] = ["choices", "return_form"]) => {
+      granted.length = 0;
+      return {
+        ...returnsOn(admin),
+        clientSupports: supports,
+        grantOrderAction: (given: Record<string, unknown>) => {
+          granted.push(given);
+          return `signed-grant-${granted.length}`;
+        },
+      };
+    };
+    const two = () =>
+      returnable(
+        ["gid://shopify/FulfillmentLineItem/501", "Trail Mug", 2],
+        ["gid://shopify/FulfillmentLineItem/502", "Camp Blanket", 1],
+      );
+
+    it("shows the form and sends nothing, whatever the assistant passes in", async () => {
+      const admin = fakeGraphql({ orders: { nodes: [order] } }, two());
+      // A reason, an item and "everything": what a model once sent on its own.
+      const result = await run(
+        "request_return",
+        { ...proof, reasonKind: "too_small", itemTitle: "mug", quantity: 1, allItems: true },
+        withForm(admin),
+      );
+
+      expect(result.json.status).toBe("form_shown");
+      expect(result.json.note).toMatch(/Nothing has been sent, and you send nothing yourself\./);
+      expect(result.json.note).toMatch(/Do not list the items, do not ask which items or why/);
+      // The model is not handed the items to recite: the form shows them.
+      expect(result.content).not.toMatch(/Trail Mug|Camp Blanket/);
+      expect(result.json.itemsOnTheForm).toBe(2);
+
+      // The order is read and what can be returned is read. No reasons are
+      // looked up and no request is made.
+      expect(admin.calls).toHaveLength(2);
+      for (const call of admin.calls) expect(call.query).not.toMatch(/mutation/);
+
+      expect(granted).toEqual([{ orderId: "gid://shopify/Order/9001", orderName: "#1001", kind: "return" }]);
+      expect(result.actions).toEqual([
+        {
+          type: "order_action",
+          kind: "return",
+          order: "#1001",
+          token: "signed-grant-1",
+          title: "Return items from order #1001",
+          lines: [],
+          note: "The store reviews your request and replies by email. It is a request, not an approval.",
+          confirmLabel: "Request return",
+          // Everything that can go back, each with how many at most.
+          items: [
+            { id: "501", title: "Trail Mug", quantity: 2 },
+            { id: "502", title: "Camp Blanket", quantity: 1 },
+          ],
+          reasons: [
+            { value: "changed_my_mind", label: "Changed my mind" },
+            { value: "not_as_described", label: "Not as described" },
+            { value: "wrong_item", label: "Wrong item" },
+            { value: "damaged_or_defective", label: "Damaged or defective" },
+            { value: "too_small", label: "Too small" },
+            { value: "too_big", label: "Too big" },
+            { value: "other", label: "Other" },
+          ],
+        },
+      ]);
+    });
+
+    it("still asks for proof first, and still says why nothing can be returned", async () => {
+      const unproved = await run(
+        "request_return",
+        { orderNumber: "1001" },
+        withForm(fakeGraphql({ orders: { nodes: [order] } }, two())),
+      );
+      expect(unproved.json.error).toMatch(/email address or the phone number/);
+      expect(unproved.actions ?? []).toEqual([]);
+      expect(granted).toEqual([]);
+
+      const nothing = await run(
+        "request_return",
+        proof,
+        withForm(fakeGraphql({ orders: { nodes: [order] } }, returnable(), { order: null, returnableFulfillments: { nodes: [] } })),
+      );
+      expect(nothing.json.error).toMatch(/cannot be returned right now because/);
+      expect(nothing.actions ?? []).toEqual([]);
+    });
+
+    it("keeps to words for a widget that cannot draw the form, or a server that cannot sign one", async () => {
+      // An older widget: what can be returned is said, for the shopper to answer in the chat.
+      const older = await run(
+        "request_return",
+        { orderNumber: "1001", email: "buyer@example.com" },
+        withForm(fakeGraphql({ orders: { nodes: [order] } }, two()), ["choices"]),
+      );
+      expect(older.json.status).toBe("need_reason");
+      expect(older.json.returnableItems).toEqual([
+        { title: "Trail Mug", quantity: 2 },
+        { title: "Camp Blanket", quantity: 1 },
+      ]);
+      expect(older.actions ?? []).toEqual([]);
+
+      const unsigned = {
+        ...withForm(fakeGraphql({ orders: { nodes: [order] } }, two())),
+        grantOrderAction: undefined,
+      };
+      expect((await run("request_return", { orderNumber: "1001", email: "buyer@example.com" }, unsigned)).json.status).toBe(
+        "need_reason",
+      );
+    });
+  });
+
   it("sends a return request for a single-item order", async () => {
     const admin = fakeGraphql(
       { orders: { nodes: [order] } },
