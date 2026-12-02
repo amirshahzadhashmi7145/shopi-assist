@@ -992,7 +992,7 @@ describe("the tools that start a change", () => {
       { orderNumber: "1005", items: [{ variantId: "101", quantity: 1 }] },
       context(paid),
     );
-    expect(paidChange.json.error).toMatch(/has been paid, so its items cannot be changed/);
+    expect(paidChange.json.error).toMatch(/has already been paid for, and in the chat only an order that has not been paid for yet can have its items changed\. That is the whole reason: it has nothing to do with shipping/);
     expect(granted).toEqual([]);
   });
 });

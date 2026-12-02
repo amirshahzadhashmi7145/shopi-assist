@@ -1407,11 +1407,6 @@ describe("request_return", () => {
       expect(result.json.status).toBe("form_shown");
       expect(result.json.note).toMatch(/Nothing has been sent, and you send nothing yourself\./);
       expect(result.json.note).toMatch(/do not list the items, do not ask which items or why/);
-      // Asked of Shopify in this turn: the reply may speak of this return.
-      const asked = withForm(fakeGraphql({ orders: { nodes: [order] } }, two()));
-      expect(asked.turn.returnsAsked).toBeUndefined();
-      await run("request_return", proof, asked);
-      expect(asked.turn.returnsAsked).toBe(true);
       // The model is not handed the items to recite: the form shows them.
       expect(result.content).not.toMatch(/Trail Mug|Camp Blanket/);
       expect(result.json.itemsOnTheForm).toBe(2);
@@ -1448,6 +1443,17 @@ describe("request_return", () => {
           ],
         },
       ]);
+    });
+
+    it("notes which order it was asked about, so a reply may speak of returning that order and no other", async () => {
+      const asked = withForm(fakeGraphql({ orders: { nodes: [order] } }, two()));
+      expect(asked.turn.returnsAskedFor).toBeUndefined();
+      await run("request_return", { ...proof, orderNumber: "#1001" }, asked);
+      expect(asked.turn.returnsAskedFor).toEqual(["1001"]);
+      // Asked about even when the answer is that proof is missing or no order matches.
+      const unproved = withForm(fakeGraphql({ orders: { nodes: [order] } }, two()));
+      await run("request_return", { orderNumber: "4242" }, unproved);
+      expect(unproved.turn.returnsAskedFor).toEqual(["4242"]);
     });
 
     it("still asks for proof first, and still says why nothing can be returned", async () => {

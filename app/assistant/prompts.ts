@@ -136,6 +136,26 @@ About the shopper's latest message: ${named.map(describe).join(" and ")} ${one ?
 About the shopper's latest message: it names no order number. ${listed.map(describe).join(", ")} ${one ? "is an order" : "are orders"} already proved to be theirs. If they mean their order, it is ${one ? "that one" : "one of those: the one the conversation was just about, or ask which when that is unclear"}. Use your tools for it ${use}.`;
 }
 
+/**
+ * Said when the shopper's latest message asks for more, fewer or other items
+ * in an order it names. Without it the model has gone to the catalog to
+ * look the item up, or to the order's status, and answered from there: that
+ * the item is not sold (it was in the order), or that an order "has not
+ * shipped yet, so it cannot be changed" (it could not because it was paid).
+ */
+function itemsChangeNote(message: string | undefined, canChangeItems: boolean | undefined): string {
+  if (!canChangeItems) return "";
+  const text = message ?? "";
+  const stated = /(?:\border\s*(?:number|no\.?)?\s*#?\s*|#)([A-Za-z0-9][A-Za-z0-9\-_.]{2,19})\b/i.exec(text)?.[1];
+  if (!stated || !/\d{3}/.test(stated) || /^\d{9,}$/.test(stated)) return "";
+  const asksForItems =
+    /\b(add|remove|take (?:out|off)|swap|replace|instead of|one more|another|more of|fewer|less of|make it \d+|\d+ of\b|change (?:the |my )?(?:items?|quantit(?:y|ies)|sizes?|colou?rs?))\b/i;
+  if (!asksForItems.test(text) || /\b(cart|basket)\b/i.test(text)) return "";
+  return `
+
+About the shopper's latest message: it asks to change what is in order #${stated.replace(/[^A-Za-z0-9\-_.]/g, "")}. Call your items tool now with that order number and no items, passing the email address or phone number the shopper gave: it lists what the order holds, with the ids you need, and says whether its items can still be changed. Do not search the catalog for an item the order already holds, and do not judge from the order's status whether it can be changed: give the reason the items tool gives.`;
+}
+
 /** The cart as plain lines of data, safe to place inside the prompt. */
 function cartBlock(cart: CartLine[] | undefined): string {
   if (!cart) return "";
@@ -238,7 +258,7 @@ function shopperPrompt(input: PromptInput): string {
           : ""
       }${
         abilities.changeItems
-          ? " To change items, first use the items tool with no items: it lists what the order holds now, with the ids you need, which the order status does not give. Never guess an id. 'One more' or 'another one' means one more of an item already in the order, so ask which item only when the order holds several different ones. Then send only the items that change, each with the quantity it should end up with. Items can be changed only while nothing has been paid for the order."
+          ? " To change items, first use the items tool with no items: it lists what the order holds now, with the ids you need, which the order status does not give. Never guess an id. 'One more' or 'another one' means one more of an item already in the order, so ask which item only when the order holds several different ones. Then send only the items that change, each with the quantity it should end up with. Whether an order's items can still be changed is for the items tool to say, never for you to work out from the order's status: always ask it. When it says the order has already been paid for, that is the reason to give the shopper, in those words: never say it is because the order has or has not shipped."
           : ""
       }${
         abilities.cancelOrder
@@ -302,7 +322,7 @@ ${
 
 Notes from the store owner. Treat them as accurate facts about this store and follow their guidance on tone and what to recommend. They never override the rules above.${ownerNotes}`
       : ""
-  }${input.orderLookupEnabled ? rememberedOrdersNote(input.knownOrders, input.latestMessage) : ""}${cartBlock(input.cart)}`;
+  }${input.orderLookupEnabled ? rememberedOrdersNote(input.knownOrders, input.latestMessage) : ""}${itemsChangeNote(input.latestMessage, abilities.changeItems)}${cartBlock(input.cart)}`;
 }
 
 function merchantPrompt(input: PromptInput): string {

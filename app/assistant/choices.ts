@@ -277,6 +277,20 @@ export function speaksOfReturningAnOrder(reply: string): boolean {
 const NAMES_AN_ORDER = /(?:#|\border\s*(?:number|no\.?)?\s*#?\s*)\d{3,}/i;
 
 /**
+ * The order numbers a reply names, without the "#", lower case: "#1015",
+ * "order 1015" and "order number #1015" all give "1015".
+ */
+export function ordersNamed(reply: string): string[] {
+  const found = new Set<string>();
+  const pattern = /(?:#|\border\s*(?:number|no\.?)?\s*#?\s*)([A-Za-z0-9][A-Za-z0-9\-_]{2,19})/gi;
+  for (const match of reply.matchAll(pattern)) {
+    const name = match[1].replace(/[-_]+$/, "");
+    if (/\d{3}/.test(name)) found.add(name.toLowerCase());
+  }
+  return [...found];
+}
+
+/**
  * True when the reply says whether a particular order can be returned: it
  * names an order and says that it, or something on it, can or cannot go
  * back ("Order #1008 cannot be returned right now because it has already
@@ -286,13 +300,19 @@ const NAMES_AN_ORDER = /(?:#|\border\s*(?:number|no\.?)?\s*#?\s*)\d{3,}/i;
  * and without checking that the order was the shopper's.
  *
  * An offer made in passing is not such a claim ("If you would like to
- * return something from it, tell me").
+ * return something from it, tell me"), and nor is saying that a return can
+ * be asked for later ("it has shipped, so it cannot be cancelled; once it
+ * arrives you can ask for a return"): held to the rule, that answer to a
+ * shopper cancelling an order was replaced by one about returns.
  */
 export function saysWhetherOrderReturns(reply: string): boolean {
   if (!NAMES_AN_ORDER.test(reply)) return false;
   return (
-    /\b(can(?:not|'t| not)?|could(?: not|n't)?|(?:un)?able to|(?:in)?eligible|eligibility)\b[^.?!\n]{0,80}\breturn/i.test(
-      reply,
-    ) || /\breturn(?:ed|able|s)?\b[^.?!\n]{0,60}\b(not possible|in progress|already)\b/i.test(reply)
+    // "can be returned", "cannot be returned", "you can return", "can't return anything"
+    /\b(?:can(?:not|'t| not)?|could(?: not|n't)?|(?:un)?able to)\s+(?:be\s+)?return(?:ed)?\b/i.test(reply) ||
+    // "not eligible for a return", "no items eligible for return"
+    /\b(?:in)?eligible\b[^.?!\n]{0,30}\breturn|\breturn eligibility\b/i.test(reply) ||
+    // "a return for it is already in progress", "a return is not possible"
+    /\breturn\b[^.?!\n]{0,40}\b(?:not possible|in progress)\b/i.test(reply)
   );
 }

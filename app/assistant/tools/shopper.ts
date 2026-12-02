@@ -1110,6 +1110,11 @@ const clearCart = defineTool({
   },
 });
 
+/** Notes that a return tool was asked about this order in this turn. */
+function askedAboutReturn(context: ToolContext, orderName: string): void {
+  (context.turn.returnsAskedFor ??= []).push(orderName.trim().replace(/^#/, "").toLowerCase());
+}
+
 /** How many of the shopper's most recent orders are checked for a return. */
 const MAX_RETURN_CHECKS = 6;
 
@@ -1188,8 +1193,8 @@ const listReturnableOrders = defineTool({
   isAvailable: (context) =>
     Boolean(context.admin) && context.settings.allowReturns && Boolean(context.knownOrders?.length),
   async run(_input, context) {
-    context.turn.returnsAsked = true;
     const checks = await checkReturnable(context.admin!, context.knownOrders ?? []);
+    for (const check of checks) askedAboutReturn(context, check.name);
     const returnable = checks.filter((check) => check.items.length > 0);
     context.turn.returnableOrders = returnable.map((check) => check.name);
     return {
@@ -1637,7 +1642,7 @@ const getOrderStatus = defineTool({
         { id: order.id, name: order.name, source: "verified" },
       ]);
       if (check) {
-        context.turn.returnsAsked = true;
+        askedAboutReturn(context, order.name);
         returns = check.items.length
           ? {
               canBeReturnedNow: check.items,
@@ -1737,7 +1742,7 @@ const requestReturn = defineTool({
   ) {
     // Asked, whatever the answer turns out to be: that proof is still
     // needed is an answer about this return too.
-    context.turn.returnsAsked = true;
+    askedAboutReturn(context, orderNumber);
     const order = await findVerifiedOrder(context, orderNumber, email, phone);
 
     const items = await loadReturnableItems(context.admin!, order.id);

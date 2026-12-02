@@ -577,6 +577,34 @@ describe("system prompts", () => {
     expect(off).toMatch(/- Returns: you cannot start a return\./);
   });
 
+  it("points at the items tool when the latest message asks to change what is in an order", () => {
+    const withItems = (latestMessage: string, changeItems = true) =>
+      buildSystemPrompt({ ...input, audience: "shopper", abilities: { returns: true, changeItems }, latestMessage });
+    for (const message of [
+      "add one more Compare at Price Snowboard to order 1035, email buyer@example.com",
+      "make it 2 of the Compare at Price Snowboard on order 1036",
+      "please remove the blanket from order #1005",
+      "can you change the quantity on order 1005 to 3?",
+    ]) {
+      const prompt = withItems(message);
+      expect(prompt, message).toMatch(/About the shopper's latest message: it asks to change what is in order #10\d\d\. Call your items tool now with that order number and no items/);
+      expect(prompt).toMatch(/Do not search the catalog for an item the order already holds, and do not judge from the order's status/);
+    }
+    for (const message of [
+      // No order named, the cart, another kind of request, or a phone number.
+      "add one more mug",
+      "add the mug to my cart, order 1005 was great",
+      "where is order 1005",
+      "cancel order 1005",
+      "i want to return order 1005",
+      "my number is 03198754964, add one more",
+    ]) {
+      expect(withItems(message), message).not.toMatch(/it asks to change what is in order/);
+    }
+    // Nothing is said for a store that does not let items be changed.
+    expect(withItems("add one more mug to order 1005", false)).not.toMatch(/it asks to change what is in order/);
+  });
+
   it("explains order changes only as far as the store allows them", () => {
     const base = { returns: true };
 

@@ -107,11 +107,13 @@ export interface ToolContext {
      */
     returnableOrders?: string[];
     /**
-     * True once a tool has asked Shopify, in this turn, what can be returned
-     * from one of the shopper's orders. A reply may speak of returning an
-     * order only then: see speaksOfReturningAnOrder.
+     * The orders a return tool was asked about in this turn, by number
+     * without the "#", lower case. A reply may say whether an order can be
+     * returned only for these: see ordersNamed. An order is listed as soon
+     * as the tool is asked about it, whatever the answer: that proof is
+     * still needed, or that no such order was found, is an answer too.
      */
-    returnsAsked?: boolean;
+    returnsAskedFor?: string[];
     /**
      * Every tracking number and tracking link a tool gave the model in this
      * turn. A reply may state no other: see statesUnknownTracking.

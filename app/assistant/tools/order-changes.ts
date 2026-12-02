@@ -60,7 +60,13 @@ const available = (context: ToolContext, enabled: boolean | undefined) =>
   Boolean(context.admin) && Boolean(context.grantOrderAction) && Boolean(enabled);
 
 const CONFIRM_NOTE =
-  "A card with a confirm button is now shown in the chat. Nothing has been changed yet: it happens only if the shopper presses the button. Tell them to press it, and do not say it is done.";
+  "A card with a confirm button is now shown in the chat. Nothing has been changed yet: it happens only if the shopper presses the button. Tell them to check the card and press its button. Never write that you have updated, changed or cancelled the order, or that it is done: say that the change is ready to confirm.";
+
+/** Why a paid order's items stay as they are, said so that it is not mistaken for anything else. */
+const paidOrderNote = (order: ActionOrder, canCancel: boolean | undefined) =>
+  `Order ${order.name} has already been paid for, and in the chat only an order that has not been paid for yet can have its items changed. That is the whole reason: it has nothing to do with shipping. Tell the shopper exactly that. To change it they can contact the store${
+    canCancel ? ", or ask you to cancel it, which for a paid order sends the store a cancellation request" : ""
+  }.`;
 
 const cancelOrder = defineTool({
   name: "cancel_order",
@@ -206,14 +212,12 @@ const changeOrderItems = defineTool({
           canChange: order.nothingPaid,
           note: order.nothingPaid
             ? "These are the order's items now. If the shopper has already said what to change (for example 'one more' of an item listed here), call again now with that item and the quantity it should end up with; otherwise ask them. Send only the items that change. Never show the variantIds."
-            : "This order has been paid, so its items cannot be changed in the chat. Tell the shopper and suggest contacting the store.",
+            : paidOrderNote(order, context.settings.allowOrderCancel),
         },
       };
     }
     if (!order.nothingPaid) {
-      throw new ToolError(
-        `Order ${order.name} has been paid, so its items cannot be changed in the chat. Tell the shopper and suggest contacting the store.`,
-      );
+      throw new ToolError(paidOrderNote(order, context.settings.allowOrderCancel));
     }
 
     // The same variant listed twice: the last word wins.

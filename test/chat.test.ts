@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import {
   ChatError,
+  RETURN_NOT_CHECKED,
   TRACKING_NOT_CONFIRMED,
   handleChatTurn,
   maskForStorage,
@@ -332,8 +333,8 @@ describe("handleChatTurn", () => {
       expect(result.reply).toMatch(/cannot be returned right now because a return request for it is already waiting/);
       const prompts = provider.requests.map((request) => request.messages[0].content as string);
       expect(prompts[0]).not.toMatch(/Correction:/);
-      expect(prompts[2]).toMatch(/Correction: your draft reply spoke about returning an order, but you did not ask your return tools/);
-      expect(prompts[2]).toMatch(/call the return tool with that order number, and with the email address or phone number they gave earlier/);
+      expect(prompts[2]).toMatch(/Correction: your draft reply spoke about returning order #1011, but you did not ask your return tool about that order/);
+      expect(prompts[2]).toMatch(/call the return tool with that order number, and with the email address or phone number the shopper gave earlier/);
       // The guess is not kept: it cannot be read back later as something said.
       const transcript = await getConversationTranscript(db, SHOP_A, result.conversationId);
       expect(transcript!.messages.map((message) => message.content).join(" ")).not.toContain("cannot confirm whether");
@@ -362,8 +363,7 @@ describe("handleChatTurn", () => {
       expect(again.reply).toMatch(/already waiting for the store's answer/);
       expect(again.reply).not.toContain("You can return order #1010");
       const corrected = provider.requests[1].messages[0].content as string;
-      // The chat knows orders, so the tool that checks them is named.
-      expect(corrected).toMatch(/call list_returnable_orders and offer only the orders it says can be returned/);
+      expect(corrected).toMatch(/Correction: your draft reply spoke about returning order #1010, but you did not ask your return tool about that order/);
     });
 
     it("is not sent when the shopper's message never says return: 'and for order 1008'", async () => {
@@ -388,11 +388,67 @@ describe("handleChatTurn", () => {
       expect(result.reply).toMatch(/couldn't match order #1008 with that phone number/);
       expect(result.reply).not.toContain("already been delivered");
       expect(provider.requests[2].messages[0].content as string).toMatch(
-        /Correction: your draft reply spoke about returning an order, but you did not ask your return tools/,
+        /Correction: your draft reply spoke about returning order #1008, but you did not ask your return tool about that order/,
       );
       // The return tool refused the phone number: nothing about the order was given out.
       const refused = provider.requests[3].messages.at(-1)!.content as string;
       expect(refused).toMatch(/No order matches that order number with that email or phone number/);
+    });
+
+    it("is not sent when another order was checked instead: someone else's order is not answered from this shopper's", async () => {
+      await saveSettings(SHOP_A, { orderLookupEnabled: true, allowReturns: true }, db);
+      const first = await turn(
+        { message: "1014 buyer@example.com", admin: adminFor("#1014") },
+        { provider: scriptedProvider([callTool("get_order_status", { orderNumber: "1014", email: "buyer@example.com" }), text("Order #1014 was delivered.")]) },
+      );
+
+      // What a shopper was really told about another customer's order: the
+      // model checked the order this chat knows, and answered for both.
+      const mixedUp =
+        "You cannot return anything from order #1015 right now, as there are no items eligible for return. Additionally, order #1014 has a pending return request.";
+      const provider = scriptedProvider([
+        { ...callTool("list_returnable_orders", {}), usage },
+        { ...text(mixedUp), usage },
+        { ...callTool("request_return", { orderNumber: "1015", email: "buyer@example.com" }), usage },
+        { ...text("I couldn't find order #1015 with that email address. Could you give me the email address or phone number used on that order?"), usage },
+      ]);
+      // The store's system has no order 1015 with this shopper's email.
+      const admin = fakeGraphql(
+        { order: { name: "#1014", cancelledAt: null, returnStatus: "RETURN_REQUESTED", fulfillments: [{ id: "f1" }] }, returnableFulfillments: { nodes: [] } },
+        { orders: { nodes: [{ ...shipped("#1015"), email: "someone-else@example.com" }] } },
+      );
+      const result = await turn(
+        { message: "and for order 1015", conversationId: first.conversationId, admin },
+        { provider },
+      );
+
+      expect(result.reply).toMatch(/couldn't find order #1015 with that email address/);
+      expect(result.reply).not.toContain("no items eligible");
+      const corrected = provider.requests[2].messages[0].content as string;
+      // Told which order it did not ask about.
+      expect(corrected).toMatch(/Correction: your draft reply spoke about returning order #1015, but you did not ask your return tool about that order/);
+      expect(corrected).not.toMatch(/returning order #1014/);
+    });
+
+    it("leaves alone a shopper who is cancelling: being told a return can be asked for later is not a claim", async () => {
+      await saveSettings(SHOP_A, { orderLookupEnabled: true, allowReturns: true, allowOrderCancel: true }, db);
+      const told =
+        "Order #1020 has already shipped, so it can no longer be cancelled. Once it arrives, you can ask for a return, which I can help with.";
+      const provider = scriptedProvider([text(told)]);
+      const result = await turn({ message: "cancel order 1020", admin: adminFor("#1020") }, { provider });
+      expect(result.reply).toBe(told);
+      expect(provider.requests).toHaveLength(1);
+    });
+
+    it("is replaced by a plain sentence when the model says it a second time without checking", async () => {
+      await saveSettings(SHOP_A, { orderLookupEnabled: true, allowReturns: true }, db);
+      const provider = scriptedProvider([{ ...text("Order #1015 cannot be returned because it was delivered too long ago."), usage }]);
+      const result = await turn({ message: "can i return order 1015", admin: adminFor("#1015") }, { provider });
+
+      expect(provider.requests).toHaveLength(2);
+      expect(result.reply).toBe(RETURN_NOT_CHECKED);
+      const transcript = await getConversationTranscript(db, SHOP_A, result.conversationId);
+      expect(transcript!.messages.at(-1)!.content).toBe(RETURN_NOT_CHECKED);
     });
 
     it("leaves alone an answer the return tools gave, a question for the order number, and the store's policy", async () => {

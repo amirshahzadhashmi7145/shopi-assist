@@ -7,6 +7,7 @@ import {
   liftChoices,
   asksAboutReturn,
   asksForProof,
+  ordersNamed,
   saysWhetherOrderReturns,
   speaksOfReturningAnOrder,
   statesUnknownTracking,
@@ -246,8 +247,28 @@ describe("a reply that says whether an order can be returned", () => {
       "You can return unused items within 30 days of delivery.",
       "Order #1008 was delivered on November 26, 2026.",
       "Please fill in the return form below.",
+      // What a shopper cancelling a shipped order is rightly told. Taken for a
+      // claim, it was replaced by a sentence about returns.
+      "Order #1020 has already shipped, so it can no longer be cancelled. Once it arrives, you can ask for a return, which I can help with.",
+      "Order #1020 is on its way and cannot be changed now. You can request a return after delivery.",
     ]) {
       expect(saysWhetherOrderReturns(reply), reply).toBe(false);
     }
+    expect(saysWhetherOrderReturns("You cannot return anything from order #1015 right now, as there are no items eligible for return.")).toBe(true);
+  });
+});
+
+describe("the orders a reply names", () => {
+  it("are read however the number is written", () => {
+    expect(
+      ordersNamed(
+        "You cannot return anything from order #1015 right now. Additionally, order 1014 has a pending return request, and Order number #1016 too.",
+      ),
+    ).toEqual(["1015", "1014", "1016"]);
+    expect(ordersNamed("Order #SH-1001 was delivered.")).toEqual(["sh-1001"]);
+    expect(ordersNamed("#1014, #1014 and order #1014.")).toEqual(["1014"]);
+    // Not order numbers: a price, a date, a phone number with no order beside it.
+    expect(ordersNamed("It costs $785.95 and was delivered on November 26, 2026. Call +12025550143.")).toEqual([]);
+    expect(ordersNamed("Please give me your order number.")).toEqual([]);
   });
 });
