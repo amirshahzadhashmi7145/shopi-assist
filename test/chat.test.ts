@@ -296,6 +296,108 @@ describe("handleChatTurn", () => {
     });
   });
 
+  describe("an answer about returning an order that did not come from the return tools", () => {
+    const usage = { inputTokens: 100, outputTokens: 10 };
+    const shipped = (name: string) => ({
+      id: `gid://shopify/Order/${name.slice(1)}`,
+      name,
+      email: "buyer@example.com",
+      processedAt: "2026-11-20T09:00:00Z",
+      cancelledAt: null,
+      displayFinancialStatus: "PAID",
+      displayFulfillmentStatus: "FULFILLED",
+      fulfillments: [{ status: "SUCCESS", displayStatus: "DELIVERED", deliveredAt: "2026-11-26T10:00:00Z", estimatedDeliveryAt: null, trackingInfo: [] }],
+    });
+    const adminFor = (name: string) =>
+      fakeGraphql({
+        shop: { name: "Shop A" },
+        orders: { nodes: [shipped(name)] },
+        order: { name, cancelledAt: null, returnStatus: "RETURN_REQUESTED", fulfillments: [{ id: "f1" }] },
+        returnableFulfillments: { nodes: [] },
+      });
+
+    it("is not sent when the answer came from the order's status: the model is told to ask the return tool", async () => {
+      await saveSettings(SHOP_A, { orderLookupEnabled: true, allowReturns: true }, db);
+      // What a shopper was really told: the status looked up by number alone, then a guess.
+      const guess =
+        "Order #1011 has been delivered, but I cannot confirm whether it can be returned without knowing the items in it.";
+      const provider = scriptedProvider([
+        { ...callTool("get_order_status", { orderNumber: "1011" }), usage },
+        { ...text(guess), usage },
+        { ...callTool("request_return", { orderNumber: "1011", email: "buyer@example.com" }), usage },
+        { ...text("Order #1011 cannot be returned right now because a return request for it is already waiting for the store's answer."), usage },
+      ]);
+      const result = await turn({ message: "can i return order 1011", admin: adminFor("#1011") }, { provider });
+
+      expect(result.reply).toMatch(/cannot be returned right now because a return request for it is already waiting/);
+      const prompts = provider.requests.map((request) => request.messages[0].content as string);
+      expect(prompts[0]).not.toMatch(/Correction:/);
+      expect(prompts[2]).toMatch(/Correction: your draft reply spoke about returning an order, but you did not ask your return tools/);
+      expect(prompts[2]).toMatch(/call the return tool with that order number, and with the email address or phone number they gave earlier/);
+      // The guess is not kept: it cannot be read back later as something said.
+      const transcript = await getConversationTranscript(db, SHOP_A, result.conversationId);
+      expect(transcript!.messages.map((message) => message.content).join(" ")).not.toContain("cannot confirm whether");
+    });
+
+    it("is not sent when the answer came from memory, for an order this chat already knows", async () => {
+      await saveSettings(SHOP_A, { orderLookupEnabled: true, allowReturns: true }, db);
+      // The order is proved first, so the chat knows it.
+      const first = await turn(
+        { message: "1010 buyer@example.com", admin: adminFor("#1010") },
+        { provider: scriptedProvider([callTool("get_order_status", { orderNumber: "1010", email: "buyer@example.com" }), text("Order #1010 was delivered.")]) },
+      );
+
+      // Then, from memory: an order to return and its item, with no tool asked.
+      const remembered = "You can return order #1010, which includes 1 × The Collection Snowboard: Liquid.";
+      const provider = scriptedProvider([
+        { ...text(remembered), usage },
+        { ...callTool("list_returnable_orders", {}), usage },
+        { ...text("Order #1010 cannot be returned: a return request for it is already waiting for the store's answer. Is it another order you mean?"), usage },
+      ]);
+      const again = await turn(
+        { message: "i want to return a order", conversationId: first.conversationId, admin: adminFor("#1010") },
+        { provider },
+      );
+
+      expect(again.reply).toMatch(/already waiting for the store's answer/);
+      expect(again.reply).not.toContain("You can return order #1010");
+      const corrected = provider.requests[1].messages[0].content as string;
+      // The chat knows orders, so the tool that checks them is named.
+      expect(corrected).toMatch(/call list_returnable_orders and offer only the orders it says can be returned/);
+    });
+
+    it("leaves alone an answer the return tools gave, a question for the order number, and the store's policy", async () => {
+      await saveSettings(SHOP_A, { orderLookupEnabled: true, allowReturns: true }, db);
+      const fromTool = scriptedProvider([
+        callTool("request_return", { orderNumber: "1011", email: "buyer@example.com" }),
+        text("Order #1011 cannot be returned right now because a return request for it is already waiting."),
+      ]);
+      await turn({ message: "can i return order 1011, buyer@example.com", admin: adminFor("#1011") }, { provider: fromTool });
+      expect(fromTool.requests).toHaveLength(2);
+
+      for (const reply of [
+        "Please provide your order number so I can help with the return.",
+        "You can return unused items within 30 days of delivery.",
+      ]) {
+        const provider = scriptedProvider([text(reply)]);
+        const result = await turn(
+          { message: "i want to return a order", visitorId: `visitor-${reply.length}`, admin: adminFor("#1011") },
+          { provider },
+        );
+        expect(result.reply).toBe(reply);
+        expect(provider.requests).toHaveLength(1);
+      }
+
+      // Not about a return at all: an order's status may mention one in passing.
+      const status = scriptedProvider([
+        callTool("get_order_status", { orderNumber: "1011" }),
+        text("Order #1011 was delivered. If you would like to return something from it, tell me."),
+      ]);
+      await turn({ message: "where is order 1011", visitorId: "visitor-status", admin: adminFor("#1011") }, { provider: status });
+      expect(status.requests).toHaveLength(2);
+    });
+  });
+
   it("answers again when the model asks a known shopper for an email or phone number", async () => {
     await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
     const admin = () =>

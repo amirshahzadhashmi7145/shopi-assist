@@ -1188,6 +1188,7 @@ const listReturnableOrders = defineTool({
   isAvailable: (context) =>
     Boolean(context.admin) && context.settings.allowReturns && Boolean(context.knownOrders?.length),
   async run(_input, context) {
+    context.turn.returnsAsked = true;
     const checks = await checkReturnable(context.admin!, context.knownOrders ?? []);
     const returnable = checks.filter((check) => check.items.length > 0);
     context.turn.returnableOrders = returnable.map((check) => check.name);
@@ -1636,6 +1637,7 @@ const getOrderStatus = defineTool({
         { id: order.id, name: order.name, source: "verified" },
       ]);
       if (check) {
+        context.turn.returnsAsked = true;
         returns = check.items.length
           ? {
               canBeReturnedNow: check.items,
@@ -1733,6 +1735,9 @@ const requestReturn = defineTool({
     { orderNumber, email, phone, reason, reasonKind, itemTitle, quantity, items: several, allItems },
     context,
   ) {
+    // Asked, whatever the answer turns out to be: that proof is still
+    // needed is an answer about this return too.
+    context.turn.returnsAsked = true;
     const order = await findVerifiedOrder(context, orderNumber, email, phone);
 
     const items = await loadReturnableItems(context.admin!, order.id);
@@ -1781,7 +1786,7 @@ const requestReturn = defineTool({
           order: order.name,
           aboutProof: order.proofNote,
           itemsOnTheForm: items.length,
-          note: "A return form is now shown in the chat under your reply. It lists everything on this order that can be returned: the shopper ticks the items, sets how many of each, picks a reason and presses Request return. Nothing has been sent, and you send nothing yourself. Tell them in one short sentence to fill in the form. Do not list the items, do not ask which items or why, and do not say that a return has been requested.",
+          note: "A return form is now shown in the chat under your reply. It lists everything on this order that can be returned: the shopper ticks the items, sets how many of each, picks a reason and presses Request return. Nothing has been sent, and you send nothing yourself. Tell them in one short sentence to fill in the form, for example 'Please fill in the return form below.' Do not explain the form, do not list the items, do not ask which items or why, and do not say that a return has been requested.",
         },
         actions: [
           {

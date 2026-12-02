@@ -245,7 +245,31 @@ export function statesUnknownTracking(
   return false;
 }
 
-/** True when the reply asks the shopper for an email address or a phone number. */
+/**
+ * True when the reply asks the shopper for an email address or a phone
+ * number: as a question, or as a request ("Please provide the email address
+ * or phone number used for this order").
+ */
 export function asksForProof(reply: string): boolean {
-  return reply.includes("?") && /\b(e-?mail|phone number)\b/i.test(reply);
+  if (!/\b(e-?mail|phone number)\b/i.test(reply)) return false;
+  return (
+    reply.includes("?") ||
+    /\b(provide|give me|share|send me|enter|i(?:'ll| will)? need|need (?:the|your|an|either))\b/i.test(reply)
+  );
+}
+
+/** True when the shopper's message is about sending something back. */
+export function asksAboutReturn(message: string): boolean {
+  return /\breturn(s|ed|ing)?\b|\bsend (it|them|this|that|something) back\b/i.test(message);
+}
+
+/**
+ * True when the reply speaks of returning a particular order: it names an
+ * order number and says something about a return. Whether an order, or
+ * anything on it, can be returned is known only from asking Shopify in that
+ * turn; a model has answered it from an order's status, and from what the
+ * chat said earlier about a return that had since been sent.
+ */
+export function speaksOfReturningAnOrder(reply: string): boolean {
+  return /\breturn/i.test(reply) && /(?:#|\border\s*(?:number|no\.?)?\s*#?\s*)\d{3,}/i.test(reply);
 }

@@ -43,7 +43,9 @@ import {
 } from "./store.server";
 import { allTools } from "./tools";
 import {
+  asksAboutReturn,
   asksForProof,
+  speaksOfReturningAnOrder,
   statesUnknownTracking,
   asksReturnReason,
   asksWhichOrder,
@@ -526,6 +528,29 @@ export async function handleChatTurn(
       const first = turn.usage;
       turn = await run(
         `\n\nCorrection: your draft reply asked the shopper for an email address or phone number. Do not ask for either. The orders named above are already known to be theirs${signedIn ? " because they are signed in" : ""}. Use your tool now with the order number of the order this conversation is about, and ask only for what the tool's answer says is missing.`,
+      );
+      turn.usage.inputTokens += first.inputTokens;
+      turn.usage.outputTokens += first.outputTokens;
+    }
+    // Whether an order can be returned is known only from asking Shopify in
+    // this turn. A model has said "you can return order #1010" from what the
+    // chat said earlier, after a request for the last of it had been sent,
+    // and has answered "can I return order #1011" from the order's status.
+    // Such a draft is not sent: the model is told to ask its return tools.
+    if (
+      input.audience === "shopper" &&
+      tools.some((tool) => tool.name === "request_return") &&
+      asksAboutReturn(message) &&
+      speaksOfReturningAnOrder(turn.reply) &&
+      !context.turn.returnsAsked
+    ) {
+      const first = turn.usage;
+      turn = await run(
+        `\n\nCorrection: your draft reply spoke about returning an order, but you did not ask your return tools in this reply. What can be returned is never known from an order's status, from earlier in this chat or from memory: a return may have been asked for since. Do it now. If the shopper named an order, call the return tool with that order number, and with the email address or phone number they gave earlier in this chat if they gave one. If they named none, ${
+          tools.some((tool) => tool.name === "list_returnable_orders")
+            ? "call list_returnable_orders and offer only the orders it says can be returned"
+            : "ask for the order number"
+        }. Then answer only from what the tool says.`,
       );
       turn.usage.inputTokens += first.inputTokens;
       turn.usage.outputTokens += first.outputTokens;

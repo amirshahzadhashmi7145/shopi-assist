@@ -560,6 +560,18 @@ describe("system prompts", () => {
     expect(words).toMatch(/offer these as choices with allowOther: Changed my mind/);
     expect(words).not.toMatch(/in a form that your return tool shows/);
 
+    // Proof given once is used again, not asked for again.
+    expect(form).toMatch(/passing the email address or phone number the shopper gave earlier in this chat if they gave one/);
+    // An order the chat has proved is never offered for a return from memory.
+    const known = [{ id: "gid://shopify/Order/1010", name: "#1010", source: "verified" as const }];
+    for (const abilities of [{ returns: true, returnForm: true }, { returns: true }]) {
+      const withOrders = buildSystemPrompt({ ...input, audience: "shopper", abilities, knownOrders: known });
+      expect(withOrders).toMatch(
+        /first check with list_returnable_orders: never offer or name an order to return from memory, because a return may have been asked for since/,
+      );
+      expect(buildSystemPrompt({ ...input, audience: "shopper", abilities })).not.toMatch(/This chat already knows orders/);
+    }
+
     // The form is nothing without returns.
     const off = buildSystemPrompt({ ...input, audience: "shopper", abilities: { returns: false, returnForm: true } });
     expect(off).toMatch(/- Returns: you cannot start a return\./);

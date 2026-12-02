@@ -1406,7 +1406,12 @@ describe("request_return", () => {
 
       expect(result.json.status).toBe("form_shown");
       expect(result.json.note).toMatch(/Nothing has been sent, and you send nothing yourself\./);
-      expect(result.json.note).toMatch(/Do not list the items, do not ask which items or why/);
+      expect(result.json.note).toMatch(/do not list the items, do not ask which items or why/);
+      // Asked of Shopify in this turn: the reply may speak of this return.
+      const asked = withForm(fakeGraphql({ orders: { nodes: [order] } }, two()));
+      expect(asked.turn.returnsAsked).toBeUndefined();
+      await run("request_return", proof, asked);
+      expect(asked.turn.returnsAsked).toBe(true);
       // The model is not handed the items to recite: the form shows them.
       expect(result.content).not.toMatch(/Trail Mug|Camp Blanket/);
       expect(result.json.itemsOnTheForm).toBe(2);

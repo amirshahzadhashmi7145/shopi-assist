@@ -5,6 +5,9 @@ import {
   asksWhichOrder,
   asksYesOrNo,
   liftChoices,
+  asksAboutReturn,
+  asksForProof,
+  speaksOfReturningAnOrder,
   statesUnknownTracking,
 } from "../app/assistant/choices";
 
@@ -169,5 +172,54 @@ describe("a tracking number or link the tools did not return", () => {
     }
     // A phone number is let through only because the shopper wrote it.
     expect(statesUnknownTracking("To track it, is your phone +103198754964?", [])).toBe(true);
+  });
+});
+
+describe("a reply that asks for proof", () => {
+  it("is one that asks for an email address or phone number, as a question or as a request", () => {
+    for (const reply of [
+      "Could you give me the email address or phone number used on it?",
+      // What a shopper was really sent for an order the chat had already proved.
+      "You can return order #1010, which includes 1 × The Collection Snowboard: Liquid. Please provide the email address or phone number used for this order to proceed with the return process.",
+      "I need either the email address or the phone number used for order #1012 to proceed with the return.",
+      "To go on I'll need the phone number on the order.",
+    ]) {
+      expect(asksForProof(reply), reply).toBe(true);
+    }
+    for (const reply of [
+      "The store will reply by email with its decision.",
+      "Your order was placed with the phone number ending 4964.",
+      "Which order do you mean?",
+    ]) {
+      expect(asksForProof(reply), reply).toBe(false);
+    }
+  });
+});
+
+describe("an answer about returning an order", () => {
+  it("is known by the shopper asking about a return and the reply naming an order", () => {
+    for (const message of ["i want to return a order", "can i return order 1011", "Returning the mug", "I'd like to send it back"]) {
+      expect(asksAboutReturn(message), message).toBe(true);
+    }
+    for (const message of ["where is my order 1011", "do you have turning boards", "hey"]) {
+      expect(asksAboutReturn(message), message).toBe(false);
+    }
+
+    for (const reply of [
+      "You can return order #1010, which includes 1 × The Collection Snowboard: Liquid.",
+      "Order #1011 has been delivered, but I cannot confirm whether it can be returned without knowing the items in it.",
+      "Order 1012 cannot be returned right now because a return for it is already in progress.",
+    ]) {
+      expect(speaksOfReturningAnOrder(reply), reply).toBe(true);
+    }
+    for (const reply of [
+      // No order named: a question, or the store's policy.
+      "Please provide your order number so I can help with the return.",
+      "You can return unused items within 30 days of delivery.",
+      // An order, and nothing about a return.
+      "Order #1011 was delivered on November 26, 2026.",
+    ]) {
+      expect(speaksOfReturningAnOrder(reply), reply).toBe(false);
+    }
   });
 });
