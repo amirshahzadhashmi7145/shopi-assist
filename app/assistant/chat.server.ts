@@ -18,6 +18,7 @@ import {
   type RateLimiter,
 } from "./rate-limit";
 import { describeTopics } from "./setting-options";
+import { getKnowledgeFile } from "./knowledge-file.server";
 import {
   aboutBusiness,
   DEFAULT_SETTINGS,
@@ -464,6 +465,9 @@ export async function handleChatTurn(
   const tools = toolsFor(deps.tools, context);
   const hasShippingTool = tools.some((tool) => tool.name === "get_shipping_info");
   const shopName = await getShopName(input.shop, input.admin, now.getTime());
+  // The merchant's uploaded document, read whole: there is no search over
+  // it. A turn never fails for want of it.
+  const document = await getKnowledgeFile(input.shop, deps.db).catch(() => null);
 
   const systemPrompt = buildSystemPrompt({
     audience: input.audience,
@@ -497,6 +501,7 @@ export async function handleChatTurn(
       returnPolicy: settings.returnPolicy,
       shippingInfo: hasShippingTool ? "" : settings.shippingInfo,
       faq: settings.faq,
+      document: document?.text,
     },
     merchantInstructions: settings.instructions,
     orderLookupEnabled: tools.some((tool) => tool.name === "get_order_status"),

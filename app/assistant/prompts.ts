@@ -1,3 +1,4 @@
+import { KNOWLEDGE_FILE_MAX_CHARS } from "./knowledge-file";
 import type { Audience, CartLine, KnownOrder } from "./types";
 
 export interface PromptInput {
@@ -42,6 +43,8 @@ export interface PromptInput {
     returnPolicy?: string;
     shippingInfo?: string;
     faq?: string;
+    /** The text of a document the merchant uploaded for the assistant to know. */
+    document?: string;
   };
   /** Free-text guidance the merchant wrote in the app settings. */
   merchantInstructions?: string;
@@ -228,6 +231,7 @@ function shopperPrompt(input: PromptInput): string {
     ownerBlock("Shipping and delivery", knowledge.shippingInfo, 1500) +
     ownerBlock("Answers the owner chose for common questions", input.topicNotes, 3000) +
     ownerBlock("Other things shoppers often ask", knowledge.faq, 3000) +
+    ownerBlock("From a document the owner uploaded", knowledge.document, KNOWLEDGE_FILE_MAX_CHARS) +
     ownerBlock("Additional guidance", input.merchantInstructions, 2000);
 
   const cartRule = !input.cart

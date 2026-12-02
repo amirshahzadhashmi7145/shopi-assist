@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { KNOWLEDGE_FILE_ERRORS, KNOWLEDGE_FILE_MAX_BYTES } from "../app/assistant/knowledge-file";
 import { SECTIONS, UNSET, type SectionKey } from "../app/assistant/setting-options";
 import type { AssistantSettings, SettingsErrors } from "../app/assistant/settings.server";
 import {
@@ -12,7 +13,11 @@ import {
 } from "../app/assistant/shipping";
 import type { StoreFacts } from "../app/assistant/store-facts";
 import { ACCENT_PRESETS, DEFAULT_ACCENT, readableOn } from "../app/assistant/widget-look";
-import { SectionNav, SectionSteps, SettingsFields } from "../app/components/settings/SettingsFields";
+import {
+  SectionNav,
+  SettingsFields,
+  type KnowledgeFileControl,
+} from "../app/components/settings/SettingsFields";
 import { PreviewWindow, TryAsking } from "../app/components/settings/StorefrontPreview";
 import { useSettingsDraft } from "../app/components/settings/useSettingsDraft";
 
@@ -123,9 +128,12 @@ function Page({
   show,
   active,
   errors = {},
+  knowledgeFile,
 }: {
   settings: AssistantSettings;
   facts: StoreFacts;
+  /** The uploaded document and the way to change it. None unless a test says so. */
+  knowledgeFile?: KnowledgeFileControl;
   /** The shipping rates as read from Shopify. Not readable unless a test says so. */
   shipping?: ShippingRates;
   show: readonly SectionKey[];
@@ -144,6 +152,7 @@ function Page({
         errors={errors}
         shop="alpine.myshopify.com"
         draft={draft}
+        knowledgeFile={knowledgeFile}
       />
       <output data-dirty={String(draft.dirty)}>{JSON.stringify(draft.draft)}</output>
     </form>
@@ -1056,6 +1065,91 @@ describe("saving and discarding", () => {
   });
 });
 
+describe("the document the assistant reads", () => {
+  const control = (over: Partial<KnowledgeFileControl> = {}) => {
+    const calls = { uploaded: [] as File[], removed: 0 };
+    const given: KnowledgeFileControl = {
+      file: null,
+      busy: false,
+      error: "",
+      onUpload: (file) => calls.uploaded.push(file),
+      onRemove: () => (calls.removed += 1),
+      pick: async () => new File(["Sizes run small."], "size-guide.txt", { type: "text/plain" }),
+      ...over,
+    };
+    return { given, calls };
+  };
+  const part = (page: ReturnType<typeof open>) => page.find("[data-knowledge-file]")!;
+  const press = async (page: ReturnType<typeof open>, label: string) => {
+    const button = [...part(page).querySelectorAll("s-button")].find(
+      (candidate) => candidate.textContent?.trim() === label,
+    )!;
+    await act(async () => {
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+  };
+
+  it("is offered under Knowledge as one button, and sends the file the moment it is picked", async () => {
+    const { given: knowledgeFile, calls } = control();
+    const page = open({ knowledgeFile });
+    expect(part(page).closest('[data-section="knowledge"]')).not.toBeNull();
+    expect(part(page).textContent).toBe("Upload a PDF or text file");
+    // Nothing to type, and no file input left in the settings form to count as a change.
+    expect(page.typedOnShow()).toEqual(["assistantName"]);
+    expect(page.host.querySelector('input[type="file"]')).toBeNull();
+
+    await press(page, "Upload a PDF or text file");
+    expect(calls.uploaded.map((file) => file.name)).toEqual(["size-guide.txt"]);
+    // It is not one of the settings: the page has nothing unsaved for it.
+    expect(page.dirty()).toBe(false);
+  });
+
+  it("shows the document it has by name, with the ways to replace and remove it", async () => {
+    const { given: knowledgeFile, calls } = control({ file: { name: "size-guide.pdf", chars: 4210 } });
+    const page = open({ knowledgeFile });
+    expect(part(page).textContent).toContain("size-guide.pdf");
+    expect(part(page).textContent).toContain("Treat this as public");
+    expect(part(page).textContent).not.toContain("Upload a PDF or text file");
+
+    await press(page, "Replace");
+    await press(page, "Remove");
+    expect(calls.uploaded).toHaveLength(1);
+    expect(calls.removed).toBe(1);
+  });
+
+  it("turns a file that is too large away without sending it, and shows why a file was refused", async () => {
+    const large = new File([new Uint8Array(KNOWLEDGE_FILE_MAX_BYTES + 1)], "catalogue.pdf");
+    const { given: knowledgeFile, calls } = control({ pick: async () => large });
+    const page = open({ knowledgeFile });
+    await press(page, "Upload a PDF or text file");
+    expect(calls.uploaded).toEqual([]);
+    expect(part(page).querySelector('s-text[tone="critical"]')!.textContent).toBe(KNOWLEDGE_FILE_ERRORS.tooBig);
+
+    act(() => root?.unmount());
+    document.body.replaceChildren();
+    const refused = open({ knowledgeFile: control({ error: KNOWLEDGE_FILE_ERRORS.noText }).given });
+    expect(part(refused).querySelector('s-text[tone="critical"]')!.textContent).toBe(KNOWLEDGE_FILE_ERRORS.noText);
+  });
+
+  it("does nothing when the merchant closes the file picker, or while a file is on its way", async () => {
+    const closed = control({ pick: async () => null });
+    const page = open({ knowledgeFile: closed.given });
+    await press(page, "Upload a PDF or text file");
+    expect(closed.calls.uploaded).toEqual([]);
+
+    act(() => root?.unmount());
+    document.body.replaceChildren();
+    const busy = control({ busy: true });
+    const waiting = open({ knowledgeFile: busy.given });
+    await press(waiting, "Upload a PDF or text file");
+    expect(busy.calls.uploaded).toEqual([]);
+  });
+
+  it("is not offered where there is nowhere to send a file", () => {
+    expect(open().find("[data-knowledge-file]")).toBeNull();
+  });
+});
+
 describe("moving between the parts of Settings", () => {
   function bar(start: SectionKey) {
     const host = document.createElement("div");
@@ -1065,10 +1159,7 @@ describe("moving between the parts of Settings", () => {
     const draw = () =>
       act(() =>
         nav.render(
-          <>
-            <SectionNav active={state.active} errors={{}} onChange={go} />
-            <SectionSteps active={state.active} onChange={go} />
-          </>,
+          <SectionNav active={state.active} errors={{}} onChange={go} />,
         ),
       );
     const go = (key: SectionKey) => {
@@ -1084,7 +1175,6 @@ describe("moving between the parts of Settings", () => {
       back: () => arrows()[0],
       on: () => arrows()[1],
       current: () => host.querySelector('.shopi-nav [aria-pressed="true"]')!.textContent,
-      step: (which: "back" | "on") => host.querySelector<HTMLButtonElement>(`.shopi-steps [data-step="${which}"]`),
       press: (button: Element) => act(() => button.dispatchEvent(new MouseEvent("click", { bubbles: true }))),
       key: (name: string) =>
         act(() =>
@@ -1136,22 +1226,10 @@ describe("moving between the parts of Settings", () => {
     nav.close();
   });
 
-  it("names the part before and the part after at the foot of each part", () => {
+  it("has no second set of buttons at the foot of a part, and never saves by moving", () => {
     const nav = bar("assistant");
-    expect(nav.step("back")).toBeNull();
-    expect(nav.step("on")!.textContent).toBe("NextOrders");
-
-    nav.press(nav.step("on")!);
-    expect(nav.current()).toBe("Orders");
-    expect(nav.step("back")!.textContent).toBe("BackAssistant");
-    expect(nav.step("on")!.textContent).toBe("NextPolicies");
-
-    nav.press(nav.step("on")!);
-    nav.press(nav.step("on")!);
-    expect(nav.current()).toBe("Knowledge");
-    expect(nav.step("on")).toBeNull();
-    nav.press(nav.step("back")!);
-    expect(nav.current()).toBe("Policies");
+    expect(nav.host.querySelector(".shopi-steps")).toBeNull();
+    expect(nav.host.textContent).not.toMatch(/Next|Back/);
     // None of them is a submit button: moving about never saves.
     for (const button of nav.host.querySelectorAll("button")) expect(button.type).toBe("button");
     nav.close();

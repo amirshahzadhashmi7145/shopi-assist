@@ -55,6 +55,11 @@ model ShopSettings {
   returnPolicy        String  @default("")
   shippingInfo        String  @default("")
   faq                 String  @default("")
+  // A document the merchant uploaded for the assistant to know. Only its
+  // name and the text read from it are kept, never the file itself; empty
+  // text means there is none. See knowledge-file.server.ts.
+  knowledgeFileName   String  @default("")
+  knowledgeFileText   String  @default("")
   // Shown in the widget header and used by the assistant to refer to itself.
   // Empty means the app's default name (see settings.server.ts).
   assistantName       String  @default("")
