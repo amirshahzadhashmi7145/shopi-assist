@@ -306,8 +306,16 @@ describe("a feature's own options appear only once it is on", () => {
       "orderLookupEnabled",
     );
     expect(page.field("allowAddressChange").getAttribute("details")).toBe(
-      "Before an order ships, the customer can correct its delivery address in a short form in the chat (same country only). The order is tagged for you.",
+      "Before an order is fulfilled, the customer can correct its delivery address in a short form in the chat.",
     );
+    // The same words for the same moment on the switches around it.
+    expect(page.field("allowOrderCancel").getAttribute("details")).toMatch(/^Before fulfillment only\./);
+    expect(page.field("allowOrderEdit").getAttribute("details")).toBe(
+      "Before fulfillment, while nothing is paid: customers add or remove items and change quantities.",
+    );
+    for (const control of orders.querySelectorAll("s-switch[details]")) {
+      expect(control.getAttribute("details")).not.toMatch(/\bship|same country|The order is tagged for you/i);
+    }
   });
 
   it("keeps the address form's options behind a button, since most stores change none of them", () => {

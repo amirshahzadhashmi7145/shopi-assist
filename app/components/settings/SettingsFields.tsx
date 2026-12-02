@@ -255,13 +255,13 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
         <Toggle
           name="allowOrderCancel"
           label="Cancellations"
-          details="Before shipping only. Unpaid orders are cancelled and restocked; paid ones are tagged for you to handle. No refund is ever made."
+          details="Before fulfillment only. Unpaid orders are cancelled and restocked; paid ones are tagged for you to handle. No refund is ever made."
           on={settings.allowOrderCancel}
         />
         <Toggle
           name="allowAddressChange"
           label="Delivery address changes"
-          details="Before an order ships, the customer can correct its delivery address in a short form in the chat (same country only). The order is tagged for you."
+          details="Before an order is fulfilled, the customer can correct its delivery address in a short form in the chat."
           on={settings.allowAddressChange}
         />
         {/* Nothing to set up for most stores, so the options wait behind a button. */}
@@ -304,7 +304,7 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
         <Toggle
           name="allowOrderEdit"
           label="Edits to unpaid orders"
-          details="Before shipping, while nothing is paid: customers add or remove items and change quantities. The order is tagged for you."
+          details="Before fulfillment, while nothing is paid: customers add or remove items and change quantities."
           on={settings.allowOrderEdit}
         />
         <Toggle
