@@ -415,6 +415,7 @@ export async function handleChatTurn(
       allowReturns: settings.allowReturns,
       allowOrderCancel: settings.allowOrderCancel,
       allowAddressChange: settings.allowAddressChange,
+      addressChangeMode: settings.addressChangeMode,
       allowOrderEdit: settings.allowOrderEdit,
     },
     // Shipping rates are asked of Shopify in the turn the assistant needs them.
@@ -476,6 +477,7 @@ export async function handleChatTurn(
         Boolean(context.grantOrderAction) && Boolean(context.clientSupports?.includes(RETURN_FORM)),
       cancelOrder: tools.some((tool) => tool.name === "cancel_order"),
       changeAddress: tools.some((tool) => tool.name === "change_delivery_address"),
+      addressByReorder: settings.addressChangeMode === "reorder",
       changeItems: tools.some((tool) => tool.name === "change_order_items"),
       shipping: hasShippingTool,
       payment: tools.some((tool) => tool.name === "get_payment_methods"),

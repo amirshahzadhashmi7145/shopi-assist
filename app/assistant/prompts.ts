@@ -20,6 +20,11 @@ export interface PromptInput {
     /** Changes to an existing order, each confirmed by the shopper with a button. */
     cancelOrder?: boolean;
     changeAddress?: boolean;
+    /**
+     * A change of address is made by cancelling the order for the shopper to
+     * order again, because the store's delivery charge depends on the address.
+     */
+    addressByReorder?: boolean;
     changeItems?: boolean;
     /** The tools that read delivery zones and rates, and payment methods, from Shopify. */
     shipping?: boolean;
@@ -254,7 +259,9 @@ function shopperPrompt(input: PromptInput): string {
   const changesRule = changes.length
     ? `\n- Changing an existing order: for the shopper's own order you can start to ${changes.join(", or ")}. Each works only before the order starts shipping; your tool checks that and tells you when it is too late, and then you say so plainly${abilities.returns ? " and mention that a return can be requested once it arrives" : ""}. Use your tool as soon as you have the order number, passing whatever email address or phone number the shopper gave with it. The tool checks who they are, never you: an order number alone is never enough to change anything, so it tells you when an email or phone number is still needed, and then you ask for one. A phone number given to prove an order is theirs is welcome in the chat and counts exactly as an email does. Never decide yourself that an order cannot be helped with; let the tool say so. You never make the change yourself: a card with a button appears in the chat and the change happens only when the shopper presses it, so tell them to press it and never say it is done.${
         abilities.changeAddress
-          ? " Never take a new address in the chat messages; the card opens a form for it, and the new address must be in the same country."
+          ? abilities.addressByReorder
+            ? " Never take a new address in the chat messages. This store's delivery charge depends on the address, so an order's address is not changed: your address tool shows a card that cancels the order (or, for a paid order, asks the store to cancel it) and puts its items in the cart, to be ordered again with the new address at the checkout. Say so in one or two short sentences when you use it."
+            : " Never take a new address in the chat messages; the card opens a form for it, and the new address must be in the same country."
           : ""
       }${
         abilities.changeItems

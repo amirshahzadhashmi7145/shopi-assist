@@ -572,6 +572,7 @@ describe("store policies as picks", () => {
       chatRatings: "on",
       retentionDays: "30",
       orderLookupEnabled: "on",
+      addressChangeMode: "direct",
       orderFirstName: "optional",
       orderCompany: "hidden",
       orderAddress2: "optional",
@@ -614,6 +615,32 @@ describe("store policies as picks", () => {
     const refused = await saveSettings(SHOP_A, settingsFromForm(form, fields), db);
     expect(refused.ok).toBe(false);
     if (!refused.ok) expect(Object.keys(refused.errors)).toEqual(["exchanges"]);
+  });
+
+  it("keeps which way an address change is made: on the order unless the merchant picks otherwise", async () => {
+    expect(DEFAULT_SETTINGS.addressChangeMode).toBe("direct");
+    expect((await getSettings(SHOP_A, db)).addressChangeMode).toBe("direct");
+
+    expect((await saveSettings(SHOP_A, { addressChangeMode: "reorder" }, db)).ok).toBe(true);
+    expect((await getSettings(SHOP_A, db)).addressChangeMode).toBe("reorder");
+
+    const odd = await saveSettings(SHOP_A, { addressChangeMode: "teleport" }, db);
+    expect(odd.ok).toBe(false);
+    if (!odd.ok) expect(Object.keys(odd.errors)).toEqual(["addressChangeMode"]);
+    expect((await getSettings(SHOP_A, db)).addressChangeMode).toBe("reorder");
+
+    // A page drawn before the choice existed does not send it: what is stored
+    // is kept, and the rest of the page is still saved.
+    const form = new FormData();
+    form.set("allowAddressChange", "on");
+    const sent = settingsFromForm(form, ["allowAddressChange", "addressChangeMode"]);
+    expect(sent).toEqual({ allowAddressChange: true });
+    expect((await saveSettings(SHOP_A, sent, db)).ok).toBe(true);
+    expect(await getSettings(SHOP_A, db)).toMatchObject({ allowAddressChange: true, addressChangeMode: "reorder" });
+
+    form.set("addressChangeMode", "direct");
+    expect(settingsFromForm(form, ["addressChangeMode"])).toEqual({ addressChangeMode: "direct" });
+    expect(fieldsOf(["orders"])).toContain("addressChangeMode");
   });
 
   it("reads the word for Not set only from lists, never from what a merchant typed", () => {

@@ -605,6 +605,26 @@ describe("system prompts", () => {
     expect(withItems("add one more mug to order 1005", false)).not.toMatch(/it asks to change what is in order/);
   });
 
+  it("says how an address change is made on this store: on the order, or by ordering again", () => {
+    const onOrder = buildSystemPrompt({ ...input, audience: "shopper", abilities: { returns: true, changeAddress: true } });
+    expect(onOrder).toMatch(/the card opens a form for it, and the new address must be in the same country/);
+    expect(onOrder).not.toMatch(/an order's address is not changed/);
+
+    const again = buildSystemPrompt({
+      ...input,
+      audience: "shopper",
+      abilities: { returns: true, changeAddress: true, addressByReorder: true },
+    });
+    expect(again).toMatch(/This store's delivery charge depends on the address, so an order's address is not changed/);
+    expect(again).toMatch(/shows a card that cancels the order \(or, for a paid order, asks the store to cancel it\) and puts its items in the cart/);
+    expect(again).toMatch(/Never take a new address in the chat messages\./);
+    expect(again).not.toMatch(/the card opens a form for it/);
+
+    // Nothing about it where address changes are off.
+    const off = buildSystemPrompt({ ...input, audience: "shopper", abilities: { returns: true, addressByReorder: true } });
+    expect(off).not.toMatch(/an order's address is not changed/);
+  });
+
   it("explains order changes only as far as the store allows them", () => {
     const base = { returns: true };
 

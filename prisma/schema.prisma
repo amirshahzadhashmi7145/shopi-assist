@@ -79,6 +79,12 @@ model ShopSettings {
   // shopper presses a confirm button in the chat.
   allowOrderCancel    Boolean @default(false)
   allowAddressChange  Boolean @default(false)
+  // What a change of delivery address does: "direct" changes the address on
+  // the order (Shopify does not work out the delivery charge again, so this
+  // is for a store that charges the same wherever it delivers); "reorder"
+  // cancels the order and puts its items in the shopper's cart, to be
+  // ordered again with the new address and priced by the checkout.
+  addressChangeMode   String  @default("direct") // "direct" | "reorder"
   allowOrderEdit      Boolean @default(false)
   // Shoppers can give the chat a thumbs-up or thumbs-down.
   chatRatings         Boolean @default(true)

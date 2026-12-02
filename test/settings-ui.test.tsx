@@ -41,6 +41,7 @@ const DEFAULTS: AssistantSettings = {
   allowReturns: false,
   allowOrderCancel: false,
   allowAddressChange: false,
+  addressChangeMode: "direct",
   allowOrderEdit: false,
   chatRatings: true,
   orderFirstName: "optional",
@@ -316,6 +317,52 @@ describe("a feature's own options appear only once it is on", () => {
     for (const control of orders.querySelectorAll("s-switch[details]")) {
       expect(control.getAttribute("details")).not.toMatch(/\bship|same country|The order is tagged for you/i);
     }
+  });
+
+  it("asks which way an address change is made, once address changes are on: one of two, always one picked", () => {
+    const page = open();
+    expect(page.isShown("addressChangeMode")).toBe(false);
+    page.toggle("allowAddressChange", true);
+    expect(page.isShown("addressChangeMode")).toBe(true);
+
+    const choices = [...page.field("addressChangeMode").querySelectorAll("s-choice")];
+    expect(choices.map((choice) => [choice.getAttribute("value"), choice.firstChild!.textContent, choice.querySelector('[slot="details"]')!.textContent])).toEqual([
+      ["direct", "Change the address on the order", "For stores that charge the same delivery everywhere. The delivery charge stays as it was."],
+      ["reorder", "Cancel the order so the customer orders again", "For stores whose delivery charge depends on the address. The new order is priced at checkout."],
+    ]);
+    // Changing the address on the order is what a store starts with.
+    expect(choices.map((choice) => given(choice).defaultSelected === true)).toEqual([true, false]);
+    expect(page.draft().addressChangeMode).toBe("direct");
+
+    page.choose("addressChangeMode", "reorder");
+    expect(page.draft().addressChangeMode).toBe("reorder");
+    expect(page.dirty()).toBe(true);
+
+    // A store that picked the other way opens with it picked.
+    const other = open({ settings: { ...DEFAULTS, allowAddressChange: true, addressChangeMode: "reorder" } });
+    const picked = [...other.field("addressChangeMode").querySelectorAll("s-choice")].map(
+      (choice) => given(choice).defaultSelected === true,
+    );
+    expect(picked).toEqual([false, true]);
+  });
+
+  it("offers the address form's options only where the address is changed on the order", () => {
+    const page = open();
+    page.toggle("allowAddressChange", true);
+    const optionsButton = () =>
+      [...page.host.querySelectorAll("s-button")].find((button) => button.textContent === "Address form options");
+    expect(page.shown(optionsButton()!)).toBe(true);
+
+    // Ordering again goes through the checkout, which has its own address form.
+    page.choose("addressChangeMode", "reorder");
+    expect(page.shown(optionsButton()!)).toBe(false);
+    for (const name of ["orderFirstName", "orderCompany", "orderAddress2"]) {
+      expect(page.isShown(name)).toBe(false);
+      // Hidden, not removed: what was picked is still saved.
+      expect(page.field(name).closest("form")).not.toBeNull();
+    }
+    page.choose("addressChangeMode", "direct");
+    expect(page.shown(optionsButton()!)).toBe(true);
   });
 
   it("keeps the address form's options behind a button, since most stores change none of them", () => {
@@ -933,6 +980,7 @@ describe("what Shopify already answers is not asked, and not reported either", (
       "Appearance",
       "Ratings and privacy",
       "Order management",
+      "Delivery address",
       "Returns",
       "Shipping",
       "About your store",

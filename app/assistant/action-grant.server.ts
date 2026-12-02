@@ -31,6 +31,13 @@ export interface OrderActionGrant {
   changes?: Array<{ variantId: string; quantity: number }>;
   /** For "address": the country the order is going to, which may not change. */
   countryCode?: string;
+  /**
+   * For a cancellation that stands in for a change of address: the order is
+   * cancelled so the shopper can order the same items again, with the new
+   * address, at the checkout. Allowed by the store's address setting, not
+   * by its setting for cancellations.
+   */
+  reorder?: boolean;
   /** The chat it was asked in, so that chat can be told what happened. */
   conversationId?: string;
   /** When it stops working, in milliseconds since 1970. */

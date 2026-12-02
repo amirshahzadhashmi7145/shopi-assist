@@ -298,6 +298,14 @@ export interface OrderActionResult {
   order: { name: string };
   /** A sentence for the shopper, shown in the chat. */
   message: string;
+  /**
+   * For a cancellation that stands in for a change of address: what the
+   * order held, for the widget to put in the cart and show for checkout.
+   */
+  reorder?: {
+    items: Array<{ variantId: string; quantity: number; title: string }>;
+    note: string;
+  };
 }
 
 export const ORDER_ACTION_STEPS: readonly OrderActionKind[] = [
@@ -605,7 +613,15 @@ export async function handleOrderAction(
   if (!grant || grant.kind !== step) throw new OrderError("invalid_request", 410, GONE);
 
   const settings = await getSettings(input.shop, deps.db);
-  if (!settings.enabled || !settings[SETTING[grant.kind]]) {
+  // A cancellation that stands in for a change of address is the address
+  // setting's to allow, in the way that setting now says: not the setting
+  // for cancellations, which a store may well have off.
+  const allowed = grant.reorder
+    ? (grant.kind === "cancel" || grant.kind === "cancel_request") &&
+      settings.allowAddressChange &&
+      settings.addressChangeMode === "reorder"
+    : Boolean(settings[SETTING[grant.kind]]);
+  if (!settings.enabled || !allowed) {
     throw new OrderError("disabled", 403, "This is not available for this store any more.");
   }
 
@@ -624,6 +640,8 @@ export async function handleOrderAction(
   try {
     let message: string;
     let orderName = grant.orderName;
+    // What the order held, for a cancellation that is to be ordered again.
+    let again: ActionOrder["lines"] = [];
     if (grant.kind === "return") {
       // A return is for an order that has shipped: the test for "too late to
       // change" does not apply. What can be returned is read from Shopify now.
@@ -637,6 +655,7 @@ export async function handleOrderAction(
       const blocked = blocker(order);
       if (blocked) throw new OrderError("unavailable", 409, blockerMessage(order, blocked));
       orderName = order.name;
+      again = order.lines;
 
       message =
         grant.kind === "cancel"
@@ -648,7 +667,26 @@ export async function handleOrderAction(
               : await editItems(input.admin, order, grant);
     }
 
-    console.info(`[shopi-assist] order action done shop=${input.shop} kind=${grant.kind}`);
+    // The order again, for a cancellation made to change its address: read
+    // from the order itself, never from what the browser says it held.
+    let reorder: OrderActionResult["reorder"];
+    if (grant.reorder) {
+      const items = again
+        .filter((line) => line.variantId && line.quantity > 0)
+        .map((line) => ({ variantId: line.variantId!, quantity: line.quantity, title: line.title }));
+      const custom = again.length - items.length;
+      if (items.length) {
+        reorder = {
+          items,
+          note: `Here ${items.length === 1 && items[0].quantity === 1 ? "is the same item" : "are the same items"} to order again. You give the new address at the checkout, where delivery is priced for it.${
+            custom ? " Something on the old order can't be added here: please add it yourself or ask the store." : ""
+          }`,
+        };
+      }
+      await addTags(input.admin, grant.orderId, ["address-change-reorder"]).catch(() => undefined);
+    }
+
+    console.info(`[shopi-assist] order action done shop=${input.shop} kind=${grant.kind}${grant.reorder ? " reorder" : ""}`);
     if (grant.conversationId) {
       // So the assistant knows what happened. The change stands either way.
       await appendExchange(
@@ -660,7 +698,7 @@ export async function handleOrderAction(
         { now },
       ).catch(() => undefined);
     }
-    return { ok: true, step: grant.kind, order: { name: orderName }, message };
+    return { ok: true, step: grant.kind, order: { name: orderName }, message, ...(reorder ? { reorder } : {}) };
   } catch (error) {
     if (error instanceof OrderError) throw error;
     console.error(

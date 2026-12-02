@@ -29,6 +29,8 @@ import {
   NOT_SET,
   ORDER_FORM_CHOICES,
   ORDER_FORM_LABELS,
+  ADDRESS_CHANGE_LABELS,
+  ADDRESS_CHANGE_MODES,
   MAX_RETURN_DAYS,
   POLICY_CHOICES,
   POLICY_LABELS,
@@ -236,6 +238,7 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
   const formOptions =
     ui.open.addressForm ||
     Boolean(errors.orderFirstName || errors.orderCompany || errors.orderAddress2);
+  const changesOnOrder = values.addressChangeMode !== "reorder";
   const readsOrders =
     values.orderLookupEnabled ||
     values.allowOrderCancel ||
@@ -244,84 +247,111 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
     values.allowReturns;
 
   return (
-    <s-section heading="Order management">
-      <s-stack direction="block" gap="base">
-        <Toggle
-          name="orderLookupEnabled"
-          label="Order status"
-          details="Customers can check an order using its number. For tracking, they also enter their email or phone."
-          on={settings.orderLookupEnabled}
-        />
-        <Toggle
-          name="allowOrderCancel"
-          label="Cancellations"
-          details="Before fulfillment only. Unpaid orders are cancelled and restocked; paid ones are tagged for you to handle. No refund is ever made."
-          on={settings.allowOrderCancel}
-        />
-        <Toggle
-          name="allowAddressChange"
-          label="Delivery address changes"
-          details="Before an order is fulfilled, the customer can correct its delivery address in a short form in the chat."
-          on={settings.allowAddressChange}
-        />
-        {/* Nothing to set up for most stores, so the options wait behind a button. */}
-        <Reveal open={values.allowAddressChange && !formOptions}>
-          <s-stack direction="inline">
-            <s-button variant="tertiary" icon="settings" onClick={() => draft.open("addressForm")}>
-              Address form options
-            </s-button>
+    // Two cards side by side, so the part fits on one screen: what a customer
+    // can do with an order, and beside it how a change of address is made.
+    <Cards>
+      <CardColumn>
+        <s-section heading="Order management">
+          <s-stack direction="block" gap="base">
+            <Toggle
+              name="orderLookupEnabled"
+              label="Order status"
+              details="Customers can check an order using its number. For tracking, they also enter their email or phone."
+              on={settings.orderLookupEnabled}
+            />
+            <Toggle
+              name="allowOrderCancel"
+              label="Cancellations"
+              details="Before fulfillment only. Unpaid orders are cancelled and restocked; paid ones are tagged for you to handle. No refund is ever made."
+              on={settings.allowOrderCancel}
+            />
+            <Toggle
+              name="allowOrderEdit"
+              label="Edits to unpaid orders"
+              details="Before fulfillment, while nothing is paid: customers add or remove items and change quantities."
+              on={settings.allowOrderEdit}
+            />
+            <Toggle
+              name="allowReturns"
+              label="Return requests"
+              details="Customers pick the items and a reason. You approve or decline in Shopify; nothing is refunded automatically."
+              on={settings.allowReturns}
+            />
+            <Reveal open={readsOrders}>
+              <s-banner tone="info">
+                Each of these needs proof the order is the customer&apos;s, and reads order details
+                that Shopify classes as protected customer data. On a live store, request that
+                access for this app in your Shopify Dev Dashboard first.
+              </s-banner>
+            </Reveal>
           </s-stack>
-        </Reveal>
-        <Reveal open={values.allowAddressChange && formOptions} nested>
-          <s-text color="subdued">
-            The form already follows each country&apos;s address layout. Change these only if
-            you changed the same options in your Shopify checkout settings.
-          </s-text>
-          <Columns>
-            <Pick
-              name="orderFirstName"
-              label="Full name"
-              value={settings.orderFirstName}
-              options={orderFormOptions("orderFirstName")}
-              error={errors.orderFirstName}
+        </s-section>
+      </CardColumn>
+      <CardColumn>
+        <s-section heading="Delivery address">
+          <s-stack direction="block" gap="base">
+            <Toggle
+              name="allowAddressChange"
+              label="Delivery address changes"
+              details="Before an order is fulfilled, the customer can correct its delivery address in a short form in the chat."
+              on={settings.allowAddressChange}
             />
-            <Pick
-              name="orderCompany"
-              label="Company name"
-              value={settings.orderCompany}
-              options={orderFormOptions("orderCompany")}
-              error={errors.orderCompany}
-            />
-            <Pick
-              name="orderAddress2"
-              label="Address line 2"
-              value={settings.orderAddress2}
-              options={orderFormOptions("orderAddress2")}
-              error={errors.orderAddress2}
-            />
-          </Columns>
-        </Reveal>
-        <Toggle
-          name="allowOrderEdit"
-          label="Edits to unpaid orders"
-          details="Before fulfillment, while nothing is paid: customers add or remove items and change quantities."
-          on={settings.allowOrderEdit}
-        />
-        <Toggle
-          name="allowReturns"
-          label="Return requests"
-          details="Customers pick the items and a reason. You approve or decline in Shopify; nothing is refunded automatically."
-          on={settings.allowReturns}
-        />
-        <Reveal open={readsOrders}>
-          <s-banner tone="info">
-            Each of these needs proof the order is the customer&apos;s, and reads order details
-            that Shopify classes as protected customer data. On a live store, request that
-            access for this app in your Shopify Dev Dashboard first.
-          </s-banner>
-        </Reveal>
-      </s-stack>
-    </s-section>
+            {/* Which of the two ways: one is always picked. */}
+            <Reveal open={values.allowAddressChange} nested>
+              <s-choice-list
+                name="addressChangeMode"
+                label="When a customer changes the address"
+                {...errorProp(errors.addressChangeMode)}
+              >
+                {ADDRESS_CHANGE_MODES.map((mode) => (
+                  <s-choice key={mode} value={mode} {...selected(settings.addressChangeMode === mode)}>
+                    {ADDRESS_CHANGE_LABELS[mode].label}
+                    <s-text slot="details">{ADDRESS_CHANGE_LABELS[mode].details}</s-text>
+                  </s-choice>
+                ))}
+              </s-choice-list>
+            </Reveal>
+            {/* The address form is only filled in when the address is changed on the order. */}
+            <Reveal open={values.allowAddressChange && changesOnOrder && !formOptions}>
+              <s-stack direction="inline">
+                <s-button variant="tertiary" icon="settings" onClick={() => draft.open("addressForm")}>
+                  Address form options
+                </s-button>
+              </s-stack>
+            </Reveal>
+            <Reveal open={values.allowAddressChange && changesOnOrder && formOptions} nested>
+              <s-text color="subdued">
+                The form already follows each country&apos;s address layout. Change these only if
+                you changed the same options in your Shopify checkout settings.
+              </s-text>
+              <Columns>
+                <Pick
+                  name="orderFirstName"
+                  label="Full name"
+                  value={settings.orderFirstName}
+                  options={orderFormOptions("orderFirstName")}
+                  error={errors.orderFirstName}
+                />
+                <Pick
+                  name="orderCompany"
+                  label="Company name"
+                  value={settings.orderCompany}
+                  options={orderFormOptions("orderCompany")}
+                  error={errors.orderCompany}
+                />
+                <Pick
+                  name="orderAddress2"
+                  label="Address line 2"
+                  value={settings.orderAddress2}
+                  options={orderFormOptions("orderAddress2")}
+                  error={errors.orderAddress2}
+                />
+              </Columns>
+            </Reveal>
+          </s-stack>
+        </s-section>
+      </CardColumn>
+    </Cards>
   );
 }
 

@@ -3141,7 +3141,17 @@
         if (result.ok && typeof result.body.message === "string") {
           if (card.parentNode) card.parentNode.removeChild(card);
           self.pushEntry({ role: "notice", tone: "success", text: result.body.message });
-          return;
+          // Cancelled to be sent somewhere else: the same items go into the
+          // cart and the order summary is shown, for the new address to be
+          // given, and delivery priced, at the checkout.
+          var again = result.body.reorder;
+          if (again && cleanOrderItems(again.items).length) {
+            if (typeof again.note === "string" && again.note) {
+              self.pushEntry({ role: "notice", text: again.note.slice(0, 300) });
+            }
+            return self.runAction({ type: "order", items: again.items });
+          }
+          return undefined;
         }
         var error = result.body.error || {};
         say(

@@ -2848,6 +2848,82 @@ describe("chat widget", () => {
       return { widget, buttons };
     }
 
+    it("after a cancellation made to change the address, puts the same items in the cart and shows them for checkout", async () => {
+      const { adds } = liveCart({ 101: ["Trail Mug", 1800], 103: ["Camp Blanket", 8900] }, () =>
+        reply("Press the button to order again with the new address.", {
+          actions: [
+            cancelCard({
+              title: "Order again with a new address?",
+              confirmLabel: "Cancel and order again",
+              note: "Delivery is priced by the address, so order #1005 is cancelled and its items go into your cart to order again.",
+            }),
+          ],
+        }),
+      );
+      orderMock.mockImplementation(() =>
+        jsonResponse({
+          ok: true,
+          step: "cancel",
+          order: { name: "#1005" },
+          message: "Order #1005 is cancelled. Nothing had been charged for it.",
+          reorder: {
+            items: [
+              { variantId: "101", quantity: 2, title: "Trail Mug" },
+              { variantId: "103", quantity: 1, title: "Camp Blanket" },
+              // Not something a cart can take: left out, not sent.
+              { variantId: "<script>", quantity: 1, title: "x" },
+            ],
+            note: "Here are the same items to order again. You give the new address at the checkout, where delivery is priced for it.",
+          },
+        }),
+      );
+      const widget = mountWidget();
+      widget.launcher.click();
+      widget.send("send order 1005 to another address");
+      await flush();
+      const confirm = Array.from(widget.root.querySelectorAll<HTMLButtonElement>(".sa-action button")).find(
+        (button) => button.textContent === "Cancel and order again",
+      )!;
+      // Nothing is added before the button is pressed.
+      expect(adds).toEqual([]);
+
+      confirm.click();
+      await flush();
+      await flush();
+
+      expect(orderPosts()).toEqual([{ step: "cancel", token: "signed-grant-for-1005" }]);
+      expect(widget.all(".sa-notice").map((notice) => notice.textContent)).toEqual([
+        "Order #1005 is cancelled. Nothing had been charged for it.",
+        "Here are the same items to order again. You give the new address at the checkout, where delivery is priced for it.",
+      ]);
+      // The same items, in the storefront cart, and the order summary to check out from.
+      expect(adds).toEqual([
+        [
+          { id: 101, quantity: 2 },
+          { id: 103, quantity: 1 },
+        ],
+      ]);
+      expect(widget.all(".sa-order")).toHaveLength(1);
+      expect(widget.$(".sa-order").textContent).toContain("Trail Mug");
+      expect(widget.$(".sa-order").textContent).toContain("Go to checkout");
+    });
+
+    it("adds nothing to the cart after an ordinary cancellation", async () => {
+      const { adds } = liveCart({ 101: ["Trail Mug", 1800] }, () => reply("Press the button.", { actions: [cancelCard()] }));
+      orderMock.mockImplementation(() =>
+        jsonResponse({ ok: true, step: "cancel", order: { name: "#1005" }, message: "Order #1005 is cancelled." }),
+      );
+      const widget = mountWidget();
+      widget.launcher.click();
+      widget.send("cancel my order 1005");
+      await flush();
+      Array.from(widget.root.querySelectorAll<HTMLButtonElement>(".sa-action button"))[0].click();
+      await flush();
+
+      expect(adds).toEqual([]);
+      expect(widget.root.querySelector(".sa-order")).toBeNull();
+    });
+
     it("shows a card and changes nothing until the shopper presses its button", async () => {
       orderMock.mockImplementation(() =>
         jsonResponse({ ok: true, step: "cancel", order: { name: "#1005" }, message: "Order #1005 is cancelled." }),

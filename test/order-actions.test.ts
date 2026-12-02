@@ -502,6 +502,102 @@ describe("changing the items", () => {
   });
 });
 
+describe("a cancellation made to change the address", () => {
+  beforeEach(async () => {
+    // The store has cancellations off and the address change set to "order again".
+    await saveSettings(SHOP, { allowOrderCancel: false, allowAddressChange: true, addressChangeMode: "reorder" }, db);
+  });
+  const reorderGrant = (overrides: Partial<OrderActionGrant> = {}) =>
+    grant({ kind: "cancel", reorder: true, reason: "Wants it delivered to a different address", ...overrides });
+
+  it("cancels an unpaid order and hands back what it held, to be ordered again", async () => {
+    const { result, admin } = act({ step: "cancel" }, adminApi(), reorderGrant());
+
+    expect(await result).toEqual({
+      ok: true,
+      step: "cancel",
+      order: { name: "#1005" },
+      message: "Order #1005 is cancelled. Nothing had been charged for it.",
+      reorder: {
+        // Read from the order, by variant: what the widget puts in the cart.
+        items: [
+          { variantId: "101", quantity: 2, title: "Trail Mug" },
+          { variantId: "103", quantity: 1, title: "Camp Blanket (Large)" },
+        ],
+        note: "Here are the same items to order again. You give the new address at the checkout, where delivery is priced for it.",
+      },
+    });
+    expect(operations(admin)).toEqual([
+      "ShopiAssistOrderForAction",
+      "ShopiAssistOrderCancel",
+      "ShopiAssistOrderTagsAdd",
+      // Marked for the merchant as an address change, not just a cancellation.
+      "ShopiAssistOrderTagsAdd",
+    ]);
+    expect(admin.calls.at(-1)!.variables).toMatchObject({ tags: ["address-change-reorder"] });
+    expect((admin.calls[1].variables as { staffNote: string }).staffNote).toMatch(/Wants it delivered to a different address/);
+  });
+
+  it("asks the store to cancel a paid order, and still hands back its items", async () => {
+    const paid = shopifyOrder({ displayFinancialStatus: "PAID", totalReceivedSet: set("125.0") });
+    const { result, admin } = act({ step: "cancel_request" }, adminApi(paid), reorderGrant({ kind: "cancel_request" }));
+
+    const done = await result;
+    expect(done.message).toBe(
+      "Your request to cancel order #1005 has been sent to the store. They will confirm the cancellation and the refund.",
+    );
+    expect(done.reorder!.items).toHaveLength(2);
+    // Nothing is cancelled and no money moves: the order is noted and tagged.
+    expect(operations(admin)).not.toContain("ShopiAssistOrderCancel");
+  });
+
+  it("leaves out what cannot be put in a cart, and says so", async () => {
+    const custom = shopifyOrder({
+      lineItems: {
+        nodes: [
+          { title: "Trail Mug", variantTitle: "Default Title", currentQuantity: 1, variant: { id: "gid://shopify/ProductVariant/101" }, discountedUnitPriceSet: set("18.0") },
+          { title: "Engraving", variantTitle: null, currentQuantity: 1, variant: null, discountedUnitPriceSet: set("5.0") },
+        ],
+      },
+    });
+    const done = await act({ step: "cancel" }, adminApi(custom), reorderGrant()).result;
+    expect(done.reorder!.items).toEqual([{ variantId: "101", quantity: 1, title: "Trail Mug" }]);
+    expect(done.reorder!.note).toMatch(/^Here is the same item to order again\./);
+    expect(done.reorder!.note).toMatch(/Something on the old order can't be added here/);
+  });
+
+  it("is the address setting's to allow: not when that is off, or set to change the order instead", async () => {
+    await saveSettings(SHOP, { addressChangeMode: "direct" }, db);
+    const direct = act({ step: "cancel" }, adminApi(), reorderGrant());
+    expect((await failure(direct.result)).code).toBe("disabled");
+    expect(direct.admin.calls).toHaveLength(0);
+
+    await saveSettings(SHOP, { addressChangeMode: "reorder", allowAddressChange: false }, db);
+    const off = act({ step: "cancel" }, adminApi(), reorderGrant());
+    expect((await failure(off.result)).code).toBe("disabled");
+
+    // And a plain cancellation is still the cancellation setting's: off here.
+    await saveSettings(SHOP, { allowAddressChange: true }, db);
+    const plain = act({ step: "cancel" }, adminApi(), grant({ kind: "cancel" }));
+    expect((await failure(plain.result)).code).toBe("disabled");
+    // Nor can the flag carry any other change.
+    const other = act({ step: "edit" }, adminApi(), reorderGrant({ kind: "edit" }));
+    expect((await failure(other.result)).code).toBe("disabled");
+  });
+
+  it("hands back nothing to order again for an ordinary cancellation", async () => {
+    await saveSettings(SHOP, { allowOrderCancel: true }, db);
+    const done = await act({ step: "cancel" }, adminApi(), grant({ kind: "cancel" })).result;
+    expect(done.reorder).toBeUndefined();
+  });
+
+  it("still will not cancel an order that started shipping after the card was shown", async () => {
+    const shipped = shopifyOrder({ displayFulfillmentStatus: "FULFILLED", fulfillments: [{ status: "SUCCESS" }] });
+    const error = await failure(act({ step: "cancel" }, adminApi(shipped), reorderGrant()).result);
+    expect(error.code).toBe("unavailable");
+  });
+});
+
 describe("a return request from the form", () => {
   const item = (id: number, title: string, quantity: number) => ({
     quantity,
@@ -888,6 +984,77 @@ describe("the tools that start a change", () => {
       confirmLabel: "Send request",
     });
     expect(result.json.note).toMatch(/never promise a refund/);
+  });
+
+  describe("on a store whose delivery charge depends on the address", () => {
+    const reorderSettings = {
+      orderLookupEnabled: true,
+      allowReturns: true,
+      // Cancellations themselves are off: this is the address setting's doing.
+      allowOrderCancel: false,
+      allowAddressChange: true,
+      allowOrderEdit: true,
+      addressChangeMode: "reorder" as const,
+    };
+
+    it("change_delivery_address offers to cancel an unpaid order and order it again, and changes nothing", async () => {
+      const given = context(shopifyOrder(), { settings: reorderSettings });
+      const result = await run("change_delivery_address", { orderNumber: "1005" }, given);
+
+      expect(granted).toEqual([
+        {
+          orderId: ORDER_ID,
+          orderName: "#1005",
+          kind: "cancel",
+          reorder: true,
+          reason: "Wants it delivered to a different address",
+        },
+      ]);
+      expect(card(result.actions)).toMatchObject({
+        type: "order_action",
+        // A kind every widget can draw, old ones included.
+        kind: "cancel",
+        order: "#1005",
+        token: "signed-grant-1",
+        title: "Order again with a new address?",
+        lines: ["2 × Trail Mug", "1 × Camp Blanket (Large)"],
+        confirmLabel: "Cancel and order again",
+      });
+      expect(card(result.actions).note).toMatch(/Delivery is priced by the address, so order #1005 is cancelled and its items go into your cart/);
+      // No address form: nothing about a country to lock it to.
+      expect(card(result.actions).countryCode).toBeUndefined();
+      expect(result.json.status).toBe("awaiting_confirmation");
+      expect(result.json.note).toMatch(/the address of an order is not changed: the order is placed again/);
+      expect(result.json.note).toMatch(/Never take the new address in the chat, never say the address has been changed/);
+      // Only read: the order is as it was.
+      expect(operations(given.admin as ReturnType<typeof adminApi>)).not.toContain("ShopiAssistOrderCancel");
+      expect(operations(given.admin as ReturnType<typeof adminApi>)).not.toContain("ShopiAssistOrderUpdate");
+    });
+
+    it("asks the store to cancel a paid one, and promises no refund", async () => {
+      const paid = shopifyOrder({ displayFinancialStatus: "PAID", totalReceivedSet: set("125.0") });
+      const result = await run("change_delivery_address", { orderNumber: "1005" }, context(paid, { settings: reorderSettings }));
+
+      expect(granted[0]).toMatchObject({ kind: "cancel_request", reorder: true });
+      expect(card(result.actions)).toMatchObject({ kind: "cancel_request", confirmLabel: "Request and order again" });
+      expect(card(result.actions).note).toMatch(/It has been paid: the store will confirm the cancellation and the refund/);
+      expect(result.json.note).toMatch(/never promise a refund/);
+    });
+
+    it("still refuses an order that has shipped, and one that is not proved", async () => {
+      const shipped = shopifyOrder({ displayFulfillmentStatus: "FULFILLED", fulfillments: [{ status: "SUCCESS" }] });
+      const late = await run("change_delivery_address", { orderNumber: "1005" }, context(shipped, { settings: reorderSettings }));
+      expect(late.json.error).toMatch(/already being prepared or has shipped/);
+      expect(late.actions ?? []).toEqual([]);
+
+      const stranger = await run(
+        "change_delivery_address",
+        { orderNumber: "1005" },
+        context(shopifyOrder(), { settings: reorderSettings, knownOrders: [] }),
+      );
+      expect(stranger.json.error).toMatch(/email address or the phone number/);
+      expect(granted).toEqual([]);
+    });
   });
 
   it("change_delivery_address opens a form locked to the order's country", async () => {

@@ -33,6 +33,11 @@ export interface ToolContext {
     /** Changes to an existing order. All off unless the merchant opts in. */
     allowOrderCancel?: boolean;
     allowAddressChange?: boolean;
+    /**
+     * What a change of address does: on the order itself ("direct"), or by
+     * cancelling it for the shopper to order again ("reorder").
+     */
+    addressChangeMode?: "direct" | "reorder";
     allowOrderEdit?: boolean;
   };
   /**
@@ -91,7 +96,7 @@ export interface ToolContext {
    * when the shopper confirms. Missing when the server cannot sign.
    */
   grantOrderAction?: (
-    grant: Pick<OrderActionGrant, "orderId" | "orderName" | "kind" | "reason" | "changes" | "countryCode">,
+    grant: Pick<OrderActionGrant, "orderId" | "orderName" | "kind" | "reason" | "reorder" | "changes" | "countryCode">,
   ) => string;
   /** Ties an order the shopper has just proved is theirs to the conversation. */
   rememberOrder?: (order: { id: string; name: string }) => Promise<void>;
