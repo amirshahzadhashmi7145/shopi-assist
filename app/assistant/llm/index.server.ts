@@ -48,11 +48,33 @@ export function getLlmStatus(env: Env = process.env): LlmStatus {
   return { ready: true, provider: "openai", model };
 }
 
+/**
+ * How freely the model words its answers, unless the app server says
+ * otherwise. Low, so an answer stays close to what the tools returned: at
+ * the model's own default (1) it has filled a gap with something made up.
+ */
+export const DEFAULT_TEMPERATURE = 0.2;
+
+/**
+ * The temperature to send, from `OPENAI_TEMPERATURE`. Not set: the app's
+ * default. Set to nothing, or to "default": none is sent, and the model uses
+ * its own. A number from 0 to 2: that number. Anything else: the app's default.
+ */
+export function readTemperature(env: Env = process.env): number | undefined {
+  const raw = env.OPENAI_TEMPERATURE;
+  if (raw === undefined) return DEFAULT_TEMPERATURE;
+  const text = raw.trim().toLowerCase();
+  if (text === "" || text === "default") return undefined;
+  const value = Number(text);
+  return Number.isFinite(value) && value >= 0 && value <= 2 ? value : DEFAULT_TEMPERATURE;
+}
+
 interface CachedProvider {
   apiKey: string;
   model: string;
   baseURL: string | undefined;
   maxOutputTokens: number | undefined;
+  temperature: number | undefined;
   provider: LlmProvider;
 }
 
@@ -68,6 +90,7 @@ export function getLlmProvider(env: Env = process.env): LlmProvider | null {
   const apiKey = env.OPENAI_API_KEY!;
   const baseURL = env.OPENAI_BASE_URL || undefined;
   const maxOutputTokens = Number(env.OPENAI_MAX_OUTPUT_TOKENS) || undefined;
+  const temperature = readTemperature(env);
 
   // Reuse one client (and its connection pool) until the configuration changes.
   const reusable =
@@ -75,7 +98,8 @@ export function getLlmProvider(env: Env = process.env): LlmProvider | null {
     cached.apiKey === apiKey &&
     cached.model === status.model &&
     cached.baseURL === baseURL &&
-    cached.maxOutputTokens === maxOutputTokens;
+    cached.maxOutputTokens === maxOutputTokens &&
+    cached.temperature === temperature;
 
   if (!reusable) {
     cached = {
@@ -83,11 +107,13 @@ export function getLlmProvider(env: Env = process.env): LlmProvider | null {
       model: status.model,
       baseURL,
       maxOutputTokens,
+      temperature,
       provider: createOpenAiProvider({
         apiKey,
         model: status.model,
         baseURL,
         maxOutputTokens,
+        temperature,
       }),
     };
   }

@@ -168,6 +168,7 @@ npm run graphql-codegen     # validates every GraphQL query against Shopify's Ad
 | `OPENAI_MODEL` | `gpt-4o` | Any chat-completions model with tool calling |
 | `OPENAI_BASE_URL` | none | Use an OpenAI-compatible endpoint |
 | `OPENAI_MAX_OUTPUT_TOKENS` | `1200` | Cap per model reply |
+| `OPENAI_TEMPERATURE` | `0.2` | How freely the model words its answers, 0 to 2. Low, so answers stay close to what the tools returned. `default` sends none and uses the model's own (1). A model that refuses a temperature is noticed on the first request and none is sent to it |
 | `CHAT_LIMIT_PER_IP_PER_MINUTE` | `12` | Storefront burst limit per visitor address |
 | `CHAT_LIMIT_PER_IP_PER_HOUR` | `60` | Storefront hourly limit per visitor address |
 | `CHAT_LIMIT_PER_SHOP_PER_HOUR` | `600` | Storefront ceiling per shop, all visitors together |

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { getLlmProvider, getLlmStatus } from "../app/assistant/llm/index.server";
+import {
+  DEFAULT_TEMPERATURE,
+  getLlmProvider,
+  getLlmStatus,
+  readTemperature,
+} from "../app/assistant/llm/index.server";
 import { createMockProvider } from "../app/assistant/llm/mock";
 import { createOpenAiProvider, toOpenAiMessages } from "../app/assistant/llm/openai.server";
 import { buildSystemPrompt } from "../app/assistant/prompts";
@@ -128,6 +133,30 @@ describe("LLM configuration", () => {
   });
 });
 
+describe("how freely the model words its answers", () => {
+  it("is low unless the app server says otherwise", () => {
+    expect(DEFAULT_TEMPERATURE).toBe(0.2);
+    expect(readTemperature({})).toBe(0.2);
+    expect(readTemperature({ OPENAI_TEMPERATURE: "0" })).toBe(0);
+    expect(readTemperature({ OPENAI_TEMPERATURE: "0.7" })).toBe(0.7);
+    expect(readTemperature({ OPENAI_TEMPERATURE: " 1 " })).toBe(1);
+    // "default", or set to nothing: none is sent, and the model uses its own.
+    expect(readTemperature({ OPENAI_TEMPERATURE: "default" })).toBeUndefined();
+    expect(readTemperature({ OPENAI_TEMPERATURE: "" })).toBeUndefined();
+    // Not a temperature: the app's own stands, not the model's.
+    for (const odd of ["hot", "-1", "2.5", "NaN"]) {
+      expect(readTemperature({ OPENAI_TEMPERATURE: odd }), odd).toBe(0.2);
+    }
+  });
+
+  it("is part of what makes a provider the same one", () => {
+    const base = { OPENAI_API_KEY: "k" };
+    const usual = getLlmProvider(base);
+    expect(getLlmProvider(base)).toBe(usual);
+    expect(getLlmProvider({ ...base, OPENAI_TEMPERATURE: "0.9" })).not.toBe(usual);
+  });
+});
+
 describe("OpenAI adapter", () => {
   const fakeClient = (message: Record<string, unknown>) => {
     const calls: Array<Record<string, unknown>> = [];
@@ -173,11 +202,85 @@ describe("OpenAI adapter", () => {
       tool_choice: "auto",
       tools: [{ type: "function", function: { name: "get_best_sellers" } }],
     });
-    expect(calls[0]).not.toHaveProperty("temperature");
     expect(response.toolCalls).toEqual([
       { id: "call_1", name: "get_best_sellers", arguments: '{"limit":3}' },
     ]);
     expect(response.usage).toEqual({ inputTokens: 12, outputTokens: 5 });
+  });
+
+  it("sends the temperature it is given, and none when it is given none", async () => {
+    const low = fakeClient({ content: "Done" });
+    await createOpenAiProvider({ apiKey: "k", model: "gpt-4o", temperature: 0.2, client: low.client }).complete({
+      messages: [],
+      tools: [],
+    });
+    expect(low.calls[0].temperature).toBe(0.2);
+
+    // Zero is a temperature, not "none".
+    const zero = fakeClient({ content: "Done" });
+    await createOpenAiProvider({ apiKey: "k", model: "gpt-4o", temperature: 0, client: zero.client }).complete({
+      messages: [],
+      tools: [],
+    });
+    expect(zero.calls[0].temperature).toBe(0);
+
+    const none = fakeClient({ content: "Done" });
+    await createOpenAiProvider({ apiKey: "k", model: "gpt-4o", client: none.client }).complete({
+      messages: [],
+      tools: [],
+    });
+    expect(none.calls[0]).not.toHaveProperty("temperature");
+  });
+
+  it("asks again without a temperature when the model will not take one, and sends none after that", async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const refusing = {
+      chat: {
+        completions: {
+          create: async (params: Record<string, unknown>) => {
+            calls.push(params);
+            if ("temperature" in params) {
+              throw Object.assign(
+                new Error("Unsupported value: 'temperature' does not support 0.2 with this model."),
+                { status: 400, param: "temperature" },
+              );
+            }
+            return { choices: [{ message: { content: "Hello" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } };
+          },
+        },
+      },
+    } as never;
+    const provider = createOpenAiProvider({ apiKey: "k", model: "reasoner", temperature: 0.2, client: refusing });
+
+    // The shopper still gets an answer: the chat never stops over this.
+    expect((await provider.complete({ messages: [], tools: [] })).content).toBe("Hello");
+    expect(calls.map((call) => "temperature" in call)).toEqual([true, false]);
+    // Learned once: the next request does not try it again.
+    await provider.complete({ messages: [], tools: [] });
+    expect(calls.map((call) => "temperature" in call)).toEqual([true, false, false]);
+  });
+
+  it("does not hide any other refusal behind that", async () => {
+    for (const failure of [
+      Object.assign(new Error("Rate limit reached"), { status: 429 }),
+      Object.assign(new Error("Invalid value for 'model'"), { status: 400, param: "model" }),
+      Object.assign(new Error("temperature of the server room is too high"), { status: 500 }),
+    ]) {
+      let asked = 0;
+      const failing = {
+        chat: {
+          completions: {
+            create: async () => {
+              asked += 1;
+              throw failure;
+            },
+          },
+        },
+      } as never;
+      const provider = createOpenAiProvider({ apiKey: "k", model: "m", temperature: 0.2, client: failing });
+      await expect(provider.complete({ messages: [], tools: [] })).rejects.toBe(failure);
+      expect(asked).toBe(1);
+    }
   });
 
   it("passes tool_choice none and omits tools when there are none", async () => {

@@ -18,6 +18,12 @@ export interface OpenAiProviderOptions {
   /** Point at any OpenAI-compatible endpoint (Azure, OpenRouter, a local server). */
   baseURL?: string;
   maxOutputTokens?: number;
+  /**
+   * How freely the model words its answers: 0 keeps closest to what it was
+   * given, 2 wanders most. Left out, none is sent and the model uses its own
+   * default (1 for OpenAI's chat models).
+   */
+  temperature?: number;
   timeoutMs?: number;
   /** Injected in tests. */
   client?: Pick<OpenAI, "chat">;
@@ -56,10 +62,22 @@ export function toOpenAiMessages(
   });
 }
 
+/** True for the error a model gives when it will not take the temperature it was sent. */
+function refusesTemperature(error: unknown): boolean {
+  const failure = error as { status?: unknown; param?: unknown; message?: unknown } | null;
+  if (!failure || failure.status !== 400) return false;
+  return failure.param === "temperature" || /temperature/i.test(String(failure.message ?? ""));
+}
+
 /**
  * Chat Completions adapter. Works with GPT-4o and with any server that speaks
- * the same protocol. Deliberately sends no `temperature`: newer reasoning
- * models reject non-default values, and the default is fine for this use.
+ * the same protocol.
+ *
+ * A temperature is sent when one is given. Some models (the reasoning ones)
+ * take only their own default and refuse the request outright for any other
+ * value. The first time that happens the request is sent again without one,
+ * and none is sent from then on, so setting a temperature can never stop the
+ * chat from answering.
  */
 export function createOpenAiProvider(
   options: OpenAiProviderOptions,
@@ -72,6 +90,8 @@ export function createOpenAiProvider(
       timeout: options.timeoutMs ?? 30_000,
       maxRetries: 1,
     });
+
+  let temperature = options.temperature;
 
   return {
     name: `openai:${options.model}`,
@@ -86,17 +106,32 @@ export function createOpenAiProvider(
         },
       }));
 
-      const completion = await client.chat.completions.create(
-        {
-          model: options.model,
-          messages: toOpenAiMessages(request.messages),
-          ...(tools.length
-            ? { tools, tool_choice: request.toolChoice ?? ("auto" as const) }
-            : {}),
-          max_completion_tokens: options.maxOutputTokens ?? 1200,
-        },
-        { signal: request.signal },
-      );
+      const ask = (withTemperature: number | undefined) =>
+        client.chat.completions.create(
+          {
+            model: options.model,
+            messages: toOpenAiMessages(request.messages),
+            ...(tools.length
+              ? { tools, tool_choice: request.toolChoice ?? ("auto" as const) }
+              : {}),
+            max_completion_tokens: options.maxOutputTokens ?? 1200,
+            ...(withTemperature === undefined ? {} : { temperature: withTemperature }),
+          },
+          { signal: request.signal },
+        );
+
+      let completion;
+      try {
+        completion = await ask(temperature);
+      } catch (error) {
+        if (temperature === undefined || !refusesTemperature(error)) throw error;
+        // This model takes only its own default: stop sending one.
+        temperature = undefined;
+        console.warn(
+          `[shopi-assist] model ${options.model} does not take a temperature; using its default`,
+        );
+        completion = await ask(undefined);
+      }
 
       const message = completion.choices[0]?.message;
       const toolCalls: LlmToolCall[] = [];
