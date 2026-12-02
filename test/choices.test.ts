@@ -7,6 +7,7 @@ import {
   liftChoices,
   asksAboutReturn,
   asksForProof,
+  saysWhetherOrderReturns,
   speaksOfReturningAnOrder,
   statesUnknownTracking,
 } from "../app/assistant/choices";
@@ -220,6 +221,33 @@ describe("an answer about returning an order", () => {
       "Order #1011 was delivered on November 26, 2026.",
     ]) {
       expect(speaksOfReturningAnOrder(reply), reply).toBe(false);
+    }
+  });
+});
+
+describe("a reply that says whether an order can be returned", () => {
+  it("is caught whatever words the shopper used", () => {
+    for (const reply of [
+      // What a shopper was really told for "and for order 1008": made up from the
+      // order's bare status, for an order that was never shown to be theirs.
+      "Order #1008 cannot be returned right now because it has already been delivered. If you need further assistance, please contact the store.",
+      "You can return order #1010, which includes 1 × The Collection Snowboard: Liquid.",
+      "Order #1011 has been delivered, but I cannot confirm whether it can be returned.",
+      "Order 1012 can't be returned.",
+      "Unfortunately order #1009 is not eligible for a return.",
+      "A return for order #1012 is already in progress.",
+    ]) {
+      expect(saysWhetherOrderReturns(reply), reply).toBe(true);
+    }
+    for (const reply of [
+      // An offer in passing, a question, the store's policy, or no order at all.
+      "Order #1011 was delivered. If you would like to return something from it, tell me.",
+      "Which order would you like to return: #1010 or #1012?",
+      "You can return unused items within 30 days of delivery.",
+      "Order #1008 was delivered on November 26, 2026.",
+      "Please fill in the return form below.",
+    ]) {
+      expect(saysWhetherOrderReturns(reply), reply).toBe(false);
     }
   });
 });

@@ -366,6 +366,35 @@ describe("handleChatTurn", () => {
       expect(corrected).toMatch(/call list_returnable_orders and offer only the orders it says can be returned/);
     });
 
+    it("is not sent when the shopper's message never says return: 'and for order 1008'", async () => {
+      await saveSettings(SHOP_A, { orderLookupEnabled: true, allowReturns: true }, db);
+      // What a shopper was really told, after returns of other orders: the
+      // order's bare status, and a reason made up from it. The order was
+      // never shown to be theirs, and its phone number was a different one.
+      const madeUp = "Order #1008 cannot be returned right now because it has already been delivered.";
+      const provider = scriptedProvider([
+        { ...callTool("get_order_status", { orderNumber: "1008" }), usage },
+        { ...text(madeUp), usage },
+        { ...callTool("request_return", { orderNumber: "1008", phone: "+15550001111" }), usage },
+        { ...text("I couldn't match order #1008 with that phone number. Could you give me the email address or phone number used on that order?"), usage },
+      ]);
+      // The store's system knows no order with that number and that phone.
+      const admin = fakeGraphql(
+        { shop: { name: "Shop A" }, orders: { nodes: [shipped("#1008")] } },
+        { orders: { nodes: [{ ...shipped("#1008"), phone: null, shippingAddress: { phone: "+15559998888" } }] } },
+      );
+      const result = await turn({ message: "and for order 1008", admin }, { provider });
+
+      expect(result.reply).toMatch(/couldn't match order #1008 with that phone number/);
+      expect(result.reply).not.toContain("already been delivered");
+      expect(provider.requests[2].messages[0].content as string).toMatch(
+        /Correction: your draft reply spoke about returning an order, but you did not ask your return tools/,
+      );
+      // The return tool refused the phone number: nothing about the order was given out.
+      const refused = provider.requests[3].messages.at(-1)!.content as string;
+      expect(refused).toMatch(/No order matches that order number with that email or phone number/);
+    });
+
     it("leaves alone an answer the return tools gave, a question for the order number, and the store's policy", async () => {
       await saveSettings(SHOP_A, { orderLookupEnabled: true, allowReturns: true }, db);
       const fromTool = scriptedProvider([

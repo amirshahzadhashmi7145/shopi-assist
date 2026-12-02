@@ -45,6 +45,7 @@ import { allTools } from "./tools";
 import {
   asksAboutReturn,
   asksForProof,
+  saysWhetherOrderReturns,
   speaksOfReturningAnOrder,
   statesUnknownTracking,
   asksReturnReason,
@@ -540,8 +541,11 @@ export async function handleChatTurn(
     if (
       input.audience === "shopper" &&
       tools.some((tool) => tool.name === "request_return") &&
-      asksAboutReturn(message) &&
-      speaksOfReturningAnOrder(turn.reply) &&
+      // The shopper asked about a return and the reply names an order, or
+      // the reply itself says whether an order can be returned, whatever
+      // the shopper's words were ("and for order 1008").
+      ((asksAboutReturn(message) && speaksOfReturningAnOrder(turn.reply)) ||
+        saysWhetherOrderReturns(turn.reply)) &&
       !context.turn.returnsAsked
     ) {
       const first = turn.usage;

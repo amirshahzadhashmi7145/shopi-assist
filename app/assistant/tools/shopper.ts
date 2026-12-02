@@ -1303,7 +1303,7 @@ async function countLookup(context: ToolContext, limits: LookupLimit[]): Promise
   }
 }
 const ORDER_NOT_FOUND =
-  "No order matches that order number with that email or phone number. Ask the shopper to double-check both, or to contact the store.";
+  "No order matches that order number with that email or phone number. The order may have been placed with a different email address or phone number than the one given, for example one given earlier for another order: ask the shopper for the email address or phone number used on this order, and to check the order number, or to contact the store.";
 
 /** A phone number as digits only, without the zeros people put in front. */
 function phoneDigits(value: string | null | undefined): string {

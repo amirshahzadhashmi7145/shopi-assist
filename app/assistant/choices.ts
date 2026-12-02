@@ -271,5 +271,28 @@ export function asksAboutReturn(message: string): boolean {
  * chat said earlier about a return that had since been sent.
  */
 export function speaksOfReturningAnOrder(reply: string): boolean {
-  return /\breturn/i.test(reply) && /(?:#|\border\s*(?:number|no\.?)?\s*#?\s*)\d{3,}/i.test(reply);
+  return /\breturn/i.test(reply) && NAMES_AN_ORDER.test(reply);
+}
+
+const NAMES_AN_ORDER = /(?:#|\border\s*(?:number|no\.?)?\s*#?\s*)\d{3,}/i;
+
+/**
+ * True when the reply says whether a particular order can be returned: it
+ * names an order and says that it, or something on it, can or cannot go
+ * back ("Order #1008 cannot be returned right now because it has already
+ * been delivered"). Unlike speaksOfReturningAnOrder this does not need the
+ * shopper to have used the word: a model said exactly that to "and for
+ * order 1008", after returns of other orders, from the order's bare status
+ * and without checking that the order was the shopper's.
+ *
+ * An offer made in passing is not such a claim ("If you would like to
+ * return something from it, tell me").
+ */
+export function saysWhetherOrderReturns(reply: string): boolean {
+  if (!NAMES_AN_ORDER.test(reply)) return false;
+  return (
+    /\b(can(?:not|'t| not)?|could(?: not|n't)?|(?:un)?able to|(?:in)?eligible|eligibility)\b[^.?!\n]{0,80}\breturn/i.test(
+      reply,
+    ) || /\breturn(?:ed|able|s)?\b[^.?!\n]{0,60}\b(not possible|in progress|already)\b/i.test(reply)
+  );
 }
