@@ -192,7 +192,11 @@ describe("keeping the document", () => {
       return provider.requests[0].messages[0].content as string;
     };
     const prompt = await ask(SHOP_A);
-    expect(prompt).toContain('From a document the owner uploaded:\n"""\nBoards run small. Choose one size up.\n"""');
+    expect(prompt).toContain('"""\nBoards run small. Choose one size up.\n"""');
+    // Where the document and the store's live data or the owner's picks disagree, the document loses.
+    expect(prompt).toContain(
+      "From a document the owner uploaded (where it disagrees with what your tools return or with the owner's other notes, go by those, not by the document):",
+    );
     expect(prompt).toContain("Notes from the store owner.");
     expect(await ask(SHOP_B)).not.toContain("document the owner uploaded");
   });

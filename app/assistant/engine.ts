@@ -3,6 +3,7 @@ import type {
   LlmProvider,
   LlmUsage,
 } from "./llm/provider";
+import { addUsage } from "./usage";
 import {
   executeToolCall,
   toLlmToolSpecs,
@@ -79,8 +80,7 @@ export async function runAssistantTurn(
       toolChoice: isLastStep ? "none" : "auto",
       signal: input.signal,
     });
-    usage.inputTokens += response.usage?.inputTokens ?? 0;
-    usage.outputTokens += response.usage?.outputTokens ?? 0;
+    addUsage(usage, response.usage);
 
     if (isLastStep || response.toolCalls.length === 0) {
       reply = (response.content ?? "").trim();

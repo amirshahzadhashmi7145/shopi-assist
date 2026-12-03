@@ -192,3 +192,24 @@ model ConversationOrder {
   @@unique([conversationId, orderId])
   @@index([shop])
 }
+
+// What a shop's assistant used on one day (UTC), and what that cost. Counts
+// and money only: nothing of what was said. See usage.server.ts.
+model UsageDay {
+  shop              String
+  // "2026-12-03"
+  day               String
+  // Replies given: storefront chats, the merchant's own test chats and the
+  // store assistant alike, since each of them is paid for.
+  replies           Int    @default(0)
+  // Everything sent to the model, of which `cachedInputTokens` was billed at
+  // the lower price for input the model had seen moments before.
+  inputTokens       Int    @default(0)
+  cachedInputTokens Int    @default(0)
+  outputTokens      Int    @default(0)
+  // Millionths of a US dollar, at the prices in force when it was used, so a
+  // later change of price does not rewrite what earlier days cost.
+  costMicros        Int    @default(0)
+
+  @@id([shop, day])
+}

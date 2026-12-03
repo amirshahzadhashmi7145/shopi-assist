@@ -152,6 +152,7 @@ export function createOpenAiProvider(
           ? {
               inputTokens: completion.usage.prompt_tokens,
               outputTokens: completion.usage.completion_tokens,
+              cachedInputTokens: completion.usage.prompt_tokens_details?.cached_tokens ?? 0,
             }
           : undefined,
       };

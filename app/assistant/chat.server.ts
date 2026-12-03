@@ -7,7 +7,7 @@ import type { PrismaClient } from "@prisma/client";
 
 import prisma from "../db.server";
 import { runAssistantTurn } from "./engine";
-import { getLlmProvider } from "./llm/index.server";
+import { getLlmProvider, getLlmStatus } from "./llm/index.server";
 import type { LlmProvider } from "./llm/provider";
 import { buildSystemPrompt } from "./prompts";
 import {
@@ -66,6 +66,8 @@ import type {
   KnownOrder,
   ProductCard,
 } from "./types";
+import { addUsage, readTokenRates, type TokenRates } from "./usage";
+import { recordUsage } from "./usage.server";
 
 export const MAX_MESSAGE_LENGTH = 2000;
 /** How long a turn waits for the store's facts to be read again before going ahead. */
@@ -151,6 +153,8 @@ export interface ChatDeps {
   rateLimiter: RateLimiter;
   tokenBudget: DailyBudget;
   tools: ToolDefinition[];
+  /** What tokens cost, for the shop's record of its usage. null: not known. */
+  tokenRates: TokenRates | null;
   now: () => Date;
 }
 
@@ -215,6 +219,7 @@ export async function handleChatTurn(
     rateLimiter: overrides.rateLimiter ?? defaultRateLimiter,
     tokenBudget: overrides.tokenBudget ?? defaultTokenBudget,
     tools: overrides.tools ?? allTools,
+    tokenRates: "tokenRates" in overrides ? overrides.tokenRates! : readTokenRates(getLlmStatus().model),
     now: overrides.now ?? (() => new Date()),
   };
   const now = deps.now();
@@ -542,8 +547,7 @@ export async function handleChatTurn(
       turn = await run(
         `\n\nCorrection: your draft reply asked the shopper for an email address or phone number. Do not ask for either. The orders named above are already known to be theirs${signedIn ? " because they are signed in" : ""}. Use your tool now with the order number of the order this conversation is about, and ask only for what the tool's answer says is missing.`,
       );
-      turn.usage.inputTokens += first.inputTokens;
-      turn.usage.outputTokens += first.outputTokens;
+      addUsage(turn.usage, first);
     }
     // Whether an order can be returned is known only from asking Shopify
     // about that order, in this turn. A model has said "you can return order
@@ -569,8 +573,7 @@ export async function handleChatTurn(
         turn = await run(
           `\n\nCorrection: your draft reply spoke about returning order ${missed.map((name) => `#${name}`).join(" and ")}, but you did not ask your return tool about ${missed.length === 1 ? "that order" : "those orders"} in this reply. What can be returned is never known from an order's status, from another order, from earlier in this chat or from memory. Do it now: call the return tool with that order number, and with the email address or phone number the shopper gave earlier in this chat if they gave one. Then answer only from what the tool says about that order. If it says no order matches, the order may have been placed with other contact details: ask for the email address or phone number used on it.`,
         );
-        turn.usage.inputTokens += first.inputTokens;
-        turn.usage.outputTokens += first.outputTokens;
+        addUsage(turn.usage, first);
         if (unasked().length) {
           console.warn(`[shopi-assist] reply withheld shop=${input.shop} reason=unchecked_return`);
           turn = { ...turn, reply: RETURN_NOT_CHECKED, cards: [], actions: [] };
@@ -592,8 +595,7 @@ export async function handleChatTurn(
         turn = await run(
           "\n\nCorrection: your draft reply gave a tracking number or tracking link that your tools did not return in this reply. That is never allowed. Look the order up again now with your tool, and give a tracking number or link only if the tool's answer for that same order lists it, copied exactly. If the answer lists no tracking, tell the shopper that no tracking number has been added to that order yet.",
         );
-        turn.usage.inputTokens += first.inputTokens;
-        turn.usage.outputTokens += first.outputTokens;
+        addUsage(turn.usage, first);
         if (unknown()) {
           console.warn(`[shopi-assist] reply withheld shop=${input.shop} reason=unknown_tracking`);
           turn = { ...turn, reply: TRACKING_NOT_CONFIRMED, cards: [], actions: [] };
@@ -616,6 +618,13 @@ export async function handleChatTurn(
   }
 
   deps.tokenBudget.add(turn.usage.inputTokens + turn.usage.outputTokens, now);
+  // What the reply cost, kept by the day for the shop's home page. A reply
+  // is never lost for want of the record.
+  await recordUsage(deps.db, input.shop, turn.usage, deps.tokenRates, now).catch((error: unknown) => {
+    console.error(
+      `[shopi-assist] could not record usage shop=${input.shop} error=${error instanceof Error ? error.name : "unknown"}`,
+    );
+  });
 
   // 6. Persist the exchange only once it has succeeded.
   await appendExchange(

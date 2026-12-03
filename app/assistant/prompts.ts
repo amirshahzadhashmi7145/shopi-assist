@@ -231,7 +231,13 @@ function shopperPrompt(input: PromptInput): string {
     ownerBlock("Shipping and delivery", knowledge.shippingInfo, 1500) +
     ownerBlock("Answers the owner chose for common questions", input.topicNotes, 3000) +
     ownerBlock("Other things shoppers often ask", knowledge.faq, 3000) +
-    ownerBlock("From a document the owner uploaded", knowledge.document, KNOWLEDGE_FILE_MAX_CHARS) +
+    // The document is the least certain of the owner's notes: uploaded once,
+    // in bulk, and not kept up with the store. Where it disagrees, it loses.
+    ownerBlock(
+      "From a document the owner uploaded (where it disagrees with what your tools return or with the owner's other notes, go by those, not by the document)",
+      knowledge.document,
+      KNOWLEDGE_FILE_MAX_CHARS,
+    ) +
     ownerBlock("Additional guidance", input.merchantInstructions, 2000);
 
   const cartRule = !input.cart

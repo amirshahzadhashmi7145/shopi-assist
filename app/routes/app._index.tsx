@@ -6,6 +6,8 @@ import { getLlmStatus } from "../assistant/llm/index.server";
 import { getSettings, getSetupState, setupProgress } from "../assistant/settings.server";
 import { syncStoreFactsForPage } from "../assistant/store-facts.server";
 import { chatAnalytics } from "../assistant/store.server";
+import { readTokenRates } from "../assistant/usage";
+import { usageCost } from "../assistant/usage.server";
 import { ChatAnalyticsSection } from "../components/ChatAnalytics";
 import { PAGE_WIDTH, PageColumns } from "../components/PageColumns";
 import { activateWidgetUrl, useEmbedStatus } from "../components/useEmbedStatus";
@@ -27,10 +29,23 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     .then((clients) => syncStoreFactsForPage(shop, clients, { maxAgeMs: 60 * 1000 }))
     .catch(() => undefined);
 
-  const [settings, analytics] = await Promise.all([getSettings(shop), chatAnalytics(db, shop)]);
   // Which model answers, and how it is connected, is the app operator's
-  // business: the merchant is told only whether the assistant can answer.
+  // business: the merchant is told only whether the assistant can answer,
+  // and what its answers have cost.
   const llm = getLlmStatus();
+  const [settings, analytics, cost] = await Promise.all([
+    getSettings(shop),
+    chatAnalytics(db, shop),
+    // Shown only when the price of an answer is known; the page never fails for it.
+    readTokenRates(llm.model)
+      ? usageCost(db, shop).catch((error: unknown) => {
+          console.error(
+            `[shopi-assist] could not read usage shop=${shop} error=${error instanceof Error ? error.name : "unknown"}`,
+          );
+          return null;
+        })
+      : null,
+  ]);
   if (!llm.ready) console.warn(`[shopi-assist] assistant not ready: ${llm.problem}`);
 
   return {
@@ -42,6 +57,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     setupCompleted: setup.completed,
     progress: setupProgress(settings),
     analytics,
+    cost,
     retentionDays: settings.retentionDays,
     llmReady: llm.ready,
   };
@@ -58,6 +74,7 @@ export default function Home() {
     apiKey,
     chatEnabled,
     analytics,
+    cost,
     retentionDays,
     llmReady,
     setupCompleted,
@@ -195,7 +212,7 @@ export default function Home() {
           </s-banner>
         )}
 
-        <ChatAnalyticsSection analytics={analytics} retentionDays={retentionDays} />
+        <ChatAnalyticsSection analytics={analytics} cost={cost} retentionDays={retentionDays} />
       </PageColumns>
     </s-page>
   );

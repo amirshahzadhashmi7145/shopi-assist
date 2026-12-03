@@ -184,14 +184,15 @@ describe("runAssistantTurn", () => {
   it("adds up token usage across steps", async () => {
     const provider = scriptedProvider([
       { ...callTool("get_best_sellers"), usage: { inputTokens: 100, outputTokens: 10 } },
-      { ...text("Done."), usage: { inputTokens: 150, outputTokens: 20 } },
+      // The second step sends the first again: the model bills that part at less.
+      { ...text("Done."), usage: { inputTokens: 150, outputTokens: 20, cachedInputTokens: 90 } },
     ]);
     const result = await runAssistantTurn({
       ...base(),
       provider,
       history: [{ role: "user", content: "x" }],
     });
-    expect(result.usage).toEqual({ inputTokens: 250, outputTokens: 30 });
+    expect(result.usage).toEqual({ inputTokens: 250, outputTokens: 30, cachedInputTokens: 90 });
   });
 });
 

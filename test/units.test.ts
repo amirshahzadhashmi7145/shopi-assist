@@ -169,7 +169,7 @@ describe("OpenAI adapter", () => {
               calls.push(params);
               return {
                 choices: [{ message }],
-                usage: { prompt_tokens: 12, completion_tokens: 5 },
+                usage: { prompt_tokens: 12, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 8 } },
               };
             },
           },
@@ -205,7 +205,7 @@ describe("OpenAI adapter", () => {
     expect(response.toolCalls).toEqual([
       { id: "call_1", name: "get_best_sellers", arguments: '{"limit":3}' },
     ]);
-    expect(response.usage).toEqual({ inputTokens: 12, outputTokens: 5 });
+    expect(response.usage).toEqual({ inputTokens: 12, outputTokens: 5, cachedInputTokens: 8 });
   });
 
   it("sends the temperature it is given, and none when it is given none", async () => {

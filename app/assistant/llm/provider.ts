@@ -36,8 +36,11 @@ export interface LlmRequest {
 }
 
 export interface LlmUsage {
+  /** Everything sent to the model, cached or not. */
   inputTokens: number;
   outputTokens: number;
+  /** The part of `inputTokens` the provider billed at its lower, cached price. */
+  cachedInputTokens?: number;
 }
 
 export interface LlmResponse {
