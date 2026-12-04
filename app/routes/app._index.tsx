@@ -1,5 +1,5 @@
 import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { useLoaderData } from "react-router";
+import { useLoaderData, useOutletContext } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
 import { getLlmStatus } from "../assistant/llm/index.server";
@@ -9,11 +9,13 @@ import { chatAnalytics } from "../assistant/store.server";
 import { readTokenRates } from "../assistant/usage";
 import { usageCost } from "../assistant/usage.server";
 import { ChatAnalyticsSection } from "../components/ChatAnalytics";
+import { CountDot } from "../components/CountDot";
 import { PAGE_WIDTH, PageColumns } from "../components/PageColumns";
 import { activateWidgetUrl, useEmbedStatus } from "../components/useEmbedStatus";
 import db from "../db.server";
 import { factClients } from "../facts-clients.server";
 import { authenticate } from "../shopify.server";
+import type { AppFrameContext } from "./app";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin, redirect } = await authenticate.admin(request);
@@ -81,6 +83,9 @@ export default function Home() {
     progress,
   } = useLoaderData<typeof loader>();
   const embedStatus = useEmbedStatus();
+  // Return requests from the chat that are waiting for an answer: counted by
+  // the frame around every page, shown here beside the app's name.
+  const { waitingReturns } = useOutletContext<AppFrameContext>() ?? { waitingReturns: null };
 
   // Opens the theme editor with the widget already toggled on; the merchant
   // only has to press Save. Shopify does not let apps do this step for them.
@@ -202,6 +207,12 @@ export default function Home() {
           Turn on chat widget
         </s-button>
       )}
+      {/* Shopify draws the page's own buttons in its title bar, from their words alone. */}
+      {waitingReturns ? (
+        <s-button slot="secondary-actions" href="/app/returns" tone="critical">
+          {`Return requests (${waitingReturns})`}
+        </s-button>
+      ) : null}
 
       <PageColumns aside={aside}>
         {!llmReady && (
@@ -212,7 +223,22 @@ export default function Home() {
           </s-banner>
         )}
 
-        <ChatAnalyticsSection analytics={analytics} cost={cost} retentionDays={retentionDays} />
+        <ChatAnalyticsSection
+          analytics={analytics}
+          cost={cost}
+          retentionDays={retentionDays}
+          notice={
+            waitingReturns ? (
+              <s-stack direction="inline" alignItems="center" gap="small-200">
+                <s-stack direction="inline" alignItems="center">
+                  <s-text>Return requests waiting</s-text>
+                  <CountDot count={waitingReturns} label="return requests waiting for your answer" />
+                </s-stack>
+                <s-button href="/app/returns">Review</s-button>
+              </s-stack>
+            ) : undefined
+          }
+        />
       </PageColumns>
     </s-page>
   );

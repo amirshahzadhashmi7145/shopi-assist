@@ -51,6 +51,18 @@ export const CHAT_RETURNS_QUERY = `#graphql
   }
 `;
 
+/** Admin API. Only how each noted return stands, for the count of those still waiting. */
+export const CHAT_RETURN_STATES_QUERY = `#graphql
+  query ShopiAssistChatReturnStates($ids: [ID!]!) {
+    nodes(ids: $ids) {
+      ... on Return {
+        id
+        status
+      }
+    }
+  }
+`;
+
 /** Admin API. Approves a return request, and tells the customer. */
 export const APPROVE_RETURN_MUTATION = `#graphql
   mutation ShopiAssistApproveReturn($input: ReturnApproveRequestInput!) {
@@ -188,6 +200,37 @@ export async function listChatReturns(
     };
   });
   return { rows, live: nodes !== null };
+}
+
+/**
+ * How many of the shop's chat returns are waiting for the merchant's answer
+ * right now, as Shopify has them. null when Shopify could not be asked: the
+ * counter is then left off, not shown as nought.
+ */
+export async function countWaitingReturns(
+  db: PrismaClient,
+  shop: string,
+  admin: GraphqlFn,
+): Promise<number | null> {
+  const noted = await db.chatReturn.findMany({
+    where: { shop },
+    orderBy: { createdAt: "desc" },
+    take: CHAT_RETURNS_SHOWN,
+    select: { returnId: true },
+  });
+  if (!noted.length) return 0;
+  try {
+    const data = await admin<{ nodes: Array<{ id: string; status: string } | null> }>(
+      CHAT_RETURN_STATES_QUERY,
+      { ids: noted.map((row) => row.returnId) },
+    );
+    return data.nodes.filter((node) => node?.status === "REQUESTED").length;
+  } catch (error) {
+    console.error(
+      `[shopi-assist] could not count waiting returns shop=${shop} error=${error instanceof Error ? error.name : "unknown"}`,
+    );
+    return null;
+  }
 }
 
 export type ReturnAnswer =

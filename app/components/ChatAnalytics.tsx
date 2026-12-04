@@ -3,6 +3,8 @@
  * and a bar for each of the last seven days, drawn from the shop's own chats.
  * Plain SVG and markup: no chart library.
  */
+import type { ReactNode } from "react";
+
 import type { ChatAnalytics } from "../assistant/store.server";
 import { formatUsd, formatUsdFine, type UsageCost } from "../assistant/usage";
 
@@ -161,11 +163,14 @@ export function ChatAnalyticsSection({
   analytics,
   cost,
   retentionDays,
+  notice,
 }: {
   analytics: ChatAnalytics;
   /** What the assistant's answers have cost this month. Left out when no price is known. */
   cost?: UsageCost | null;
   retentionDays: number;
+  /** Something waiting on the merchant, shown at the end of the heading line. */
+  notice?: ReactNode;
 }) {
   const { conversations, shopperMessages, signedIn, ratings, lengths, perDay } = analytics;
   const rated = ratings.up + ratings.down;
@@ -178,8 +183,13 @@ export function ChatAnalyticsSection({
     new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" });
 
   return (
-    <s-section heading="How the chat is doing">
+    <s-section accessibilityLabel="How the chat is doing">
       <s-stack direction="block" gap="base">
+        {/* The section's own heading line, with room at its end for what is waiting on the merchant. */}
+        <s-grid gridTemplateColumns="1fr auto" gap="small-200" alignItems="center">
+          <s-heading>How the chat is doing</s-heading>
+          {notice ?? <span />}
+        </s-grid>
         <s-grid gridTemplateColumns="repeat(auto-fit, minmax(150px, 1fr))" gap="base">
           <Stat
             label="Conversations, last 7 days"
