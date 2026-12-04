@@ -664,7 +664,15 @@ describe("a return request from the form", () => {
     ]);
     // Noted for the merchant's Returns page: which return, on which order, and no more.
     expect(await db.chatReturn.findMany({ where: { shop: SHOP } })).toMatchObject([
-      { shop: SHOP, returnId: "gid://shopify/Return/9001", returnName: "#1005-R1", orderId: ORDER_ID, orderName: "#1005" },
+      {
+        shop: SHOP,
+        returnId: "gid://shopify/Return/9001",
+        returnName: "#1005-R1",
+        orderId: ORDER_ID,
+        orderName: "#1005",
+        // And the chat it was asked in, so the merchant can read what was said.
+        conversationId: conversation.id,
+      },
     ]);
     expect(admin.calls[2].variables).toEqual({
       input: {

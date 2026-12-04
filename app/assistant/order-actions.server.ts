@@ -576,7 +576,13 @@ async function requestReturn(
       record: (made) =>
         rememberChatReturn(
           deps.db,
-          { shop: grant.shop, orderId: grant.orderId, orderName: grant.orderName, ...made },
+          {
+            shop: grant.shop,
+            orderId: grant.orderId,
+            orderName: grant.orderName,
+            conversationId: grant.conversationId,
+            ...made,
+          },
           new Date(deps.now),
         ),
     },

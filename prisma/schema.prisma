@@ -229,6 +229,10 @@ model ChatReturn {
   orderId    String
   // "#1010"
   orderName  String
+  // The chat it was sent from, for a link to what was said. Not a relation:
+  // a chat is deleted after the shop's retention period, and the request
+  // stays listed without it.
+  conversationId String?
   createdAt  DateTime @default(now())
 
   @@unique([shop, returnId])

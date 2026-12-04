@@ -11,7 +11,7 @@ import {
   listChatReturns,
   rememberChatReturn,
 } from "../app/assistant/chat-returns.server";
-import { deleteShopData } from "../app/assistant/store.server";
+import { appendExchange, createConversation, deleteShopData } from "../app/assistant/store.server";
 import { ReturnsBoard, type ReturnsBoardProps } from "../app/components/ReturnsBoard";
 import { createTestDb } from "./helpers/db";
 import { fakeGraphql } from "./helpers/fakes";
@@ -113,6 +113,8 @@ describe("the return requests sent from the chat", () => {
       ],
       reason: "Too small",
       declined: null,
+      // Noted before chats were: there is none to point at.
+      conversation: null,
     });
     expect(rows[1].declined).toEqual({
       reason: "The item was a final sale",
@@ -120,6 +122,32 @@ describe("the return requests sent from the chat", () => {
     });
     // The page is given the app's own id for a row, never Shopify's.
     expect(JSON.stringify(rows)).not.toContain("gid://");
+  });
+
+  it("point at the chat they were sent from, while that chat is still on record", async () => {
+    const chat = await createConversation(db, { shop: SHOP_A, audience: "shopper", visitorId: "visitor-0001" });
+    await appendExchange(db, SHOP_A, chat.id, "I want to return an order", "Here is the form.", { now: at("09:58") });
+    const deleted = await createConversation(db, { shop: SHOP_A, audience: "shopper", visitorId: "visitor-0002" });
+    const elsewhere = await createConversation(db, { shop: SHOP_B, audience: "shopper", visitorId: "visitor-0003" });
+    await rememberChatReturn(db, { shop: SHOP_A, ...made(1, 1005), conversationId: chat.id }, at("10:00"));
+    await rememberChatReturn(db, { shop: SHOP_A, ...made(2, 1006), conversationId: deleted.id }, at("10:01"));
+    // An id that is another shop's chat is never followed.
+    await rememberChatReturn(db, { shop: SHOP_A, ...made(3, 1007), conversationId: elsewhere.id }, at("10:02"));
+    await rememberChatReturn(db, { shop: SHOP_A, ...made(4, 1008) }, at("10:03"));
+    await db.conversation.delete({ where: { id: deleted.id } });
+
+    const { rows } = await listChatReturns(
+      db,
+      SHOP_A,
+      fakeGraphql({ nodes: [node(4, "REQUESTED"), node(3, "REQUESTED"), node(2, "REQUESTED"), node(1, "REQUESTED")] }),
+    );
+    expect(rows.map((row) => [row.orderName, row.conversation])).toEqual([
+      ["#1008", null],
+      ["#1007", "gone"],
+      ["#1006", "gone"],
+      ["#1005", { id: chat.id, startedAt: expect.any(String), messages: 2 }],
+    ]);
+    await db.conversation.deleteMany();
   });
 
   it("are still listed, without their state, when Shopify cannot be asked", async () => {
@@ -224,6 +252,7 @@ describe("the Returns page", () => {
     items: [{ title: "Trail Mug", quantity: 2 }],
     reason: "Too small",
     declined: null,
+    conversation: null,
     ...over,
   });
 
@@ -302,6 +331,23 @@ describe("the Returns page", () => {
     );
     // A merchant reads "customers", never "shoppers".
     expect(page.host.textContent).not.toMatch(/shopper/i);
+  });
+
+  it("links each request to the chat it came from, and says so when that chat is gone", () => {
+    const page = draw({
+      rows: [
+        row("a", "REQUESTED", { conversation: { id: "chat-1", startedAt: "2026-12-04T09:58:00.000Z", messages: 6 } }),
+        row("b", "REQUESTED", { orderName: "#1006", conversation: "gone" }),
+        row("c", "REQUESTED", { orderName: "#1007" }),
+      ],
+    });
+    const field = (id: string) => page.host.querySelector(`[data-conversation-of="${id}"]`);
+    expect(field("a")!.textContent).toBe("Conversation: Read the chat (6 messages)");
+    expect(field("a")!.querySelector("s-link")!.getAttribute("href")).toBe("/app/conversations?id=chat-1");
+    expect(field("b")!.textContent).toBe("Conversation: no longer on record");
+    expect(field("b")!.querySelector("s-link")).toBeNull();
+    // A request noted before chats were has no such line.
+    expect(field("c")).toBeNull();
   });
 
   it("approves with one press", () => {

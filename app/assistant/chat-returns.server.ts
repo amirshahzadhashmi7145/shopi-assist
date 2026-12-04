@@ -77,12 +77,21 @@ export const DECLINE_RETURN_MUTATION = `#graphql
  */
 export async function rememberChatReturn(
   db: PrismaClient,
-  made: { shop: string; returnId: string; returnName: string; orderId: string; orderName: string },
+  made: {
+    shop: string;
+    returnId: string;
+    returnName: string;
+    orderId: string;
+    orderName: string;
+    /** The chat it was sent from, when the server knows it. */
+    conversationId?: string | null;
+  },
   now: Date = new Date(),
 ): Promise<void> {
+  const { conversationId, ...which } = made;
   await db.chatReturn.upsert({
     where: { shop_returnId: { shop: made.shop, returnId: made.returnId } },
-    create: { ...made, createdAt: now },
+    create: { ...which, conversationId: conversationId || null, createdAt: now },
     update: {},
   });
 }
@@ -132,7 +141,18 @@ export async function listChatReturns(
     );
   }
 
+  // The chats the requests were sent from, as far as they are still on
+  // record: this shop's own customer chats and no others.
+  const chatIds = [...new Set(noted.flatMap((row) => (row.conversationId ? [row.conversationId] : [])))];
+  const chats = chatIds.length
+    ? await db.conversation.findMany({
+        where: { shop, id: { in: chatIds }, audience: "shopper", isPreview: false },
+        select: { id: true, createdAt: true, _count: { select: { messages: true } } },
+      })
+    : [];
+
   const rows = noted.map((row): ChatReturnRow => {
+    const chat = chats.find((candidate) => candidate.id === row.conversationId);
     const node = nodes?.find((candidate) => candidate?.id === row.returnId) ?? null;
     const lines = node?.returnLineItems.nodes ?? [];
     // One reason is given for the whole request in the chat's form.
@@ -160,6 +180,11 @@ export async function listChatReturns(
             note: node.decline.note?.trim() ?? "",
           }
         : null,
+      conversation: chat
+        ? { id: chat.id, startedAt: chat.createdAt.toISOString(), messages: chat._count.messages }
+        : row.conversationId
+          ? "gone"
+          : null,
     };
   });
   return { rows, live: nodes !== null };

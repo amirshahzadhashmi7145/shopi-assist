@@ -105,6 +105,19 @@ function ReturnCard({
             {row.reason}
           </s-text>
         )}
+        {row.conversation && (
+          <s-text data-conversation-of={row.id}>
+            <s-text color="subdued">Conversation: </s-text>
+            {row.conversation === "gone" ? (
+              "no longer on record"
+            ) : (
+              <s-link href={`/app/conversations?id=${row.conversation.id}`}>
+                Read the chat ({row.conversation.messages}{" "}
+                {row.conversation.messages === 1 ? "message" : "messages"})
+              </s-link>
+            )}
+          </s-text>
+        )}
         {row.declined && (row.declined.reason || row.declined.note) && (
           <s-text>
             <s-text color="subdued">You declined: </s-text>

@@ -48,6 +48,12 @@ export interface ChatReturnRow {
   reason: string;
   /** The reason and message given when it was declined. */
   declined: { reason: string; note: string } | null;
+  /**
+   * The chat the request was sent from: "open" with what a link to it needs,
+   * "gone" once it has been deleted (chats are kept only so long), and null
+   * for a request noted before chats were.
+   */
+  conversation: { id: string; startedAt: string; messages: number } | "gone" | null;
 }
 
 /** Waiting first, then the rest, each newest first. */

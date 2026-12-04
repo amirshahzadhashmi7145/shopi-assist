@@ -453,7 +453,8 @@ export async function handleChatTurn(
     cart: input.audience === "shopper" ? readCart(input.cart) : undefined,
     clientSupports: readSupports(input.supports),
     knownOrders: orders,
-    rememberReturn: (made) => rememberChatReturn(deps.db, { shop: input.shop, ...made }, now),
+    rememberReturn: (made) =>
+      rememberChatReturn(deps.db, { shop: input.shop, conversationId: conversation.id, ...made }, now),
     rememberOrder: async (order) => {
       if (orders.some((known) => known.id === order.id)) return;
       const verified: KnownOrder = { ...order, source: "verified" };
