@@ -684,7 +684,7 @@ describe("system prompts", () => {
     for (const abilities of [{ returns: true, returnForm: true }, { returns: true }]) {
       const withOrders = buildSystemPrompt({ ...input, audience: "shopper", abilities, knownOrders: known });
       expect(withOrders).toMatch(
-        /first check with list_returnable_orders: never offer or name an order to return from memory, because a return may have been asked for since/,
+        /check with list_returnable_orders and answer from what it says: never offer or name an order to return from memory, because a return may have been asked for since/,
       );
       expect(buildSystemPrompt({ ...input, audience: "shopper", abilities })).not.toMatch(/This chat already knows orders/);
     }

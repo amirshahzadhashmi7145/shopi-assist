@@ -11,6 +11,8 @@ import {
   saysWhetherOrderReturns,
   speaksOfReturningAnOrder,
   statesUnknownTracking,
+  asksForTypedAnswer,
+  choicesNameOrders,
 } from "../app/assistant/choices";
 
 describe("answers as buttons", () => {
@@ -270,5 +272,34 @@ describe("the orders a reply names", () => {
     // Not order numbers: a price, a date, a phone number with no order beside it.
     expect(ordersNamed("It costs $785.95 and was delivered on November 26, 2026. Call +12025550143.")).toEqual([]);
     expect(ordersNamed("Please give me your order number.")).toEqual([]);
+  });
+});
+
+describe("buttons under a question that has to be answered by typing", () => {
+  it("knows a question that asks for an order number, an email address or a phone number", () => {
+    for (const reply of [
+      "What is your order number?",
+      "What’s the order number?",
+      "Please send me the order number so I can check.",
+      "Could you give me the email address used on the order?",
+      "Which phone number did you use at checkout?",
+    ]) {
+      expect(asksForTypedAnswer(reply), reply).toBe(true);
+    }
+    for (const reply of [
+      "Which order do you mean?",
+      "Why are you returning it?",
+      "Shall I add it to your cart?",
+      // Said, not asked for.
+      "Your order number is on the confirmation we emailed.",
+    ]) {
+      expect(asksForTypedAnswer(reply), reply).toBe(false);
+    }
+  });
+
+  it("tells buttons that are order numbers from buttons that are not", () => {
+    expect(choicesNameOrders(["#1012", "#1008"])).toBe(true);
+    expect(choicesNameOrders(["Order 1012", "Another order"])).toBe(true);
+    expect(choicesNameOrders(["I have the order number", "I need help finding it"])).toBe(false);
   });
 });

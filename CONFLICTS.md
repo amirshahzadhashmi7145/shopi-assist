@@ -56,6 +56,7 @@ Every place in Shopi Assist where two things can disagree, and which one wins. E
 | An order number alone vs. a change, a cancellation or a return | Never granted. Proof is needed: the checkout email or the phone on the order, or an order the server already tied to this chat. |
 | An order proved earlier in this chat vs. asking for proof again | Not asked again. The model is stopped if it tries. |
 | An order proved earlier vs. a different order named now | The new order needs its own proof. Knowing one order says nothing about another. |
+| A reply that only names the customer's own orders ("which of #1012 or #1008?") vs. the rule that return answers are checked | Sent as it is: naming their orders claims nothing. Saying one of them can or cannot be returned still needs the check. |
 | A signed-in customer vs. a guest | A signed-in customer's own recent orders need no proof. The customer's id is taken only from Shopify's signed request. |
 | What the browser or the model says about whose order it is vs. what the server checked | Only the server's own check against Shopify counts. |
 

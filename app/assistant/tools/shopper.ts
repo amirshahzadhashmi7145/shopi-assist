@@ -1203,9 +1203,12 @@ const listReturnableOrders = defineTool({
         cannotBeReturned: checks
           .filter((check) => check.items.length === 0)
           .map((check) => ({ order: check.name, because: check.reason })),
+        // What to do with the answer travels with the answer, not in the
+        // standing instructions: the shopper is shown their orders as they
+        // stand, and told how to ask about one that is not among them.
         note: returnable.length
-          ? "Offer only the returnable orders. If the shopper names one of the others, tell them why it cannot be returned."
-          : "None of the shopper's orders can be returned right now. Tell them so, with the reasons, instead of asking which order.",
+          ? "These are the shopper's own orders as they stand right now. Tell them so: list each order with what is said about it here, ask which of the returnable ones they want to return, and say that for any other order they can give its order number. Offer only the returnable ones for a return."
+          : "These are the shopper's own orders as they stand right now, and none of them can be returned. Tell them so, listing each order with its reason, and say that for any other order they can give its order number. Do not ask which of these they want to return.",
       },
     };
   },
@@ -1214,7 +1217,7 @@ const listReturnableOrders = defineTool({
 const offerChoices = defineTool({
   name: "offer_choices",
   description:
-    "Show the possible answers to the question you are about to ask as buttons under your reply, so the shopper can tap one instead of typing. Use it whenever you ask the shopper to pick from a short fixed list: which of their orders, a reason, a size, yes or no. Then ask the question in one short sentence and do not list the options in your reply. One question at a time.",
+    "Show the possible answers to the question you are about to ask as buttons under your reply, so the shopper can tap one instead of typing. Use it whenever you ask the shopper to pick from a short fixed list: which of their orders, a reason, a size, yes or no. Then ask the question in one short sentence and do not list the options in your reply. One question at a time. Not for a question whose answer the shopper has to type themselves, such as an order number, an email address or a phone number: just ask for it.",
   audiences: ["shopper"],
   schema: z.object({
     options: z
