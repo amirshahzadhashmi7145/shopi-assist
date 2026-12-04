@@ -744,7 +744,7 @@ describe("chat widget", () => {
     expect(lastBody(fetchMock).message).toBe("Damaged or defective");
     expect(widget.bubbles().slice(-2)).toEqual(["Damaged or defective", "Thanks."]);
     // Every message says this widget can draw answer buttons.
-    expect(lastBody(fetchMock).supports).toEqual(["choices"]);
+    expect(lastBody(fetchMock).supports).toEqual(["choices", "return_form"]);
 
     // Other hands over the text box instead of sending anything.
     const sent = fetchMock.mock.calls.length;
@@ -2559,6 +2559,267 @@ describe("chat widget", () => {
     });
   });
 
+  describe("the return form", () => {
+    const returnForm = (overrides: Record<string, unknown> = {}) => ({
+      type: "order_action",
+      kind: "return",
+      order: "#1010",
+      token: "signed-grant-for-1010",
+      title: "Return items from order #1010",
+      lines: [],
+      note: "The store reviews your request and replies by email. It is a request, not an approval.",
+      confirmLabel: "Request return",
+      items: [
+        { id: "501", title: "Trail Mug", quantity: 2 },
+        { id: "502", title: "Camp Blanket", quantity: 1 },
+        { id: "503", title: '<img src=x onerror="window.hacked=1">', quantity: 3 },
+      ],
+      reasons: [
+        { value: "changed_my_mind", label: "Changed my mind" },
+        { value: "too_small", label: "Too small" },
+        { value: "other", label: "Other" },
+      ],
+      ...overrides,
+    });
+    const posts = () =>
+      orderMock.mock.calls
+        .filter((call) => (call[1] as RequestInit | undefined)?.method === "POST")
+        .map((call) => JSON.parse((call[1] as RequestInit).body as string));
+    const sent =
+      "Your return request for order #1010 has been sent: 2 \u00d7 Trail Mug. It is a request, not an approval.";
+
+    async function showForm(action: Record<string, unknown> = returnForm()) {
+      fetchMock.mockImplementation(() => reply("Fill in the form below.", { actions: [action] }));
+      orderMock.mockImplementation(() =>
+        jsonResponse({ ok: true, step: "return", order: { name: "#1010" }, message: sent }),
+      );
+      const widget = mountWidget();
+      widget.launcher.click();
+      widget.send("i want to return order 1010");
+      await flush();
+      const form = () => widget.root.querySelector<HTMLFormElement>(".sa-return");
+      const rows = () => Array.from(form()!.querySelectorAll<HTMLLIElement>(".sa-order-line"));
+      const tick = (index: number) => rows()[index].querySelector<HTMLInputElement>(".sa-order-pick")!;
+      const stepper = (index: number) => {
+        const row = rows()[index];
+        const [less, more] = Array.from(row.querySelectorAll<HTMLButtonElement>(".sa-stepper-button"));
+        return {
+          shown: !row.querySelector<HTMLElement>(".sa-order-edit")!.hidden,
+          count: row.querySelector(".sa-stepper-count")!.textContent,
+          less,
+          more,
+        };
+      };
+      return {
+        widget,
+        form,
+        rows,
+        tick,
+        stepper,
+        reason: () => form()!.querySelector<HTMLSelectElement>("#sa-return-reason")!,
+        note: () => form()!.querySelector<HTMLInputElement>("#sa-return-note")!,
+        status: () => form()!.querySelector(".sa-order-status")!,
+        pick(index: number) {
+          tick(index).click();
+        },
+        choose(value: string) {
+          const select = form()!.querySelector<HTMLSelectElement>("#sa-return-reason")!;
+          select.value = value;
+          select.dispatchEvent(new Event("change"));
+        },
+        send() {
+          form()!.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+        },
+      };
+    }
+
+    it("lists what can be returned, for the shopper to tick, with nothing ticked for them", async () => {
+      const shown = await showForm();
+      const form = shown.form()!;
+
+      expect(form.querySelector(".sa-order-title")!.textContent).toBe("Return items from order #1010");
+      expect(shown.rows().map((row) => row.querySelector(".sa-order-item")!.textContent)).toEqual([
+        "Trail Mug",
+        "Camp Blanket",
+        '<img src=x onerror="window.hacked=1">',
+      ]);
+      // Whatever the server sends is shown as text, never as markup.
+      expect(form.querySelector("img")).toBeNull();
+      expect((window as unknown as { hacked?: number }).hacked).toBeUndefined();
+
+      expect([0, 1, 2].map((index) => shown.tick(index).checked)).toEqual([false, false, false]);
+      // How many of each there are to return is said before anything is ticked.
+      expect(shown.rows().map((row) => row.querySelector<HTMLElement>(".sa-order-quantity")?.textContent ?? null)).toEqual([
+        "2 available",
+        null,
+        "3 available",
+      ]);
+      expect([0, 1, 2].map((index) => shown.stepper(index).shown)).toEqual([false, false, false]);
+      // A tick box is named by the item beside it.
+      expect(shown.tick(0).closest("label")!.textContent).toBe("Trail Mug");
+
+      expect(Array.from(shown.reason().options).map((option) => [option.value, option.textContent])).toEqual([
+        ["", "Choose a reason\u2026"],
+        ["changed_my_mind", "Changed my mind"],
+        ["too_small", "Too small"],
+        ["other", "Other"],
+      ]);
+      expect(form.querySelector<HTMLElement>("#sa-return-note")!.closest<HTMLElement>(".sa-field")!.hidden).toBe(true);
+      expect(Array.from(form.querySelectorAll("button")).slice(-2).map((button) => button.textContent)).toEqual([
+        "Request return",
+        "Not now",
+      ]);
+      // Nothing has been asked of the store yet.
+      expect(posts()).toEqual([]);
+    });
+
+    it("lets the shopper set how many of an item, up to what can be returned", async () => {
+      const shown = await showForm();
+      shown.pick(0);
+      expect(shown.stepper(0)).toMatchObject({ shown: true, count: "1" });
+      expect(shown.stepper(0).less.disabled).toBe(true);
+      // Once ticked, the stepper says how many there are instead.
+      expect(shown.rows()[0].querySelector<HTMLElement>(".sa-order-quantity")!.hidden).toBe(true);
+      expect(shown.rows()[0].querySelector(".sa-order-limit")!.textContent).toBe("of 2");
+
+      shown.stepper(0).more.click();
+      expect(shown.stepper(0).count).toBe("2");
+      // No more than can go back.
+      expect(shown.stepper(0).more.disabled).toBe(true);
+      shown.stepper(0).more.click();
+      expect(shown.stepper(0).count).toBe("2");
+      shown.stepper(0).less.click();
+      expect(shown.stepper(0).count).toBe("1");
+
+      // One of something has no quantity to set.
+      shown.pick(1);
+      expect(shown.stepper(1).shown).toBe(false);
+      // Unticked again, its stepper goes away.
+      shown.pick(0);
+      expect(shown.stepper(0).shown).toBe(false);
+    });
+
+    it("sends exactly what was ticked, how many and why, with the grant, and only when the button is pressed", async () => {
+      const shown = await showForm();
+      shown.pick(0);
+      shown.stepper(0).more.click();
+      shown.pick(2);
+      shown.choose("too_small");
+      expect(posts()).toEqual([]);
+
+      shown.send();
+      await flush();
+
+      expect(posts()).toEqual([
+        {
+          step: "return",
+          token: "signed-grant-for-1010",
+          items: [
+            { id: "501", quantity: 2 },
+            { id: "503", quantity: 1 },
+          ],
+          reason: "too_small",
+        },
+      ]);
+      // The form goes, and the store's answer stands in the chat.
+      expect(shown.form()).toBeNull();
+      expect(shown.widget.all(".sa-notice").at(-1)!.textContent).toBe(sent);
+      // Not a message to the assistant.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("says what is missing, in words, instead of sending half a request", async () => {
+      const shown = await showForm();
+      shown.send();
+      expect(shown.status().textContent).toBe("Tick at least one item to return.");
+      expect(shown.status().getAttribute("role")).toBe("alert");
+
+      shown.pick(1);
+      shown.send();
+      expect(shown.status().textContent).toBe("Choose a reason for the return.");
+
+      // "Other" asks for the shopper's own words, and sends them.
+      shown.choose("other");
+      expect(shown.note().closest<HTMLElement>(".sa-field")!.hidden).toBe(false);
+      shown.send();
+      expect(shown.status().textContent).toBe("Tell us the reason in a few words.");
+      expect(posts()).toEqual([]);
+
+      shown.note().value = "  It came after the trip  ";
+      shown.send();
+      await flush();
+      expect(posts()).toEqual([
+        {
+          step: "return",
+          token: "signed-grant-for-1010",
+          items: [{ id: "502", quantity: 1 }],
+          reason: "other",
+          note: "It came after the trip",
+        },
+      ]);
+    });
+
+    it("ticks the only item there is, and leaves the rest to the shopper", async () => {
+      const shown = await showForm(returnForm({ items: [{ id: "501", title: "Trail Mug", quantity: 2 }] }));
+      expect(shown.tick(0).checked).toBe(true);
+      // One of the two, until they say otherwise.
+      expect(shown.stepper(0)).toMatchObject({ shown: true, count: "1" });
+      expect(shown.reason().value).toBe("");
+    });
+
+    it("shows the store's answer when the request is refused, and stays for another try where one can work", async () => {
+      const shown = await showForm();
+      orderMock.mockImplementation(() =>
+        jsonResponse(
+          { ok: false, error: { code: "order_failed", message: "The store's system did not accept the return request." } },
+          502,
+        ),
+      );
+      shown.pick(0);
+      shown.choose("changed_my_mind");
+      shown.send();
+      await flush();
+
+      expect(shown.form()).not.toBeNull();
+      expect(shown.status().textContent).toBe("The store's system did not accept the return request.");
+      const [send] = Array.from(shown.form()!.querySelectorAll<HTMLButtonElement>("button")).slice(-2);
+      expect(send.disabled).toBe(false);
+
+      // A form that has expired, or whose order has changed, cannot be sent again.
+      orderMock.mockImplementation(() =>
+        jsonResponse({ ok: false, error: { code: "unavailable", message: "What can be returned has changed." } }, 409),
+      );
+      shown.send();
+      await flush();
+      expect(shown.status().textContent).toBe("What can be returned has changed.");
+      expect(send.disabled).toBe(true);
+    });
+
+    it("goes away when the shopper says not now, and sends nothing", async () => {
+      const shown = await showForm();
+      shown.pick(0);
+      const dismiss = Array.from(shown.form()!.querySelectorAll<HTMLButtonElement>("button")).at(-1)!;
+      dismiss.click();
+      expect(shown.form()).toBeNull();
+      expect(posts()).toEqual([]);
+    });
+
+    it("draws nothing for a form with nothing to return, or with ids it cannot send back", async () => {
+      expect((await showForm(returnForm({ items: [] }))).form()).toBeNull();
+      expect((await showForm(returnForm({ reasons: [] }))).form()).toBeNull();
+      const odd = await showForm(
+        returnForm({
+          items: [
+            { id: "gid://shopify/FulfillmentLineItem/501", title: "Trail Mug", quantity: 2 },
+            { id: "502", title: "Camp Blanket", quantity: 0 },
+            { id: "503", title: "Camp Kettle", quantity: 1 },
+          ],
+        }),
+      );
+      expect(odd.rows().map((row) => row.querySelector(".sa-order-item")!.textContent)).toEqual(["Camp Kettle"]);
+    });
+  });
+
   describe("changes to an existing order", () => {
     const cancelCard = (overrides: Record<string, unknown> = {}) => ({
       type: "order_action",
@@ -2586,6 +2847,82 @@ describe("chat widget", () => {
         Array.from(widget.root.querySelectorAll<HTMLButtonElement>(".sa-action button"));
       return { widget, buttons };
     }
+
+    it("after a cancellation made to change the address, puts the same items in the cart and shows them for checkout", async () => {
+      const { adds } = liveCart({ 101: ["Trail Mug", 1800], 103: ["Camp Blanket", 8900] }, () =>
+        reply("Press the button to order again with the new address.", {
+          actions: [
+            cancelCard({
+              title: "Order again with a new address?",
+              confirmLabel: "Cancel and order again",
+              note: "Delivery is priced by the address, so order #1005 is cancelled and its items go into your cart to order again.",
+            }),
+          ],
+        }),
+      );
+      orderMock.mockImplementation(() =>
+        jsonResponse({
+          ok: true,
+          step: "cancel",
+          order: { name: "#1005" },
+          message: "Order #1005 is cancelled. Nothing had been charged for it.",
+          reorder: {
+            items: [
+              { variantId: "101", quantity: 2, title: "Trail Mug" },
+              { variantId: "103", quantity: 1, title: "Camp Blanket" },
+              // Not something a cart can take: left out, not sent.
+              { variantId: "<script>", quantity: 1, title: "x" },
+            ],
+            note: "Here are the same items to order again. You give the new address at the checkout, where delivery is priced for it.",
+          },
+        }),
+      );
+      const widget = mountWidget();
+      widget.launcher.click();
+      widget.send("send order 1005 to another address");
+      await flush();
+      const confirm = Array.from(widget.root.querySelectorAll<HTMLButtonElement>(".sa-action button")).find(
+        (button) => button.textContent === "Cancel and order again",
+      )!;
+      // Nothing is added before the button is pressed.
+      expect(adds).toEqual([]);
+
+      confirm.click();
+      await flush();
+      await flush();
+
+      expect(orderPosts()).toEqual([{ step: "cancel", token: "signed-grant-for-1005" }]);
+      expect(widget.all(".sa-notice").map((notice) => notice.textContent)).toEqual([
+        "Order #1005 is cancelled. Nothing had been charged for it.",
+        "Here are the same items to order again. You give the new address at the checkout, where delivery is priced for it.",
+      ]);
+      // The same items, in the storefront cart, and the order summary to check out from.
+      expect(adds).toEqual([
+        [
+          { id: 101, quantity: 2 },
+          { id: 103, quantity: 1 },
+        ],
+      ]);
+      expect(widget.all(".sa-order")).toHaveLength(1);
+      expect(widget.$(".sa-order").textContent).toContain("Trail Mug");
+      expect(widget.$(".sa-order").textContent).toContain("Go to checkout");
+    });
+
+    it("adds nothing to the cart after an ordinary cancellation", async () => {
+      const { adds } = liveCart({ 101: ["Trail Mug", 1800] }, () => reply("Press the button.", { actions: [cancelCard()] }));
+      orderMock.mockImplementation(() =>
+        jsonResponse({ ok: true, step: "cancel", order: { name: "#1005" }, message: "Order #1005 is cancelled." }),
+      );
+      const widget = mountWidget();
+      widget.launcher.click();
+      widget.send("cancel my order 1005");
+      await flush();
+      Array.from(widget.root.querySelectorAll<HTMLButtonElement>(".sa-action button"))[0].click();
+      await flush();
+
+      expect(adds).toEqual([]);
+      expect(widget.root.querySelector(".sa-order")).toBeNull();
+    });
 
     it("shows a card and changes nothing until the shopper presses its button", async () => {
       orderMock.mockImplementation(() =>

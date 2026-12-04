@@ -23,7 +23,7 @@
   var MAX_ORDER_ITEMS = 10;
   var MAX_ITEM_QUANTITY = 10;
   // Told to the app with every message; see `request`.
-  var WIDGET_SUPPORTS = ["choices"];
+  var WIDGET_SUPPORTS = ["choices", "return_form"];
   // Up to this many answers to a question are shown as buttons; more become a list.
   var MAX_CHOICE_BUTTONS = 4;
   // How long after the last press on − or + the cart is told the new quantity.
@@ -3054,7 +3054,7 @@
 
   // ------------------------------------------- changes to an existing order
 
-  var ORDER_ACTION_KINDS = { cancel: true, cancel_request: true, address: true, edit: true };
+  var ORDER_ACTION_KINDS = { cancel: true, cancel_request: true, address: true, edit: true, return: true };
 
   /** Takes any confirmation card off the screen. Cards are never saved. */
   Widget.prototype.dropActionCards = function () {
@@ -3075,6 +3075,10 @@
       typeof action.token !== "string" ||
       typeof action.title !== "string"
     ) {
+      return;
+    }
+    if (action.kind === "return") {
+      this.showReturnForm(action);
       return;
     }
     // One at a time: an older card may describe an order that has since changed.
@@ -3137,7 +3141,17 @@
         if (result.ok && typeof result.body.message === "string") {
           if (card.parentNode) card.parentNode.removeChild(card);
           self.pushEntry({ role: "notice", tone: "success", text: result.body.message });
-          return;
+          // Cancelled to be sent somewhere else: the same items go into the
+          // cart and the order summary is shown, for the new address to be
+          // given, and delivery priced, at the checkout.
+          var again = result.body.reorder;
+          if (again && cleanOrderItems(again.items).length) {
+            if (typeof again.note === "string" && again.note) {
+              self.pushEntry({ role: "notice", text: again.note.slice(0, 300) });
+            }
+            return self.runAction({ type: "order", items: again.items });
+          }
+          return undefined;
         }
         var error = result.body.error || {};
         say(
@@ -3157,6 +3171,237 @@
     card.appendChild(actions);
     this.messagesEl.appendChild(card);
     this.scrollToEnd();
+  };
+
+  /**
+   * The return form. It lists what on the shopper's order can be returned,
+   * and the request is theirs to make: they tick the items, set how many of
+   * each, pick a reason and press the button. Only then is anything sent,
+   * with the signed grant, to the app, which reads the order again and sends
+   * the store the request. The assistant picks none of it.
+   */
+  Widget.prototype.showReturnForm = function (action) {
+    var self = this;
+    var items = (Array.isArray(action.items) ? action.items : [])
+      .filter(function (item) {
+        return (
+          item &&
+          /^\d{1,20}$/.test(String(item.id)) &&
+          typeof item.title === "string" &&
+          parseInt(item.quantity, 10) > 0
+        );
+      })
+      .slice(0, 30)
+      .map(function (item) {
+        return {
+          id: String(item.id),
+          title: item.title.slice(0, 200),
+          most: Math.min(99, parseInt(item.quantity, 10)),
+          on: false,
+          quantity: 1,
+        };
+      });
+    var reasons = (Array.isArray(action.reasons) ? action.reasons : [])
+      .filter(function (reason) {
+        return reason && /^[a-z_]{1,30}$/.test(String(reason.value)) && typeof reason.label === "string";
+      })
+      .slice(0, 12);
+    if (!items.length || !reasons.length) return;
+    // Nothing to choose between: the one item is the one to return.
+    if (items.length === 1) items[0].on = true;
+
+    // One at a time: an older card may describe an order that has since changed.
+    this.dropActionCards();
+    this.closeOrderForm();
+
+    var card = el("form", "sa-action sa-return");
+    card.noValidate = true;
+    card.setAttribute("aria-label", action.title.slice(0, 200));
+    card.appendChild(el("h3", "sa-order-title", action.title.slice(0, 200)));
+    card.appendChild(
+      el("p", "sa-order-note", items.length > 1 ? "Tick what you want to return." : "This is what can be returned."),
+    );
+
+    var status = el("p", "sa-order-status");
+    status.hidden = true;
+    var say = function (text, isError) {
+      status.textContent = text;
+      status.hidden = !text;
+      status.className = "sa-order-status" + (isError ? " sa-order-status-error" : "");
+      if (isError) status.setAttribute("role", "alert");
+      else status.removeAttribute("role");
+    };
+
+    var list = el("ul", "sa-order-lines");
+    items.forEach(function (item) {
+      var row = el("li", "sa-order-line");
+      var pick = el("label", "sa-return-pick");
+      var tick = el("input", "sa-order-pick");
+      tick.type = "checkbox";
+      tick.checked = item.on;
+      pick.appendChild(tick);
+      pick.appendChild(el("span", "sa-order-item", item.title));
+      row.appendChild(pick);
+      // How many of it there are to return, said before it is ticked.
+      var available = el("span", "sa-order-quantity", item.most + " available");
+      if (item.most > 1) row.appendChild(available);
+
+      // How many of it, where there is more than one to return.
+      var edit = el("div", "sa-order-edit");
+      var stepper = el("div", "sa-stepper sa-stepper-small");
+      var less = el("button", "sa-stepper-button", "\u2212");
+      less.type = "button";
+      less.setAttribute("aria-label", "One less: " + item.title);
+      var count = el("span", "sa-stepper-count", "1");
+      count.setAttribute("aria-label", "How many to return: " + item.title);
+      var more = el("button", "sa-stepper-button", "+");
+      more.type = "button";
+      more.setAttribute("aria-label", "One more: " + item.title);
+      stepper.appendChild(less);
+      stepper.appendChild(count);
+      stepper.appendChild(more);
+      edit.appendChild(stepper);
+      edit.appendChild(el("span", "sa-order-limit", "of " + item.most));
+      row.appendChild(edit);
+
+      var show = function () {
+        edit.hidden = !item.on || item.most < 2;
+        // Once ticked, the stepper beside it says the same ("2 of 3").
+        available.hidden = item.on;
+        count.textContent = String(item.quantity);
+        less.disabled = item.quantity <= 1;
+        more.disabled = item.quantity >= item.most;
+      };
+      tick.addEventListener("change", function () {
+        item.on = tick.checked;
+        say("", false);
+        show();
+      });
+      less.addEventListener("click", function () {
+        item.quantity = Math.max(1, item.quantity - 1);
+        show();
+        // The button just pressed may have gone grey: keep the keyboard on the stepper.
+        (less.disabled ? more : less).focus();
+      });
+      more.addEventListener("click", function () {
+        item.quantity = Math.min(item.most, item.quantity + 1);
+        show();
+        (more.disabled ? less : more).focus();
+      });
+      show();
+      list.appendChild(row);
+    });
+    card.appendChild(list);
+
+    var fields = el("div", "sa-fields");
+    var reasonField = el("div", "sa-field");
+    var reasonLabel = el("label", null, "Reason for the return");
+    var reason = el("select");
+    reason.id = "sa-return-reason";
+    reasonLabel.setAttribute("for", reason.id);
+    var blank = el("option", null, "Choose a reason\u2026");
+    blank.value = "";
+    reason.appendChild(blank);
+    reasons.forEach(function (entry) {
+      var option = el("option", null, entry.label.slice(0, 60));
+      option.value = String(entry.value);
+      reason.appendChild(option);
+    });
+    reasonField.appendChild(reasonLabel);
+    reasonField.appendChild(reason);
+    fields.appendChild(reasonField);
+
+    // Their own words: asked for only when no listed reason fits.
+    var noteField = el("div", "sa-field");
+    var noteLabel = el("label", null, "Tell us more");
+    var note = el("input");
+    note.type = "text";
+    note.id = "sa-return-note";
+    note.maxLength = 300;
+    note.setAttribute("autocomplete", "off");
+    noteLabel.setAttribute("for", note.id);
+    noteField.appendChild(noteLabel);
+    noteField.appendChild(note);
+    noteField.hidden = true;
+    fields.appendChild(noteField);
+    reason.addEventListener("change", function () {
+      noteField.hidden = reason.value !== "other";
+      say("", false);
+      if (!noteField.hidden) note.focus();
+    });
+    card.appendChild(fields);
+
+    if (typeof action.note === "string" && action.note) {
+      card.appendChild(el("p", "sa-order-note", action.note.slice(0, 300)));
+    }
+    card.appendChild(status);
+
+    var actions = el("div", "sa-order-actions");
+    var send = el(
+      "button",
+      "sa-card-button sa-order-checkout sa-card-button-primary",
+      typeof action.confirmLabel === "string" ? action.confirmLabel.slice(0, 40) : "Request return",
+    );
+    send.type = "submit";
+    var dismiss = el("button", "sa-card-button", "Not now");
+    dismiss.type = "button";
+    dismiss.addEventListener("click", function () {
+      if (card.parentNode) card.parentNode.removeChild(card);
+    });
+    actions.appendChild(send);
+    actions.appendChild(dismiss);
+    card.appendChild(actions);
+
+    card.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (send.disabled) return;
+      var wanted = items
+        .filter(function (item) {
+          return item.on;
+        })
+        .map(function (item) {
+          return { id: item.id, quantity: item.quantity };
+        });
+      var words = note.value.trim();
+      // Said in words, where the shopper is looking, instead of a greyed button.
+      if (!wanted.length) return say("Tick at least one item to return.", true);
+      if (!reason.value) {
+        say("Choose a reason for the return.", true);
+        return reason.focus();
+      }
+      if (reason.value === "other" && words.length < 3) {
+        say("Tell us the reason in a few words.", true);
+        return note.focus();
+      }
+
+      send.disabled = true;
+      dismiss.disabled = true;
+      say("One moment\u2026", false);
+      var payload = { step: "return", token: action.token, items: wanted, reason: reason.value };
+      if (reason.value === "other") payload.note = words;
+      return self.postOrder(payload).then(function (result) {
+        if (result.ok && typeof result.body.message === "string") {
+          if (card.parentNode) card.parentNode.removeChild(card);
+          self.pushEntry({ role: "notice", tone: "success", text: result.body.message });
+          return;
+        }
+        var error = result.body.error || {};
+        say(
+          typeof error.message === "string"
+            ? error.message
+            : "We couldn't reach the store. Check your connection and try again.",
+          true,
+        );
+        dismiss.disabled = false;
+        // An expired form, or one whose order has changed, will not go through on a second press.
+        send.disabled = error.code === "invalid_request" || error.code === "unavailable";
+      });
+    });
+
+    this.messagesEl.appendChild(card);
+    this.scrollToEnd();
+    var first = card.querySelector("input, select");
+    if (first && this.isOpen()) first.focus();
   };
 
   /** Opens the address form for an order whose delivery address may change. */

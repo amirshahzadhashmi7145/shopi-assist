@@ -18,6 +18,16 @@ import { useFetcher, useLoaderData } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
+import {
+  KNOWLEDGE_FILE_ERRORS,
+  KNOWLEDGE_FILE_MAX_BYTES,
+} from "../assistant/knowledge-file";
+import {
+  knowledgeFileInfo,
+  readKnowledgeFile,
+  removeKnowledgeFile,
+  saveKnowledgeFile,
+} from "../assistant/knowledge-file.server";
 import { getLlmStatus } from "../assistant/llm/index.server";
 import {
   SECTIONS,
@@ -39,7 +49,11 @@ import { toGraphqlFn } from "../assistant/shopify-clients.server";
 import type { StoreFacts } from "../assistant/store-facts";
 import { syncStoreFactsForPage } from "../assistant/store-facts.server";
 import { PAGE_WIDTH, PageColumns } from "../components/PageColumns";
-import { SectionNav, SectionSteps, SettingsFields } from "../components/settings/SettingsFields";
+import {
+  SectionNav,
+  SettingsFields,
+  type KnowledgeFileControl,
+} from "../components/settings/SettingsFields";
 import { LivePreview } from "../components/settings/StorefrontPreview";
 import { useSettingsDraft } from "../components/settings/useSettingsDraft";
 import { factClients } from "../facts-clients.server";
@@ -69,10 +83,20 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // store's language until the merchant picks one, and on a first visit that
   // language has only just been learned. Saved before it was, the form would
   // keep the wrong corner for good.
-  const settings = await getSettings(shop);
+  const [settings, knowledgeFile] = await Promise.all([
+    getSettings(shop),
+    // The page never fails for want of the document: it is shown as none.
+    knowledgeFileInfo(shop).catch((error: unknown) => {
+      console.error(
+        `[shopi-assist] could not read the uploaded document shop=${shop} error=${error instanceof Error ? error.name : "unknown"}`,
+      );
+      return null;
+    }),
+  ]);
   return {
     shop,
     settings,
+    knowledgeFile,
     facts: synced.facts,
     shipping: shippingForPage(rates),
     section: isSectionKey(wanted) ? wanted : ("assistant" as SectionKey),
@@ -80,10 +104,57 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   };
 };
 
-export const action = async ({ request }: ActionFunctionArgs) => {
+/** The form field that says which of the page's two other jobs a post is for. */
+const FILE_UPLOAD = "knowledge-file";
+const FILE_REMOVE = "knowledge-file-remove";
+/** A form holding the largest file allowed, with room for the form around it. */
+const UPLOAD_MAX_BYTES = KNOWLEDGE_FILE_MAX_BYTES + 64 * 1024;
+
+interface ActionResult {
+  ok: boolean;
+  errors: SettingsErrors;
+  /** Why an uploaded document was not taken. */
+  fileError?: string;
+  /** What was done with the document, when something was. */
+  fileDone?: "added" | "removed";
+}
+
+/** Keeps the uploaded document's text for this shop, or says why not. */
+async function takeKnowledgeFile(shop: string, upload: FormDataEntryValue | null): Promise<ActionResult> {
+  if (!upload || typeof upload === "string") {
+    return { ok: false, errors: {}, fileError: KNOWLEDGE_FILE_ERRORS.unsupported };
+  }
+  const read = await readKnowledgeFile(upload);
+  if (!read.ok) return { ok: false, errors: {}, fileError: read.error };
+  await saveKnowledgeFile(shop, read);
+  return { ok: true, errors: {}, fileDone: "added" };
+}
+
+export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
   // The shop always comes from the authenticated session, never from the form.
   const { session } = await authenticate.admin(request);
+  // Turned away before it is read into memory: nothing this page posts is
+  // larger than a document of the allowed size.
+  if (Number(request.headers.get("content-length") ?? 0) > UPLOAD_MAX_BYTES) {
+    return { ok: false, errors: {}, fileError: KNOWLEDGE_FILE_ERRORS.tooBig };
+  }
   const form = await request.formData();
+
+  const intent = form.get("intent");
+  if (intent === FILE_UPLOAD) {
+    try {
+      return await takeKnowledgeFile(session.shop, form.get("file"));
+    } catch (error) {
+      console.error(
+        `[shopi-assist] could not keep an uploaded document shop=${session.shop} error=${error instanceof Error ? error.name : "unknown"}`,
+      );
+      return { ok: false, errors: {}, fileError: KNOWLEDGE_FILE_ERRORS.failed };
+    }
+  }
+  if (intent === FILE_REMOVE) {
+    await removeKnowledgeFile(session.shop);
+    return { ok: true, errors: {}, fileDone: "removed" };
+  }
 
   const result = await saveSettings(
     session.shop,
@@ -110,9 +181,12 @@ type FormSubmitEvent =
 const NO_ERRORS: SettingsErrors = {};
 
 export default function Settings() {
-  const { shop, settings, facts, shipping, section: startAt, llmReady } =
+  const { shop, settings, knowledgeFile, facts, shipping, section: startAt, llmReady } =
     useLoaderData<typeof loader>();
   const save = useFetcher<typeof action>({ key: "settings-save" });
+  // The document is its own post, sent the moment it is picked: it is kept
+  // or refused at once, and the rest of the page is left as it is.
+  const file = useFetcher<typeof action>({ key: "settings-knowledge-file" });
   const shopify = useAppBridge();
 
   const saving = save.state !== "idle";
@@ -136,6 +210,30 @@ export default function Settings() {
     }
   }, [save.state, save.data, shopify]);
 
+  const fileBusy = file.state !== "idle";
+  useEffect(() => {
+    if (file.state === "idle" && file.data?.fileDone) {
+      shopify.toast.show(file.data.fileDone === "added" ? "Document added" : "Document removed");
+    }
+  }, [file.state, file.data, shopify]);
+
+  const knowledgeFileControl: KnowledgeFileControl = {
+    file: knowledgeFile,
+    busy: fileBusy,
+    error: !fileBusy && file.data?.ok === false ? (file.data.fileError ?? "") : "",
+    onUpload: (chosen) => {
+      if (fileBusy) return;
+      const form = new FormData();
+      form.set("intent", FILE_UPLOAD);
+      form.set("file", chosen);
+      file.submit(form, { method: "POST", encType: "multipart/form-data" });
+    },
+    onRemove: () => {
+      if (fileBusy) return;
+      file.submit({ intent: FILE_REMOVE }, { method: "POST" });
+    },
+  };
+
   const handleSubmit = (event: FormSubmitEvent) => {
     event.preventDefault();
     if (saving) return;
@@ -150,6 +248,7 @@ export default function Settings() {
         key={JSON.stringify(settings)}
         shop={shop}
         settings={settings}
+        knowledgeFile={knowledgeFileControl}
         facts={facts}
         shipping={shipping}
         errors={errors}
@@ -166,6 +265,7 @@ export default function Settings() {
 function Workspace({
   shop,
   settings,
+  knowledgeFile,
   facts,
   shipping,
   errors,
@@ -177,6 +277,7 @@ function Workspace({
 }: {
   shop: string;
   settings: AssistantSettings;
+  knowledgeFile: KnowledgeFileControl;
   facts: StoreFacts;
   shipping: ShippingView;
   errors: SettingsErrors;
@@ -200,8 +301,8 @@ function Workspace({
           />
         </s-section>
       }
-      // The bar and the way on stay in view; the part between them scrolls,
-      // and a part newly opened is shown from its top.
+      // The bar stays in view; the part under it scrolls, and a part newly
+      // opened is shown from its top.
       top={
         <>
           {failed && (
@@ -218,7 +319,6 @@ function Workspace({
           <SectionNav active={section} errors={errors} onChange={onSection} />
         </>
       }
-      bottom={<SectionSteps active={section} onChange={onSection} />}
       startAgainOn={section}
     >
       <form data-save-bar onSubmit={onSubmit} onInput={draft.handleInput} onReset={draft.reset}>
@@ -226,6 +326,7 @@ function Workspace({
           show={ALL_SECTIONS}
           active={section}
           settings={settings}
+          knowledgeFile={knowledgeFile}
           facts={facts}
           shipping={shipping}
           errors={errors}

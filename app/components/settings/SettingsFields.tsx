@@ -21,7 +21,13 @@
  * Everything sits inside the page's own <form>. Parts and options that are
  * out of sight stay on the page, so what they hold is still saved.
  */
-import { useRef, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
+import {
+  KNOWLEDGE_FILE_ACCEPT,
+  KNOWLEDGE_FILE_ERRORS,
+  KNOWLEDGE_FILE_MAX_BYTES,
+  type KnowledgeFileInfo,
+} from "../../assistant/knowledge-file";
 
 import { DEFAULT_ASSISTANT_NAME } from "../../assistant/assistant-defaults";
 import {
@@ -29,6 +35,8 @@ import {
   NOT_SET,
   ORDER_FORM_CHOICES,
   ORDER_FORM_LABELS,
+  ADDRESS_CHANGE_LABELS,
+  ADDRESS_CHANGE_MODES,
   MAX_RETURN_DAYS,
   POLICY_CHOICES,
   POLICY_LABELS,
@@ -80,6 +88,102 @@ interface SectionProps {
   /** The shop's domain, for links into the Shopify admin. */
   shop: string;
   draft: SettingsDraft;
+  /**
+   * The document the assistant is given, and the way to change it. Left out
+   * where there is nowhere to send one (the setup tour): the upload is then
+   * not offered.
+   */
+  knowledgeFile?: KnowledgeFileControl;
+}
+
+/**
+ * The uploaded document as a page holds it. It is not part of the settings
+ * form: picking a file sends it at once, and it is kept or refused there
+ * and then, whatever else on the page is unsaved.
+ */
+export interface KnowledgeFileControl {
+  file: KnowledgeFileInfo | null;
+  /** A file is on its way, or being removed. */
+  busy: boolean;
+  /** Why the last file was not taken; empty when there is nothing to say. */
+  error: string;
+  onUpload: (file: File) => void;
+  onRemove: () => void;
+  /** How a file is asked for. The browser's own picker unless a test says otherwise. */
+  pick?: () => Promise<File | null>;
+}
+
+/**
+ * Asks the browser for one file. The input is never put on the page: inside
+ * the settings form it would count as an unsaved change.
+ */
+function pickFile(): Promise<File | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = KNOWLEDGE_FILE_ACCEPT;
+    input.addEventListener("change", () => resolve(input.files?.[0] ?? null), { once: true });
+    input.addEventListener("cancel", () => resolve(null), { once: true });
+    input.click();
+  });
+}
+
+/**
+ * The document the assistant reads: a button to upload one, or the one it
+ * has, with the ways to replace and remove it.
+ */
+function KnowledgeFile({ control }: { control: KnowledgeFileControl }) {
+  const { file, busy, onUpload, onRemove } = control;
+  // A file too large is turned away here, before it is sent anywhere.
+  const [tooBig, setTooBig] = useState(false);
+  const error = tooBig ? KNOWLEDGE_FILE_ERRORS.tooBig : control.error;
+
+  const choose = async () => {
+    if (busy) return;
+    const chosen = await (control.pick ?? pickFile)();
+    if (!chosen) return;
+    const large = chosen.size > KNOWLEDGE_FILE_MAX_BYTES;
+    setTooBig(large);
+    if (!large) onUpload(chosen);
+  };
+  const working = busy ? { loading: true } : {};
+
+  return (
+    <s-stack direction="block" gap="small-200" data-knowledge-file>
+      {file ? (
+        <>
+          {/* The name takes the room there is and wraps; the buttons stay together beside it. */}
+          <s-grid gridTemplateColumns="auto 1fr auto" gap="small-200" alignItems="center">
+            <s-icon type="file" />
+            <s-text type="strong">{file.name}</s-text>
+            <s-stack direction="inline" gap="small-200">
+              <s-button variant="tertiary" onClick={choose} {...working}>
+                Replace
+              </s-button>
+              <s-button
+                variant="tertiary"
+                tone="critical"
+                onClick={onRemove}
+                {...(busy ? { disabled: true } : {})}
+              >
+                Remove
+              </s-button>
+            </s-stack>
+          </s-grid>
+          <s-text color="subdued">
+            Treat this as public: the assistant can repeat anything in it to customers.
+          </s-text>
+        </>
+      ) : (
+        <s-stack direction="inline">
+          <s-button variant="tertiary" icon="plus" onClick={choose} {...working}>
+            Upload a PDF or text file
+          </s-button>
+        </s-stack>
+      )}
+      {error && <s-text tone="critical">{error}</s-text>}
+    </s-stack>
+  );
 }
 
 const CUSTOM = "custom";
@@ -236,6 +340,7 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
   const formOptions =
     ui.open.addressForm ||
     Boolean(errors.orderFirstName || errors.orderCompany || errors.orderAddress2);
+  const changesOnOrder = values.addressChangeMode !== "reorder";
   const readsOrders =
     values.orderLookupEnabled ||
     values.allowOrderCancel ||
@@ -244,84 +349,111 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
     values.allowReturns;
 
   return (
-    <s-section heading="Order management">
-      <s-stack direction="block" gap="base">
-        <Toggle
-          name="orderLookupEnabled"
-          label="Order status"
-          details="Customers can check an order using its number. For tracking, they also enter their email or phone."
-          on={settings.orderLookupEnabled}
-        />
-        <Toggle
-          name="allowOrderCancel"
-          label="Cancellations"
-          details="Before shipping only. Unpaid orders are cancelled and restocked; paid ones are tagged for you to handle. No refund is ever made."
-          on={settings.allowOrderCancel}
-        />
-        <Toggle
-          name="allowAddressChange"
-          label="Delivery address changes"
-          details="Before an order ships, the customer can correct its delivery address in a short form in the chat (same country only). The order is tagged for you."
-          on={settings.allowAddressChange}
-        />
-        {/* Nothing to set up for most stores, so the options wait behind a button. */}
-        <Reveal open={values.allowAddressChange && !formOptions}>
-          <s-stack direction="inline">
-            <s-button variant="tertiary" icon="settings" onClick={() => draft.open("addressForm")}>
-              Address form options
-            </s-button>
+    // Two cards side by side, so the part fits on one screen: what a customer
+    // can do with an order, and beside it how a change of address is made.
+    <Cards>
+      <CardColumn>
+        <s-section heading="Order management">
+          <s-stack direction="block" gap="base">
+            <Toggle
+              name="orderLookupEnabled"
+              label="Order status"
+              details="Customers can check an order using its number. For tracking, they also enter their email or phone."
+              on={settings.orderLookupEnabled}
+            />
+            <Toggle
+              name="allowOrderCancel"
+              label="Cancellations"
+              details="Before fulfillment only. Unpaid orders are cancelled and restocked; paid ones are tagged for you to handle. No refund is ever made."
+              on={settings.allowOrderCancel}
+            />
+            <Toggle
+              name="allowOrderEdit"
+              label="Edits to unpaid orders"
+              details="Before fulfillment, while nothing is paid: customers add or remove items and change quantities."
+              on={settings.allowOrderEdit}
+            />
+            <Toggle
+              name="allowReturns"
+              label="Return requests"
+              details="Customers pick the items and a reason. You approve or decline in Shopify; nothing is refunded automatically."
+              on={settings.allowReturns}
+            />
+            <Reveal open={readsOrders}>
+              <s-banner tone="info">
+                Each of these needs proof the order is the customer&apos;s, and reads order details
+                that Shopify classes as protected customer data. On a live store, request that
+                access for this app in your Shopify Dev Dashboard first.
+              </s-banner>
+            </Reveal>
           </s-stack>
-        </Reveal>
-        <Reveal open={values.allowAddressChange && formOptions} nested>
-          <s-text color="subdued">
-            The form already follows each country&apos;s address layout. Change these only if
-            you changed the same options in your Shopify checkout settings.
-          </s-text>
-          <Columns>
-            <Pick
-              name="orderFirstName"
-              label="Full name"
-              value={settings.orderFirstName}
-              options={orderFormOptions("orderFirstName")}
-              error={errors.orderFirstName}
+        </s-section>
+      </CardColumn>
+      <CardColumn>
+        <s-section heading="Delivery address">
+          <s-stack direction="block" gap="base">
+            <Toggle
+              name="allowAddressChange"
+              label="Delivery address changes"
+              details="Before an order is fulfilled, the customer can correct its delivery address in a short form in the chat."
+              on={settings.allowAddressChange}
             />
-            <Pick
-              name="orderCompany"
-              label="Company name"
-              value={settings.orderCompany}
-              options={orderFormOptions("orderCompany")}
-              error={errors.orderCompany}
-            />
-            <Pick
-              name="orderAddress2"
-              label="Address line 2"
-              value={settings.orderAddress2}
-              options={orderFormOptions("orderAddress2")}
-              error={errors.orderAddress2}
-            />
-          </Columns>
-        </Reveal>
-        <Toggle
-          name="allowOrderEdit"
-          label="Edits to unpaid orders"
-          details="Before shipping, while nothing is paid: customers add or remove items and change quantities. The order is tagged for you."
-          on={settings.allowOrderEdit}
-        />
-        <Toggle
-          name="allowReturns"
-          label="Return requests"
-          details="Customers pick the items and a reason. You approve or decline in Shopify; nothing is refunded automatically."
-          on={settings.allowReturns}
-        />
-        <Reveal open={readsOrders}>
-          <s-banner tone="info">
-            Each of these needs proof the order is the customer&apos;s, and reads order details
-            that Shopify classes as protected customer data. On a live store, request that
-            access for this app in your Shopify Dev Dashboard first.
-          </s-banner>
-        </Reveal>
-      </s-stack>
-    </s-section>
+            {/* Which of the two ways: one is always picked. */}
+            <Reveal open={values.allowAddressChange} nested>
+              <s-choice-list
+                name="addressChangeMode"
+                label="How does your store charge for delivery?"
+                {...errorProp(errors.addressChangeMode)}
+              >
+                {ADDRESS_CHANGE_MODES.map((mode) => (
+                  <s-choice key={mode} value={mode} {...selected(settings.addressChangeMode === mode)}>
+                    {ADDRESS_CHANGE_LABELS[mode].label}
+                    <s-text slot="details">{ADDRESS_CHANGE_LABELS[mode].details}</s-text>
+                  </s-choice>
+                ))}
+              </s-choice-list>
+            </Reveal>
+            {/* The address form is only filled in when the address is changed on the order. */}
+            <Reveal open={values.allowAddressChange && changesOnOrder && !formOptions}>
+              <s-stack direction="inline">
+                <s-button variant="tertiary" icon="settings" onClick={() => draft.open("addressForm")}>
+                  Address form options
+                </s-button>
+              </s-stack>
+            </Reveal>
+            <Reveal open={values.allowAddressChange && changesOnOrder && formOptions} nested>
+              <s-text color="subdued">
+                The form already follows each country&apos;s address layout. Change these only if
+                you changed the same options in your Shopify checkout settings.
+              </s-text>
+              <Columns>
+                <Pick
+                  name="orderFirstName"
+                  label="Full name"
+                  value={settings.orderFirstName}
+                  options={orderFormOptions("orderFirstName")}
+                  error={errors.orderFirstName}
+                />
+                <Pick
+                  name="orderCompany"
+                  label="Company name"
+                  value={settings.orderCompany}
+                  options={orderFormOptions("orderCompany")}
+                  error={errors.orderCompany}
+                />
+                <Pick
+                  name="orderAddress2"
+                  label="Address line 2"
+                  value={settings.orderAddress2}
+                  options={orderFormOptions("orderAddress2")}
+                  error={errors.orderAddress2}
+                />
+              </Columns>
+            </Reveal>
+          </s-stack>
+        </s-section>
+      </CardColumn>
+    </Cards>
   );
 }
 
@@ -535,7 +667,7 @@ function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionPr
 // Knowledge
 // ---------------------------------------------------------------------------
 
-function KnowledgeSection({ settings, facts, errors, shop, draft }: SectionProps) {
+function KnowledgeSection({ settings, facts, errors, shop, draft, knowledgeFile }: SectionProps) {
   const start = initialDraft(settings).ui;
   const { values, ui } = draft.state;
 
@@ -626,6 +758,7 @@ function KnowledgeSection({ settings, facts, errors, shop, draft }: SectionProps
                 {...errorProp(errors.instructions)}
               />
             </AddOwnWords>
+            {knowledgeFile && <KnowledgeFile control={knowledgeFile} />}
           </s-stack>
         </s-section>
       </CardColumn>
@@ -768,39 +901,6 @@ const NAV_CSS = `
 }
 .shopi-nav-item:disabled:hover {
   background: transparent;
-}
-.shopi-steps {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-}
-.shopi-steps .shopi-nav-item {
-  min-width: 190px;
-  gap: 12px;
-  padding: 12px 18px;
-  border: 1px solid #e3e3e3;
-  border-radius: 12px;
-  background: #ffffff;
-  box-shadow: 0 1px 0 rgba(26, 26, 26, 0.07);
-  font-size: 15px;
-  text-align: start;
-}
-.shopi-steps .shopi-nav-item[data-step="on"] {
-  justify-content: flex-end;
-  text-align: end;
-}
-.shopi-step-words {
-  display: flex;
-  flex-direction: column;
-}
-.shopi-step-way {
-  color: #616161;
-  font-size: 12px;
-  font-weight: 450;
-  line-height: 16px;
-}
-.shopi-steps .shopi-nav-item:hover {
-  background: #f7f7f7;
 }`;
 
 const NAV_ICONS = {
@@ -907,51 +1007,6 @@ export function SectionNav({
           <NavIcon name="on" size={20} />
         </button>
       </div>
-    </div>
-  );
-}
-
-/**
- * The same two steps at the foot of a part, named: having read down a part,
- * the merchant goes on to the next without scrolling back up for the bar.
- * The new part is shown from its top.
- */
-export function SectionSteps({
-  active,
-  onChange,
-}: {
-  active: SectionKey;
-  onChange: (section: SectionKey) => void;
-}) {
-  const { back, on } = neighbours(active);
-  const go = (section: SectionKey) => {
-    onChange(section);
-    // Where the page itself scrolls (a narrow window), back up to the bar.
-    document.querySelector("[data-settings-nav]")?.scrollIntoView?.({ block: "nearest" });
-  };
-  return (
-    <div className="shopi-steps" role="group" aria-label="Other settings sections">
-      <Css rules={NAV_CSS} />
-      {back ? (
-        <button type="button" className="shopi-nav-item" data-step="back" onClick={() => go(back.key)}>
-          <NavIcon name="back" size={22} />
-          <span className="shopi-step-words">
-            <span className="shopi-step-way">Back</span>
-            {back.label}
-          </span>
-        </button>
-      ) : (
-        <span />
-      )}
-      {on && (
-        <button type="button" className="shopi-nav-item" data-step="on" onClick={() => go(on.key)}>
-          <span className="shopi-step-words">
-            <span className="shopi-step-way">Next</span>
-            {on.label}
-          </span>
-          <NavIcon name="on" size={22} />
-        </button>
-      )}
     </div>
   );
 }

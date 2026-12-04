@@ -3,11 +3,14 @@
  * the admin assistant page) authenticate the request with Shopify first and
  * then call `handleChatTurn` with the shop and audience they established.
  */
+import { createHash } from "node:crypto";
+
 import type { PrismaClient } from "@prisma/client";
 
 import prisma from "../db.server";
+import { rememberChatReturn } from "./chat-returns.server";
 import { runAssistantTurn } from "./engine";
-import { getLlmProvider } from "./llm/index.server";
+import { getLlmProvider, getLlmStatus } from "./llm/index.server";
 import type { LlmProvider } from "./llm/provider";
 import { buildSystemPrompt } from "./prompts";
 import {
@@ -18,6 +21,7 @@ import {
   type RateLimiter,
 } from "./rate-limit";
 import { describeTopics } from "./setting-options";
+import { getKnowledgeFile } from "./knowledge-file.server";
 import {
   aboutBusiness,
   DEFAULT_SETTINGS,
@@ -43,7 +47,11 @@ import {
 } from "./store.server";
 import { allTools } from "./tools";
 import {
+  asksAboutReturn,
   asksForProof,
+  ordersNamed,
+  saysWhetherOrderReturns,
+  speaksOfReturningAnOrder,
   statesUnknownTracking,
   asksReturnReason,
   asksWhichOrder,
@@ -51,6 +59,7 @@ import {
   liftChoices,
 } from "./choices";
 import { toolsFor, type ToolContext, type ToolDefinition } from "./tools/registry";
+import { RETURN_FORM } from "./returns.server";
 import { checkReturnable, RETURN_REASON_LABELS } from "./tools/shopper";
 import type {
   Audience,
@@ -60,6 +69,8 @@ import type {
   KnownOrder,
   ProductCard,
 } from "./types";
+import { addUsage, readTokenRates, type TokenRates } from "./usage";
+import { recordUsage } from "./usage.server";
 
 export const MAX_MESSAGE_LENGTH = 2000;
 /** How long a turn waits for the store's facts to be read again before going ahead. */
@@ -71,6 +82,10 @@ const TURN_DEADLINE_MS = 50_000;
  * Sent in place of a reply that twice gave a tracking number or link no tool
  * returned. It claims nothing about the order either way.
  */
+/** Sent in place of a reply that twice said whether an order can be returned without checking it. */
+export const RETURN_NOT_CHECKED =
+  "I couldn't check that order for a return just now. Please give me the order number together with the email address or phone number used on it.";
+
 export const TRACKING_NOT_CONFIRMED =
   "I couldn't confirm the tracking details for that order just now. Please ask me again in a moment, or contact the store.";
 
@@ -141,6 +156,8 @@ export interface ChatDeps {
   rateLimiter: RateLimiter;
   tokenBudget: DailyBudget;
   tools: ToolDefinition[];
+  /** What tokens cost, for the shop's record of its usage. null: not known. */
+  tokenRates: TokenRates | null;
   now: () => Date;
 }
 
@@ -205,6 +222,7 @@ export async function handleChatTurn(
     rateLimiter: overrides.rateLimiter ?? defaultRateLimiter,
     tokenBudget: overrides.tokenBudget ?? defaultTokenBudget,
     tools: overrides.tools ?? allTools,
+    tokenRates: "tokenRates" in overrides ? overrides.tokenRates! : readTokenRates(getLlmStatus().model),
     now: overrides.now ?? (() => new Date()),
   };
   const now = deps.now();
@@ -406,6 +424,7 @@ export async function handleChatTurn(
       allowReturns: settings.allowReturns,
       allowOrderCancel: settings.allowOrderCancel,
       allowAddressChange: settings.allowAddressChange,
+      addressChangeMode: settings.addressChangeMode,
       allowOrderEdit: settings.allowOrderEdit,
     },
     // Shipping rates are asked of Shopify in the turn the assistant needs them.
@@ -434,6 +453,8 @@ export async function handleChatTurn(
     cart: input.audience === "shopper" ? readCart(input.cart) : undefined,
     clientSupports: readSupports(input.supports),
     knownOrders: orders,
+    rememberReturn: (made) =>
+      rememberChatReturn(deps.db, { shop: input.shop, conversationId: conversation.id, ...made }, now),
     rememberOrder: async (order) => {
       if (orders.some((known) => known.id === order.id)) return;
       const verified: KnownOrder = { ...order, source: "verified" };
@@ -454,6 +475,9 @@ export async function handleChatTurn(
   const tools = toolsFor(deps.tools, context);
   const hasShippingTool = tools.some((tool) => tool.name === "get_shipping_info");
   const shopName = await getShopName(input.shop, input.admin, now.getTime());
+  // The merchant's uploaded document, read whole: there is no search over
+  // it. A turn never fails for want of it.
+  const document = await getKnowledgeFile(input.shop, deps.db).catch(() => null);
 
   const systemPrompt = buildSystemPrompt({
     audience: input.audience,
@@ -461,8 +485,13 @@ export async function handleChatTurn(
     assistantName: settings.assistantName,
     abilities: {
       returns: tools.some((tool) => tool.name === "request_return"),
+      // Only a widget that can draw the return form is given it: an older
+      // one still tells the assistant what to return, in words.
+      returnForm:
+        Boolean(context.grantOrderAction) && Boolean(context.clientSupports?.includes(RETURN_FORM)),
       cancelOrder: tools.some((tool) => tool.name === "cancel_order"),
       changeAddress: tools.some((tool) => tool.name === "change_delivery_address"),
+      addressByReorder: settings.addressChangeMode === "reorder",
       changeItems: tools.some((tool) => tool.name === "change_order_items"),
       shipping: hasShippingTool,
       payment: tools.some((tool) => tool.name === "get_payment_methods"),
@@ -482,6 +511,7 @@ export async function handleChatTurn(
       returnPolicy: settings.returnPolicy,
       shippingInfo: hasShippingTool ? "" : settings.shippingInfo,
       faq: settings.faq,
+      document: document?.text,
     },
     merchantInstructions: settings.instructions,
     orderLookupEnabled: tools.some((tool) => tool.name === "get_order_status"),
@@ -490,6 +520,11 @@ export async function handleChatTurn(
     latestMessage: message,
     today: now,
   });
+  // One shop's prompts for one audience begin alike (the rules, the store's
+  // notes, its document), and what changes with the turn comes last. Named
+  // by a hash of the shop: the name is a label for the provider's cache,
+  // not something it needs to read.
+  const cacheKey = `shopi-${createHash("sha256").update(input.shop).digest("hex").slice(0, 16)}-${input.audience}`;
   const signal = AbortSignal.timeout(TURN_DEADLINE_MS);
   const provider = deps.provider;
   const run = (correction = "") =>
@@ -500,6 +535,7 @@ export async function handleChatTurn(
       systemPrompt: systemPrompt + correction,
       history: [...history, { role: "user", content: message }],
       signal,
+      cacheKey,
     });
 
   let turn: Awaited<ReturnType<typeof run>>;
@@ -522,8 +558,38 @@ export async function handleChatTurn(
       turn = await run(
         `\n\nCorrection: your draft reply asked the shopper for an email address or phone number. Do not ask for either. The orders named above are already known to be theirs${signedIn ? " because they are signed in" : ""}. Use your tool now with the order number of the order this conversation is about, and ask only for what the tool's answer says is missing.`,
       );
-      turn.usage.inputTokens += first.inputTokens;
-      turn.usage.outputTokens += first.outputTokens;
+      addUsage(turn.usage, first);
+    }
+    // Whether an order can be returned is known only from asking Shopify
+    // about that order, in this turn. A model has said "you can return order
+    // #1010" from what the chat said earlier, after a request for the last
+    // of it had been sent; has answered "can I return order #1011" from the
+    // order's status; and, asked about someone else's order, has said
+    // nothing on it could be returned after checking a different order. So
+    // a reply that says so for an order no return tool was asked about is
+    // not sent: the model is told to ask, and if it still does not, the
+    // shopper gets a plain sentence instead of a guess.
+    if (input.audience === "shopper" && tools.some((tool) => tool.name === "request_return")) {
+      const unasked = () => {
+        const claims =
+          (asksAboutReturn(message) && speaksOfReturningAnOrder(turn.reply)) ||
+          saysWhetherOrderReturns(turn.reply);
+        if (!claims) return [];
+        const asked = context.turn.returnsAskedFor ?? [];
+        return ordersNamed(turn.reply).filter((name) => !asked.includes(name));
+      };
+      const missed = unasked();
+      if (missed.length) {
+        const first = turn.usage;
+        turn = await run(
+          `\n\nCorrection: your draft reply spoke about returning order ${missed.map((name) => `#${name}`).join(" and ")}, but you did not ask your return tool about ${missed.length === 1 ? "that order" : "those orders"} in this reply. What can be returned is never known from an order's status, from another order, from earlier in this chat or from memory. Do it now: call the return tool with that order number, and with the email address or phone number the shopper gave earlier in this chat if they gave one. Then answer only from what the tool says about that order. If it says no order matches, the order may have been placed with other contact details: ask for the email address or phone number used on it.`,
+        );
+        addUsage(turn.usage, first);
+        if (unasked().length) {
+          console.warn(`[shopi-assist] reply withheld shop=${input.shop} reason=unchecked_return`);
+          turn = { ...turn, reply: RETURN_NOT_CHECKED, cards: [], actions: [] };
+        }
+      }
     }
     // A tracking number or link in the reply has to be one a tool returned
     // in this turn. A model has made one up for an order that had none, from
@@ -540,8 +606,7 @@ export async function handleChatTurn(
         turn = await run(
           "\n\nCorrection: your draft reply gave a tracking number or tracking link that your tools did not return in this reply. That is never allowed. Look the order up again now with your tool, and give a tracking number or link only if the tool's answer for that same order lists it, copied exactly. If the answer lists no tracking, tell the shopper that no tracking number has been added to that order yet.",
         );
-        turn.usage.inputTokens += first.inputTokens;
-        turn.usage.outputTokens += first.outputTokens;
+        addUsage(turn.usage, first);
         if (unknown()) {
           console.warn(`[shopi-assist] reply withheld shop=${input.shop} reason=unknown_tracking`);
           turn = { ...turn, reply: TRACKING_NOT_CONFIRMED, cards: [], actions: [] };
@@ -564,6 +629,13 @@ export async function handleChatTurn(
   }
 
   deps.tokenBudget.add(turn.usage.inputTokens + turn.usage.outputTokens, now);
+  // What the reply cost, kept by the day for the shop's home page. A reply
+  // is never lost for want of the record.
+  await recordUsage(deps.db, input.shop, turn.usage, deps.tokenRates, now).catch((error: unknown) => {
+    console.error(
+      `[shopi-assist] could not record usage shop=${input.shop} error=${error instanceof Error ? error.name : "unknown"}`,
+    );
+  });
 
   // 6. Persist the exchange only once it has succeeded.
   await appendExchange(
@@ -576,7 +648,7 @@ export async function handleChatTurn(
   );
 
   console.info(
-    `[shopi-assist] chat turn shop=${input.shop} audience=${input.audience} steps=${turn.steps} tools=${turn.toolsUsed.join(",") || "-"} tokens=${turn.usage.inputTokens}+${turn.usage.outputTokens} cart=${context.cart ? context.cart.length : "-"} ms=${Date.now() - startedAt}`,
+    `[shopi-assist] chat turn shop=${input.shop} audience=${input.audience} steps=${turn.steps} tools=${turn.toolsUsed.join(",") || "-"} tokens=${turn.usage.inputTokens}+${turn.usage.outputTokens} cached=${turn.usage.cachedInputTokens ?? 0} cart=${context.cart ? context.cart.length : "-"} ms=${Date.now() - startedAt}`,
   );
 
   startRetentionSweeper(deps.db);

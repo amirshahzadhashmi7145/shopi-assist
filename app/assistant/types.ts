@@ -117,7 +117,7 @@ export type ClientAction =
    */
   | {
       type: "order_action";
-      kind: "cancel" | "cancel_request" | "address" | "edit";
+      kind: "cancel" | "cancel_request" | "address" | "edit" | "return";
       /** "#1005" */
       order: string;
       token: string;
@@ -127,6 +127,14 @@ export type ClientAction =
       confirmLabel: string;
       /** For "address": the country the new address must be in. */
       countryCode?: string;
+      /**
+       * For "return": what on the order can be returned, each with how many
+       * at most, for the shopper to tick and set. `id` names the item when
+       * the form comes back.
+       */
+      items?: Array<{ id: string; title: string; quantity: number }>;
+      /** For "return": the reasons to pick from. */
+      reasons?: Array<{ value: string; label: string }>;
     }
   /**
    * Show the answers to the assistant's question as buttons under its reply.

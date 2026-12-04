@@ -15,11 +15,29 @@ import { clientKey } from "../rate-limit";
 import { CALLING_CODES } from "../address-rules";
 import type { CardVariant, GraphqlFn, KnownOrder, Money, OrderItem, ProductCard } from "../types";
 import {
+  loadReturnableItems,
+  RETURN_FORM,
+  RETURN_REASON_KINDS,
+  RETURN_REASON_NAMES,
+  returnItemKey,
+  sendReturnRequest,
+  type ReturnableItem,
+} from "../returns.server";
+import {
   defineTool,
   ToolError,
   type ToolContext,
   type ToolDefinition,
 } from "./registry";
+
+// The return documents and reasons live with the code that sends a request.
+// Re-exported for the code that has always found them here.
+export {
+  RETURN_REASON_LABELS,
+  RETURN_REASONS_QUERY,
+  RETURN_REQUEST_MUTATION,
+  RETURNABLE_ITEMS_QUERY,
+} from "../returns.server";
 import {
   BEST_SELLERS_QUERY,
   COLLECTION_BEST_SELLERS_QUERY,
@@ -95,25 +113,6 @@ export const ORDER_STATUS_WITH_PHONE_QUERY = `#graphql
   }
 `;
 
-/** Admin API. What on an order can still be returned. */
-export const RETURNABLE_ITEMS_QUERY = `#graphql
-  query ShopiAssistReturnableItems($orderId: ID!) {
-    returnableFulfillments(orderId: $orderId, first: 10) {
-      nodes {
-        returnableFulfillmentLineItems(first: 30) {
-          nodes {
-            quantity
-            fulfillmentLineItem {
-              id
-              lineItem { title }
-            }
-          }
-        }
-      }
-    }
-  }
-`;
-
 /** Admin API. One order's state for a return, and what on it can be returned now. */
 export const RETURNABLE_ORDER_QUERY = `#graphql
   query ShopiAssistReturnableOrder($orderId: ID!) {
@@ -134,50 +133,6 @@ export const RETURNABLE_ORDER_QUERY = `#graphql
           }
         }
       }
-    }
-  }
-`;
-
-/**
- * Admin API. Shopify's own reason categories: a return request must name one
- * ("Return reason can't be blank" otherwise).
- */
-export const RETURN_REASONS_QUERY = `#graphql
-  query ShopiAssistReturnReasons($handles: [String!]) {
-    returnReasonDefinitions(first: 5, handles: $handles) {
-      nodes { id handle }
-    }
-  }
-`;
-
-/** The categories the assistant may choose from, and Shopify's handle for each. */
-const RETURN_REASON_HANDLES = {
-  changed_my_mind: "changed-my-mind",
-  not_as_described: "item-not-as-described",
-  wrong_item: "received-the-wrong-item",
-  damaged_or_defective: "damaged-or-defective",
-  too_small: "too-small",
-  too_big: "too-big",
-  other: "other-reason",
-} as const;
-type ReturnReasonKind = keyof typeof RETURN_REASON_HANDLES;
-
-/** The reasons as a shopper is offered them; "other" is theirs to type. */
-export const RETURN_REASON_LABELS = [
-  "Changed my mind",
-  "Not as described",
-  "Wrong item",
-  "Damaged or defective",
-  "Too small",
-  "Too big",
-] as const;
-
-/** Admin API. Creates a return request for the merchant to approve or decline. */
-export const RETURN_REQUEST_MUTATION = `#graphql
-  mutation ShopiAssistReturnRequest($input: ReturnRequestInput!) {
-    returnRequest(input: $input) {
-      return { name status }
-      userErrors { field message }
     }
   }
 `;
@@ -1155,6 +1110,11 @@ const clearCart = defineTool({
   },
 });
 
+/** Notes that a return tool was asked about this order in this turn. */
+function askedAboutReturn(context: ToolContext, orderName: string): void {
+  (context.turn.returnsAskedFor ??= []).push(orderName.trim().replace(/^#/, "").toLowerCase());
+}
+
 /** How many of the shopper's most recent orders are checked for a return. */
 const MAX_RETURN_CHECKS = 6;
 
@@ -1234,6 +1194,7 @@ const listReturnableOrders = defineTool({
     Boolean(context.admin) && context.settings.allowReturns && Boolean(context.knownOrders?.length),
   async run(_input, context) {
     const checks = await checkReturnable(context.admin!, context.knownOrders ?? []);
+    for (const check of checks) askedAboutReturn(context, check.name);
     const returnable = checks.filter((check) => check.items.length > 0);
     context.turn.returnableOrders = returnable.map((check) => check.name);
     return {
@@ -1308,8 +1269,6 @@ const ORDER_LOOKUPS_PER_EMAIL = 5; // per hour, whoever is asking
 const ORDER_LOOKUPS_PER_SHOP = 60; // per hour, all visitors together
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 const ONE_HOUR_MS = 60 * 60 * 1000;
-const ONE_DAY_MS = 24 * ONE_HOUR_MS;
-const RETURN_REQUESTS_PER_ORDER_PER_DAY = 3;
 const ORDER_LOOKUP_THROTTLED =
   "Too many order lookups. Ask the shopper to try again later or contact the store.";
 /** How much looser the lookup limits are on a development store. */
@@ -1349,7 +1308,7 @@ async function countLookup(context: ToolContext, limits: LookupLimit[]): Promise
   }
 }
 const ORDER_NOT_FOUND =
-  "No order matches that order number with that email or phone number. Ask the shopper to double-check both, or to contact the store.";
+  "No order matches that order number with that email or phone number. The order may have been placed with a different email address or phone number than the one given, for example one given earlier for another order: ask the shopper for the email address or phone number used on this order, and to check the order number, or to contact the store.";
 
 /** A phone number as digits only, without the zeros people put in front. */
 function phoneDigits(value: string | null | undefined): string {
@@ -1683,6 +1642,7 @@ const getOrderStatus = defineTool({
         { id: order.id, name: order.name, source: "verified" },
       ]);
       if (check) {
+        askedAboutReturn(context, order.name);
         returns = check.items.length
           ? {
               canBeReturnedNow: check.items,
@@ -1733,12 +1693,6 @@ const getOrderStatus = defineTool({
   },
 });
 
-interface ReturnableItem {
-  fulfillmentLineItemId: string;
-  title: string;
-  quantity: number;
-}
-
 const requestReturn = defineTool({
   name: "request_return",
   description:
@@ -1755,7 +1709,7 @@ const requestReturn = defineTool({
         "Why the shopper wants to return it, in their words. Leave it out to check first: the tool then says whether the order is theirs and what on it can be returned, and sends nothing.",
       ),
     reasonKind: z
-      .enum(Object.keys(RETURN_REASON_HANDLES) as [ReturnReasonKind, ...ReturnReasonKind[]])
+      .enum(RETURN_REASON_KINDS)
       .default("other")
       .describe("The category closest to their reason. Use 'other' when none fits."),
     itemTitle: z
@@ -1786,29 +1740,12 @@ const requestReturn = defineTool({
     { orderNumber, email, phone, reason, reasonKind, itemTitle, quantity, items: several, allItems },
     context,
   ) {
+    // Asked, whatever the answer turns out to be: that proof is still
+    // needed is an answer about this return too.
+    askedAboutReturn(context, orderNumber);
     const order = await findVerifiedOrder(context, orderNumber, email, phone);
 
-    const data = await context.admin!<{
-      returnableFulfillments: {
-        nodes: Array<{
-          returnableFulfillmentLineItems: {
-            nodes: Array<{
-              quantity: number;
-              fulfillmentLineItem: { id: string; lineItem: { title: string } };
-            }>;
-          };
-        }>;
-      };
-    }>(RETURNABLE_ITEMS_QUERY, { orderId: order.id });
-
-    const items: ReturnableItem[] = data.returnableFulfillments.nodes
-      .flatMap((fulfillment) => fulfillment.returnableFulfillmentLineItems.nodes)
-      .filter((item) => item.quantity > 0)
-      .map((item) => ({
-        fulfillmentLineItemId: item.fulfillmentLineItem.id,
-        title: item.fulfillmentLineItem.lineItem.title,
-        quantity: item.quantity,
-      }));
+    const items = await loadReturnableItems(context.admin!, order.id);
 
     if (items.length === 0) {
       // Say which it is, from the order as it is now, so the shopper is not
@@ -1836,6 +1773,49 @@ const requestReturn = defineTool({
       );
     }
 
+    // A widget that can draw the return form gets the form, and the request
+    // is the shopper's to make there: they tick the items, set how many of
+    // each and pick the reason, and it is sent only when they press its
+    // button. The assistant then picks nothing and sends nothing, whatever
+    // it was told: it once sent a request for one of two items without the
+    // shopper having seen what could be returned or said how many.
+    if (context.grantOrderAction && context.clientSupports?.includes(RETURN_FORM)) {
+      const token = context.grantOrderAction({
+        orderId: order.id,
+        orderName: order.name,
+        kind: "return",
+      });
+      return {
+        output: {
+          status: "form_shown",
+          order: order.name,
+          aboutProof: order.proofNote,
+          itemsOnTheForm: items.length,
+          note: "A return form is now shown in the chat under your reply. It lists everything on this order that can be returned: the shopper ticks the items, sets how many of each, picks a reason and presses Request return. Nothing has been sent, and you send nothing yourself. Tell them in one short sentence to fill in the form, for example 'Please fill in the return form below.' Do not explain the form, do not list the items, do not ask which items or why, and do not say that a return has been requested.",
+        },
+        actions: [
+          {
+            type: "order_action" as const,
+            kind: "return" as const,
+            order: order.name,
+            token,
+            title: `Return items from order ${order.name}`,
+            lines: [],
+            note: "The store reviews your request and replies by email. It is a request, not an approval.",
+            confirmLabel: "Request return",
+            items: items.map((item) => ({
+              id: returnItemKey(item),
+              title: item.title,
+              quantity: item.quantity,
+            })),
+            reasons: RETURN_REASON_KINDS.map((kind) => ({ value: kind, label: RETURN_REASON_NAMES[kind] })),
+          },
+        ],
+      };
+    }
+
+    // From here on: a widget too old to draw the form. The shopper says in
+    // the chat what to return and why, and the tool sends it.
     // Asked only what can be returned: say so, and send nothing yet.
     if (!reason || reason.length < 3) {
       return {
@@ -1878,69 +1858,31 @@ const requestReturn = defineTool({
       chosen = [{ item: matches[0], quantity: Math.min(quantity, matches[0].quantity) }];
     }
 
-    // Shopify wants one of its own reason categories with every request.
-    const handle = RETURN_REASON_HANDLES[reasonKind];
-    const reasons = await context.admin!<{
-      returnReasonDefinitions: { nodes: Array<{ id: string; handle: string }> };
-    }>(RETURN_REASONS_QUERY, { handles: [...new Set([handle, RETURN_REASON_HANDLES.other])] });
-    const definitions = reasons.returnReasonDefinitions?.nodes ?? [];
-    const definition =
-      definitions.find((candidate) => candidate.handle === handle) ??
-      definitions.find((candidate) => candidate.handle === RETURN_REASON_HANDLES.other);
-
-    // Shopify itself stops the same item being requested twice: an item with
-    // a request waiting is no longer returnable. This only keeps one order
-    // from being used to pile requests into the merchant's admin. A request
-    // that Shopify turns down does not count.
-    const onceKey = `return-requested:${context.shop}:${order.id}`;
-    const once = context.rateLimiter.hit(
-      onceKey,
-      RETURN_REQUESTS_PER_ORDER_PER_DAY,
-      ONE_DAY_MS,
-      context.now().getTime(),
-    );
-    if (!once.allowed) {
-      throw new ToolError(
-        "Several return requests were already sent for this order today, and another cannot be sent from the chat today. Nothing was sent now. If more items need returning, the shopper should contact the store. Do not say a return is in progress for items that were not in those requests.",
-      );
-    }
-
-    const result = await context.admin!<{
-      returnRequest: {
-        return: { name: string; status: string } | null;
-        userErrors: Array<{ message: string }>;
-      } | null;
-    }>(RETURN_REQUEST_MUTATION, {
-      input: {
-        orderId: order.id,
-        returnLineItems: chosen.map((entry) => ({
-          fulfillmentLineItemId: entry.item.fulfillmentLineItemId,
-          quantity: entry.quantity,
-          customerNote: reason,
-          ...(definition ? { returnReasonDefinitionId: definition.id } : {}),
-        })),
+    const sent = await sendReturnRequest(
+      context.admin!,
+      { shop: context.shop, orderId: order.id, lines: chosen, reasonKind, note: reason },
+      {
+        rateLimiter: context.rateLimiter,
+        now: context.now().getTime(),
+        record: context.rememberReturn
+          ? (made) => context.rememberReturn!({ ...made, orderId: order.id, orderName: order.name })
+          : undefined,
       },
-    }).catch((error: unknown) => {
-      context.rateLimiter.forget(onceKey);
-      throw error;
-    });
-
-    const created = result.returnRequest?.return;
-    if (!created) {
-      context.rateLimiter.forget(onceKey);
+    );
+    if (!sent.ok) {
       throw new ToolError(
-        `The store's system did not accept the return request${
-          result.returnRequest?.userErrors[0]
-            ? `: ${result.returnRequest.userErrors[0].message}`
-            : "."
-        } Suggest contacting the store.`,
+        sent.why === "too_many"
+          ? "Several return requests were already sent for this order today, and another cannot be sent from the chat today. Nothing was sent now. If more items need returning, the shopper should contact the store. Do not say a return is in progress for items that were not in those requests."
+          : `The store's system did not accept the return request${
+              sent.detail ? `: ${sent.detail}` : "."
+            } Suggest contacting the store.`,
       );
     }
 
     return {
       output: {
         status: "requested",
-        returnReference: created.name,
+        returnReference: sent.reference,
         // One item reads as before; several are listed.
         ...(chosen.length === 1
           ? { item: chosen[0].item.title, quantity: chosen[0].quantity }

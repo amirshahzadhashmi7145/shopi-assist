@@ -245,7 +245,74 @@ export function statesUnknownTracking(
   return false;
 }
 
-/** True when the reply asks the shopper for an email address or a phone number. */
+/**
+ * True when the reply asks the shopper for an email address or a phone
+ * number: as a question, or as a request ("Please provide the email address
+ * or phone number used for this order").
+ */
 export function asksForProof(reply: string): boolean {
-  return reply.includes("?") && /\b(e-?mail|phone number)\b/i.test(reply);
+  if (!/\b(e-?mail|phone number)\b/i.test(reply)) return false;
+  return (
+    reply.includes("?") ||
+    /\b(provide|give me|share|send me|enter|i(?:'ll| will)? need|need (?:the|your|an|either))\b/i.test(reply)
+  );
+}
+
+/** True when the shopper's message is about sending something back. */
+export function asksAboutReturn(message: string): boolean {
+  return /\breturn(s|ed|ing)?\b|\bsend (it|them|this|that|something) back\b/i.test(message);
+}
+
+/**
+ * True when the reply speaks of returning a particular order: it names an
+ * order number and says something about a return. Whether an order, or
+ * anything on it, can be returned is known only from asking Shopify in that
+ * turn; a model has answered it from an order's status, and from what the
+ * chat said earlier about a return that had since been sent.
+ */
+export function speaksOfReturningAnOrder(reply: string): boolean {
+  return /\breturn/i.test(reply) && NAMES_AN_ORDER.test(reply);
+}
+
+const NAMES_AN_ORDER = /(?:#|\border\s*(?:number|no\.?)?\s*#?\s*)\d{3,}/i;
+
+/**
+ * The order numbers a reply names, without the "#", lower case: "#1015",
+ * "order 1015" and "order number #1015" all give "1015".
+ */
+export function ordersNamed(reply: string): string[] {
+  const found = new Set<string>();
+  const pattern = /(?:#|\border\s*(?:number|no\.?)?\s*#?\s*)([A-Za-z0-9][A-Za-z0-9\-_]{2,19})/gi;
+  for (const match of reply.matchAll(pattern)) {
+    const name = match[1].replace(/[-_]+$/, "");
+    if (/\d{3}/.test(name)) found.add(name.toLowerCase());
+  }
+  return [...found];
+}
+
+/**
+ * True when the reply says whether a particular order can be returned: it
+ * names an order and says that it, or something on it, can or cannot go
+ * back ("Order #1008 cannot be returned right now because it has already
+ * been delivered"). Unlike speaksOfReturningAnOrder this does not need the
+ * shopper to have used the word: a model said exactly that to "and for
+ * order 1008", after returns of other orders, from the order's bare status
+ * and without checking that the order was the shopper's.
+ *
+ * An offer made in passing is not such a claim ("If you would like to
+ * return something from it, tell me"), and nor is saying that a return can
+ * be asked for later ("it has shipped, so it cannot be cancelled; once it
+ * arrives you can ask for a return"): held to the rule, that answer to a
+ * shopper cancelling an order was replaced by one about returns.
+ */
+export function saysWhetherOrderReturns(reply: string): boolean {
+  if (!NAMES_AN_ORDER.test(reply)) return false;
+  return (
+    // "can be returned", "cannot be returned", "you can return", "can't return anything"
+    /\b(?:can(?:not|'t| not)?|could(?: not|n't)?|(?:un)?able to)\s+(?:be\s+)?return(?:ed)?\b/i.test(reply) ||
+    // "not eligible for a return", "no items eligible for return"
+    /\b(?:in)?eligible\b[^.?!\n]{0,30}\breturn|\breturn eligibility\b/i.test(reply) ||
+    // "a return for it is already in progress", "a return is not possible"
+    /\breturn\b[^.?!\n]{0,40}\b(?:not possible|in progress)\b/i.test(reply)
+  );
 }

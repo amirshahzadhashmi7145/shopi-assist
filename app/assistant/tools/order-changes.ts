@@ -60,7 +60,13 @@ const available = (context: ToolContext, enabled: boolean | undefined) =>
   Boolean(context.admin) && Boolean(context.grantOrderAction) && Boolean(enabled);
 
 const CONFIRM_NOTE =
-  "A card with a confirm button is now shown in the chat. Nothing has been changed yet: it happens only if the shopper presses the button. Tell them to press it, and do not say it is done.";
+  "A card with a confirm button is now shown in the chat. Nothing has been changed yet: it happens only if the shopper presses the button. Tell them to check the card and press its button. Never write that you have updated, changed or cancelled the order, or that it is done: say that the change is ready to confirm.";
+
+/** Why a paid order's items stay as they are, said so that it is not mistaken for anything else. */
+const paidOrderNote = (order: ActionOrder, canCancel: boolean | undefined) =>
+  `Order ${order.name} has already been paid for, and in the chat only an order that has not been paid for yet can have its items changed. That is the whole reason: it has nothing to do with shipping. Tell the shopper exactly that. To change it they can contact the store${
+    canCancel ? ", or ask you to cancel it, which for a paid order sends the store a cancellation request" : ""
+  }.`;
 
 const cancelOrder = defineTool({
   name: "cancel_order",
@@ -123,12 +129,57 @@ const cancelOrder = defineTool({
 const changeDeliveryAddress = defineTool({
   name: "change_delivery_address",
   description:
-    "Start changing where the shopper's own order is delivered. Works only before the order starts shipping, and only within the same country. Needs the order number and proof that it is theirs (the email address or phone number on the order; neither for an order placed or already proved earlier in this chat; when unsure, call anyway and the result says what is missing). It shows a form for the new address; never take the address in the chat.",
+    "Start changing where the shopper's own order is delivered. Works only before the order starts shipping. Needs the order number and proof that it is theirs (the email address or phone number on the order; neither for an order placed or already proved earlier in this chat; when unsure, call anyway and the result says what is missing). Depending on the store it shows a form for a new address in the same country, or a card that cancels the order so it can be placed again with the new address: the result says which. Never take the address in the chat.",
   audiences: ["shopper"],
   schema: z.object(orderProofSchema),
   isAvailable: (context) => available(context, context.settings.allowAddressChange),
   async run({ orderNumber, email, phone }, context) {
     const order = await changeableOrder(context, { orderNumber, email, phone });
+
+    // A store whose delivery charge depends on the address does not have the
+    // address changed on the order: Shopify would keep the old charge. The
+    // order is cancelled instead (or, once paid, the store is asked to cancel
+    // it) and its items go into the shopper's cart, to be ordered again with
+    // the new address and priced by the checkout.
+    if (context.settings.addressChangeMode === "reorder") {
+      const kind = order.nothingPaid ? "cancel" : "cancel_request";
+      const token = context.grantOrderAction!({
+        orderId: order.id,
+        orderName: order.name,
+        kind,
+        reorder: true,
+        reason: "Wants it delivered to a different address",
+      });
+      return {
+        output: {
+          status: "awaiting_confirmation",
+          order: order.name,
+          paid: !order.nothingPaid,
+          note: `This store's delivery charge depends on the address, so the address of an order is not changed: the order is placed again. A card is now shown that ${
+            order.nothingPaid
+              ? "cancels this order"
+              : "asks the store to cancel this order, which has been paid, so the store decides on the cancellation and the refund"
+          } and puts the same items in the shopper's cart, to order again with the new address at the checkout, where delivery is priced for it. Nothing has happened yet: it happens only if the shopper presses the card's button. Explain that in one or two short sentences and tell them to press it. Never take the new address in the chat, never say the address has been changed${
+            order.nothingPaid ? "" : ", never promise a refund"
+          }, and never write that the order is cancelled.`,
+        },
+        actions: [
+          {
+            type: "order_action" as const,
+            kind,
+            order: order.name,
+            token,
+            title: `Order again with a new address?`,
+            lines: order.lines.map((line) => `${line.quantity} × ${line.title}`),
+            note: order.nothingPaid
+              ? `Delivery is priced by the address, so order ${order.name} is cancelled and its items go into your cart to order again. Nothing has been charged for it.`
+              : `Delivery is priced by the address, so order ${order.name} has to be placed again. It has been paid: the store will confirm the cancellation and the refund. Its items go into your cart to order again.`,
+            confirmLabel: order.nothingPaid ? "Cancel and order again" : "Request and order again",
+          },
+        ],
+      };
+    }
+
     if (!order.countryCode) {
       throw new ToolError(
         `Order ${order.name} has no delivery address to change. Suggest contacting the store.`,
@@ -206,14 +257,12 @@ const changeOrderItems = defineTool({
           canChange: order.nothingPaid,
           note: order.nothingPaid
             ? "These are the order's items now. If the shopper has already said what to change (for example 'one more' of an item listed here), call again now with that item and the quantity it should end up with; otherwise ask them. Send only the items that change. Never show the variantIds."
-            : "This order has been paid, so its items cannot be changed in the chat. Tell the shopper and suggest contacting the store.",
+            : paidOrderNote(order, context.settings.allowOrderCancel),
         },
       };
     }
     if (!order.nothingPaid) {
-      throw new ToolError(
-        `Order ${order.name} has been paid, so its items cannot be changed in the chat. Tell the shopper and suggest contacting the store.`,
-      );
+      throw new ToolError(paidOrderNote(order, context.settings.allowOrderCancel));
     }
 
     // The same variant listed twice: the last word wins.

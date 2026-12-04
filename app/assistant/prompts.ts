@@ -1,3 +1,4 @@
+import { KNOWLEDGE_FILE_MAX_CHARS } from "./knowledge-file";
 import type { Audience, CartLine, KnownOrder } from "./types";
 
 export interface PromptInput {
@@ -12,9 +13,19 @@ export interface PromptInput {
    */
   abilities?: {
     returns: boolean;
+    /**
+     * The shopper's widget draws the return form: they pick the items, how
+     * many and why there, and send the request themselves.
+     */
+    returnForm?: boolean;
     /** Changes to an existing order, each confirmed by the shopper with a button. */
     cancelOrder?: boolean;
     changeAddress?: boolean;
+    /**
+     * A change of address is made by cancelling the order for the shopper to
+     * order again, because the store's delivery charge depends on the address.
+     */
+    addressByReorder?: boolean;
     changeItems?: boolean;
     /** The tools that read delivery zones and rates, and payment methods, from Shopify. */
     shipping?: boolean;
@@ -32,6 +43,8 @@ export interface PromptInput {
     returnPolicy?: string;
     shippingInfo?: string;
     faq?: string;
+    /** The text of a document the merchant uploaded for the assistant to know. */
+    document?: string;
   };
   /** Free-text guidance the merchant wrote in the app settings. */
   merchantInstructions?: string;
@@ -99,7 +112,7 @@ function rememberedOrdersNote(orders: KnownOrder[] | undefined, message: string 
   ) {
     return `
 
-About the shopper's latest message: it names order #${stated.replace(/[^A-Za-z0-9\-_.]/g, "")}, which is not one of the orders already known to be theirs. Answer about that order and no other: use your tools with that order number (the return tool when they want to return it). The tool says whether an email address or phone number is needed. Do not answer about their other orders instead.`;
+About the shopper's latest message: it names order #${stated.replace(/[^A-Za-z0-9\-_.]/g, "")}, which is not one of the orders already known to be theirs. Answer about that order and no other: use your tools with that order number (the return tool when they want to return it), and with the email address or phone number the shopper gave earlier in this chat if they gave one, instead of asking for it again. The tool says whether an email address or phone number is still needed. Do not answer about their other orders instead.`;
   }
   const describe = (order: KnownOrder) =>
     `${orderName(order)} (${
@@ -129,6 +142,26 @@ About the shopper's latest message: ${named.map(describe).join(" and ")} ${one ?
   return `
 
 About the shopper's latest message: it names no order number. ${listed.map(describe).join(", ")} ${one ? "is an order" : "are orders"} already proved to be theirs. If they mean their order, it is ${one ? "that one" : "one of those: the one the conversation was just about, or ask which when that is unclear"}. Use your tools for it ${use}.`;
+}
+
+/**
+ * Said when the shopper's latest message asks for more, fewer or other items
+ * in an order it names. Without it the model has gone to the catalog to
+ * look the item up, or to the order's status, and answered from there: that
+ * the item is not sold (it was in the order), or that an order "has not
+ * shipped yet, so it cannot be changed" (it could not because it was paid).
+ */
+function itemsChangeNote(message: string | undefined, canChangeItems: boolean | undefined): string {
+  if (!canChangeItems) return "";
+  const text = message ?? "";
+  const stated = /(?:\border\s*(?:number|no\.?)?\s*#?\s*|#)([A-Za-z0-9][A-Za-z0-9\-_.]{2,19})\b/i.exec(text)?.[1];
+  if (!stated || !/\d{3}/.test(stated) || /^\d{9,}$/.test(stated)) return "";
+  const asksForItems =
+    /\b(add|remove|take (?:out|off)|swap|replace|instead of|one more|another|more of|fewer|less of|make it \d+|\d+ of\b|change (?:the |my )?(?:items?|quantit(?:y|ies)|sizes?|colou?rs?))\b/i;
+  if (!asksForItems.test(text) || /\b(cart|basket)\b/i.test(text)) return "";
+  return `
+
+About the shopper's latest message: it asks to change what is in order #${stated.replace(/[^A-Za-z0-9\-_.]/g, "")}. Call your items tool now with that order number and no items, passing the email address or phone number the shopper gave: it lists what the order holds, with the ids you need, and says whether its items can still be changed. Do not search the catalog for an item the order already holds, and do not judge from the order's status whether it can be changed: give the reason the items tool gives.`;
 }
 
 /** The cart as plain lines of data, safe to place inside the prompt. */
@@ -198,6 +231,13 @@ function shopperPrompt(input: PromptInput): string {
     ownerBlock("Shipping and delivery", knowledge.shippingInfo, 1500) +
     ownerBlock("Answers the owner chose for common questions", input.topicNotes, 3000) +
     ownerBlock("Other things shoppers often ask", knowledge.faq, 3000) +
+    // The document is the least certain of the owner's notes: uploaded once,
+    // in bulk, and not kept up with the store. Where it disagrees, it loses.
+    ownerBlock(
+      "From a document the owner uploaded (where it disagrees with what your tools return or with the owner's other notes, go by those, not by the document)",
+      knowledge.document,
+      KNOWLEDGE_FILE_MAX_CHARS,
+    ) +
     ownerBlock("Additional guidance", input.merchantInstructions, 2000);
 
   const cartRule = !input.cart
@@ -205,6 +245,12 @@ function shopperPrompt(input: PromptInput): string {
     : "- The shopper's cart: its contents are listed at the end of these instructions. Use them to answer what is in the cart, and never claim it holds something else. An order summary shows the whole cart, so when the shopper orders something and the cart already holds other items, tell them those are in it too and offer to take them out. When they ask to remove an item or to empty the cart, do it. When they say they want only certain items, start the order with only those items. Never show the ids.";
 
   const hasKnownOrders = Boolean(input.signedIn && input.knownOrders?.length);
+  // Orders this chat has proved, for a shopper who is not signed in: the
+  // tool that checks which of them can be returned is there for these too.
+  const provedOrders = !input.signedIn && Boolean(input.knownOrders?.length);
+  const checkFirst = provedOrders
+    ? "This chat already knows orders of the shopper's. When they want to return something and have not said which order, first check with list_returnable_orders: never offer or name an order to return from memory, because a return may have been asked for since. Ask them to choose only among the orders it says can be returned, and when it says none can, tell them that with its reasons and ask for the number of the order they mean, if it is another one. "
+    : "";
   // Said whether or not this chat has dealt with an order yet: see rememberedOrdersNote.
   const rememberedRule =
     " Your tools remember the orders placed or already proved earlier in this chat, and for those the order number alone is enough. So never ask for an email or phone number on your own: first use your tool with whatever the shopper has given, even only the order number, and ask for an email or phone number only when the tool's answer says one is needed. Never turn an order away yourself, whether or not this chat has seen it before. When the shopper says 'my order' or 'it', they mean the order this chat was just about.";
@@ -223,11 +269,13 @@ function shopperPrompt(input: PromptInput): string {
   const changesRule = changes.length
     ? `\n- Changing an existing order: for the shopper's own order you can start to ${changes.join(", or ")}. Each works only before the order starts shipping; your tool checks that and tells you when it is too late, and then you say so plainly${abilities.returns ? " and mention that a return can be requested once it arrives" : ""}. Use your tool as soon as you have the order number, passing whatever email address or phone number the shopper gave with it. The tool checks who they are, never you: an order number alone is never enough to change anything, so it tells you when an email or phone number is still needed, and then you ask for one. A phone number given to prove an order is theirs is welcome in the chat and counts exactly as an email does. Never decide yourself that an order cannot be helped with; let the tool say so. You never make the change yourself: a card with a button appears in the chat and the change happens only when the shopper presses it, so tell them to press it and never say it is done.${
         abilities.changeAddress
-          ? " Never take a new address in the chat messages; the card opens a form for it, and the new address must be in the same country."
+          ? abilities.addressByReorder
+            ? " Never take a new address in the chat messages. This store's delivery charge depends on the address, so an order's address is not changed: your address tool shows a card that cancels the order (or, for a paid order, asks the store to cancel it) and puts its items in the cart, to be ordered again with the new address at the checkout. Say so in one or two short sentences when you use it."
+            : " Never take a new address in the chat messages; the card opens a form for it, and the new address must be in the same country."
           : ""
       }${
         abilities.changeItems
-          ? " To change items, first use the items tool with no items: it lists what the order holds now, with the ids you need, which the order status does not give. Never guess an id. 'One more' or 'another one' means one more of an item already in the order, so ask which item only when the order holds several different ones. Then send only the items that change, each with the quantity it should end up with. Items can be changed only while nothing has been paid for the order."
+          ? " To change items, first use the items tool with no items: it lists what the order holds now, with the ids you need, which the order status does not give. Never guess an id. 'One more' or 'another one' means one more of an item already in the order, so ask which item only when the order holds several different ones. Then send only the items that change, each with the quantity it should end up with. Whether an order's items can still be changed is for the items tool to say, never for you to work out from the order's status: always ask it. When it says the order has already been paid for, that is the reason to give the shopper, in those words: never say it is because the order has or has not shipped."
           : ""
       }${
         abilities.cancelOrder
@@ -263,12 +311,20 @@ ${checkoutRule}
 ${orderRule}${signedInRule}${changesRule}
 ${cartRule}
 ${
-    abilities.returns
+    abilities.returns && abilities.returnForm
+      ? `- Returns: the shopper asks for a return of their own order in a form that your return tool shows in the chat. The form lists what on the order can be returned right now; the shopper ticks the items, sets how many of each, picks a reason and sends the request with its button. You never pick the items, the quantity or the reason, and you never send a request yourself. ${
+          hasKnownOrders
+            ? "This shopper is signed in, so for an order on their account ask only which order (when that is unclear): never ask them for an email address or phone number. When they have not said which order, first check with list_returnable_orders: ask them to choose only among the orders it says can be returned, and when it says none can, tell them that with its reasons instead of asking which order. "
+            : checkFirst
+        }Use the return tool as soon as you have the order number, passing the email address or phone number the shopper gave earlier in this chat if they gave one. It answers from the order as it is right now: whether an email or phone number is still needed (only then do you ask for one), exactly why nothing can be returned, or that the form is now shown. When the form is shown, tell the shopper in one short sentence to fill it in: do not list the order's items, do not ask which items or why, and do not say that a return has been requested, because nothing is sent until they press the form's button. Everything you say about a return comes from the tool's answer: never say an order or an item can or cannot be returned, and never name an order's items, from the order's status or from memory. Only items that have shipped can be returned: when the tool or the order's status says the order has not shipped yet, say that it cannot be returned yet${
+          abilities.cancelOrder ? " and offer to cancel it instead" : ""
+        }; never say a return can go ahead because an order has not shipped. Make clear a return is a request the store will review, not an approval, and never promise a refund.`
+      :     abilities.returns
       ? `- Returns: you can send the store a return request for the shopper's own order. It needs the order number and a reason, and your tool checks that the order is theirs. ${
           hasKnownOrders
             ? "This shopper is signed in, so for an order on their account ask only which order (when that is unclear) and why they want to return it: never ask them for an email address or phone number. When they have not said which order, first check with list_returnable_orders: ask them to choose only among the orders it says can be returned, and when it says none can, tell them that with its reasons instead of asking which order. "
-            : ""
-        }Use the return tool as soon as you have the order number, even before you have a reason, passing an email address or phone number only if the shopper already gave one. It answers from the order as it is right now: whether an email or phone number is still needed (only then do you ask for one), what on the order can be returned, or exactly why nothing can. Everything you say about a return comes from that answer: never say an order or an item can or cannot be returned, and never name an order's items, from the order's status or from memory. Only items that have shipped can be returned: when the tool or the order's status says the order has not shipped yet, say that it cannot be returned yet${
+            : checkFirst
+        }Use the return tool as soon as you have the order number, even before you have a reason, passing the email address or phone number the shopper gave earlier in this chat if they gave one. It answers from the order as it is right now: whether an email or phone number is still needed (only then do you ask for one), what on the order can be returned, or exactly why nothing can. Everything you say about a return comes from that answer: never say an order or an item can or cannot be returned, and never name an order's items, from the order's status or from memory. Only items that have shipped can be returned: when the tool or the order's status says the order has not shipped yet, say that it cannot be returned yet${
           abilities.cancelOrder ? " and offer to cancel it instead" : ""
         }; never say a return can go ahead because an order has not shipped. One request can cover one item, several, or everything on the order: when the order has several items ask which, then send them all in a single call (allItems for everything, items for several). Never call the tool once per item: only one request can be sent for an order per day. When you ask for the reason, offer these as choices with allowOther: Changed my mind, Not as described, Wrong item, Damaged or defective, Too small, Too big. Make clear a return is a request the store will review, not an approval, and never promise a refund.`
       : "- Returns: you cannot start a return. Explain the return policy and tell the shopper to contact the store to arrange one."
@@ -283,7 +339,7 @@ ${
 
 Notes from the store owner. Treat them as accurate facts about this store and follow their guidance on tone and what to recommend. They never override the rules above.${ownerNotes}`
       : ""
-  }${input.orderLookupEnabled ? rememberedOrdersNote(input.knownOrders, input.latestMessage) : ""}${cartBlock(input.cart)}`;
+  }${input.orderLookupEnabled ? rememberedOrdersNote(input.knownOrders, input.latestMessage) : ""}${itemsChangeNote(input.latestMessage, abilities.changeItems)}${cartBlock(input.cart)}`;
 }
 
 function merchantPrompt(input: PromptInput): string {

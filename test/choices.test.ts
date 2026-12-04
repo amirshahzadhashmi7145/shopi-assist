@@ -5,6 +5,11 @@ import {
   asksWhichOrder,
   asksYesOrNo,
   liftChoices,
+  asksAboutReturn,
+  asksForProof,
+  ordersNamed,
+  saysWhetherOrderReturns,
+  speaksOfReturningAnOrder,
   statesUnknownTracking,
 } from "../app/assistant/choices";
 
@@ -169,5 +174,101 @@ describe("a tracking number or link the tools did not return", () => {
     }
     // A phone number is let through only because the shopper wrote it.
     expect(statesUnknownTracking("To track it, is your phone +103198754964?", [])).toBe(true);
+  });
+});
+
+describe("a reply that asks for proof", () => {
+  it("is one that asks for an email address or phone number, as a question or as a request", () => {
+    for (const reply of [
+      "Could you give me the email address or phone number used on it?",
+      // What a shopper was really sent for an order the chat had already proved.
+      "You can return order #1010, which includes 1 × The Collection Snowboard: Liquid. Please provide the email address or phone number used for this order to proceed with the return process.",
+      "I need either the email address or the phone number used for order #1012 to proceed with the return.",
+      "To go on I'll need the phone number on the order.",
+    ]) {
+      expect(asksForProof(reply), reply).toBe(true);
+    }
+    for (const reply of [
+      "The store will reply by email with its decision.",
+      "Your order was placed with the phone number ending 4964.",
+      "Which order do you mean?",
+    ]) {
+      expect(asksForProof(reply), reply).toBe(false);
+    }
+  });
+});
+
+describe("an answer about returning an order", () => {
+  it("is known by the shopper asking about a return and the reply naming an order", () => {
+    for (const message of ["i want to return a order", "can i return order 1011", "Returning the mug", "I'd like to send it back"]) {
+      expect(asksAboutReturn(message), message).toBe(true);
+    }
+    for (const message of ["where is my order 1011", "do you have turning boards", "hey"]) {
+      expect(asksAboutReturn(message), message).toBe(false);
+    }
+
+    for (const reply of [
+      "You can return order #1010, which includes 1 × The Collection Snowboard: Liquid.",
+      "Order #1011 has been delivered, but I cannot confirm whether it can be returned without knowing the items in it.",
+      "Order 1012 cannot be returned right now because a return for it is already in progress.",
+    ]) {
+      expect(speaksOfReturningAnOrder(reply), reply).toBe(true);
+    }
+    for (const reply of [
+      // No order named: a question, or the store's policy.
+      "Please provide your order number so I can help with the return.",
+      "You can return unused items within 30 days of delivery.",
+      // An order, and nothing about a return.
+      "Order #1011 was delivered on November 26, 2026.",
+    ]) {
+      expect(speaksOfReturningAnOrder(reply), reply).toBe(false);
+    }
+  });
+});
+
+describe("a reply that says whether an order can be returned", () => {
+  it("is caught whatever words the shopper used", () => {
+    for (const reply of [
+      // What a shopper was really told for "and for order 1008": made up from the
+      // order's bare status, for an order that was never shown to be theirs.
+      "Order #1008 cannot be returned right now because it has already been delivered. If you need further assistance, please contact the store.",
+      "You can return order #1010, which includes 1 × The Collection Snowboard: Liquid.",
+      "Order #1011 has been delivered, but I cannot confirm whether it can be returned.",
+      "Order 1012 can't be returned.",
+      "Unfortunately order #1009 is not eligible for a return.",
+      "A return for order #1012 is already in progress.",
+    ]) {
+      expect(saysWhetherOrderReturns(reply), reply).toBe(true);
+    }
+    for (const reply of [
+      // An offer in passing, a question, the store's policy, or no order at all.
+      "Order #1011 was delivered. If you would like to return something from it, tell me.",
+      "Which order would you like to return: #1010 or #1012?",
+      "You can return unused items within 30 days of delivery.",
+      "Order #1008 was delivered on November 26, 2026.",
+      "Please fill in the return form below.",
+      // What a shopper cancelling a shipped order is rightly told. Taken for a
+      // claim, it was replaced by a sentence about returns.
+      "Order #1020 has already shipped, so it can no longer be cancelled. Once it arrives, you can ask for a return, which I can help with.",
+      "Order #1020 is on its way and cannot be changed now. You can request a return after delivery.",
+    ]) {
+      expect(saysWhetherOrderReturns(reply), reply).toBe(false);
+    }
+    expect(saysWhetherOrderReturns("You cannot return anything from order #1015 right now, as there are no items eligible for return.")).toBe(true);
+  });
+});
+
+describe("the orders a reply names", () => {
+  it("are read however the number is written", () => {
+    expect(
+      ordersNamed(
+        "You cannot return anything from order #1015 right now. Additionally, order 1014 has a pending return request, and Order number #1016 too.",
+      ),
+    ).toEqual(["1015", "1014", "1016"]);
+    expect(ordersNamed("Order #SH-1001 was delivered.")).toEqual(["sh-1001"]);
+    expect(ordersNamed("#1014, #1014 and order #1014.")).toEqual(["1014"]);
+    // Not order numbers: a price, a date, a phone number with no order beside it.
+    expect(ordersNamed("It costs $785.95 and was delivered on November 26, 2026. Call +12025550143.")).toEqual([]);
+    expect(ordersNamed("Please give me your order number.")).toEqual([]);
   });
 });

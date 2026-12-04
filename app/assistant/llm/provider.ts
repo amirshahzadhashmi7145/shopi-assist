@@ -33,11 +33,21 @@ export interface LlmRequest {
    */
   toolChoice?: "auto" | "none";
   signal?: AbortSignal;
+  /**
+   * Names the requests that begin alike (one shop's, for one audience), so a
+   * provider that bills repeated beginnings at less can send them where the
+   * beginning is already known. It changes what a request costs and how fast
+   * it is answered, never the answer. Never anything that names a person.
+   */
+  cacheKey?: string;
 }
 
 export interface LlmUsage {
+  /** Everything sent to the model, cached or not. */
   inputTokens: number;
   outputTokens: number;
+  /** The part of `inputTokens` the provider billed at its lower, cached price. */
+  cachedInputTokens?: number;
 }
 
 export interface LlmResponse {

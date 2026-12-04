@@ -4,6 +4,7 @@
  * Plain SVG and markup: no chart library.
  */
 import type { ChatAnalytics } from "../assistant/store.server";
+import { formatUsd, formatUsdFine, type UsageCost } from "../assistant/usage";
 
 /** One number with what it counts under it. */
 function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
@@ -158,9 +159,12 @@ function Ring({
 /** How the storefront chat has been used lately, from the chats on record. */
 export function ChatAnalyticsSection({
   analytics,
+  cost,
   retentionDays,
 }: {
   analytics: ChatAnalytics;
+  /** What the assistant's answers have cost this month. Left out when no price is known. */
+  cost?: UsageCost | null;
   retentionDays: number;
 }) {
   const { conversations, shopperMessages, signedIn, ratings, lengths, perDay } = analytics;
@@ -191,6 +195,28 @@ export function ChatAnalyticsSection({
                 : undefined
             }
           />
+          {cost ? (
+            <>
+              <Stat
+                label="Cost this month (USD)"
+                value={formatUsd(cost.soFarMicros)}
+                note={
+                  cost.replies > 0
+                    ? `${cost.replies} ${cost.replies === 1 ? "reply" : "replies"}, about ${formatUsdFine(cost.soFarMicros / cost.replies)} each`
+                    : "No replies yet this month"
+                }
+              />
+              <Stat
+                label={`Estimated for ${cost.month} (USD)`}
+                value={formatUsd(cost.projectedMicros)}
+                note={
+                  cost.lastMonthMicros === null
+                    ? "At this month's pace so far"
+                    : `Last month: ${formatUsd(cost.lastMonthMicros)}`
+                }
+              />
+            </>
+          ) : null}
         </s-grid>
 
         <s-grid gridTemplateColumns="repeat(auto-fit, minmax(210px, 1fr))" gap="base">

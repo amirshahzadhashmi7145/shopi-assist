@@ -5,6 +5,7 @@ import prisma from "../db.server";
 import { DEFAULT_ASSISTANT_NAME, DEFAULT_GREETING } from "./assistant-defaults";
 import {
   ABOUT_STORE_CHOICES,
+  ADDRESS_CHANGE_MODES,
   CUSTOM_PREFIX,
   MAX_CUSTOM_ANSWER,
   MAX_RETURN_DAYS,
@@ -91,6 +92,7 @@ export const settingsSchema = z.object({
   allowReturns: z.boolean(),
   allowOrderCancel: z.boolean(),
   allowAddressChange: z.boolean(),
+  addressChangeMode: choice(ADDRESS_CHANGE_MODES),
   allowOrderEdit: z.boolean(),
   chatRatings: z.boolean(),
   // What the form for a change of delivery address asks for.
@@ -142,6 +144,7 @@ export const DEFAULT_SETTINGS: AssistantSettings = {
   allowReturns: false,
   allowOrderCancel: false,
   allowAddressChange: false,
+  addressChangeMode: "direct",
   allowOrderEdit: false,
   chatRatings: true,
   orderFirstName: "optional",
@@ -215,6 +218,7 @@ export async function getSettings(
     allowReturns: row.allowReturns,
     allowOrderCancel: row.allowOrderCancel,
     allowAddressChange: row.allowAddressChange,
+    addressChangeMode: pickOr(ADDRESS_CHANGE_MODES, row.addressChangeMode),
     allowOrderEdit: row.allowOrderEdit,
     chatRatings: row.chatRatings ?? true,
     orderFirstName: pickOr(ORDER_FORM_CHOICES.orderFirstName, row.orderFirstName),
@@ -332,6 +336,9 @@ export function settingsFromForm(
       }
     } else {
       const sent = String(form.get(field) ?? "");
+      // A page drawn before this choice existed does not send it: what is
+      // stored is kept, instead of the whole save being refused for it.
+      if (field === "addressChangeMode" && !sent) continue;
       // A list left on "Not set" sends a word of its own, never an empty
       // value. Only for the lists: text a merchant typed is kept as typed.
       values[field] = field in POLICY_CHOICES ? unsetToEmpty(sent) : sent;

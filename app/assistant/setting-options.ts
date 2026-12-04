@@ -372,6 +372,26 @@ export const retentionLabel = (days: number) =>
  * own checkout settings, which apps cannot read. The first value of each is
  * Shopify's default for a new store.
  */
+/**
+ * What a change of delivery address does. Shopify does not work out an
+ * order's delivery charge again when its address changes, so a store whose
+ * charge depends on the address has the order placed again instead.
+ */
+export const ADDRESS_CHANGE_MODES = ["direct", "reorder"] as const;
+export type AddressChangeMode = (typeof ADDRESS_CHANGE_MODES)[number];
+
+/** What the merchant reads for each: the choice, and when it is the one to pick. */
+export const ADDRESS_CHANGE_LABELS: Record<AddressChangeMode, { label: string; details: string }> = {
+  direct: {
+    label: "Same delivery charge everywhere",
+    details: "The address is updated on the order. Nothing is recalculated.",
+  },
+  reorder: {
+    label: "Delivery charge depends on location",
+    details: "The order is cancelled and a new order is placed, with shipping charges recalculated.",
+  },
+};
+
 export const ORDER_FORM_CHOICES = {
   orderFirstName: ["optional", "required"],
   orderCompany: ["hidden", "optional", "required"],
@@ -425,6 +445,7 @@ export const SECTION_FIELDS = {
     "orderLookupEnabled",
     "allowOrderCancel",
     "allowAddressChange",
+    "addressChangeMode",
     "orderFirstName",
     "orderCompany",
     "orderAddress2",

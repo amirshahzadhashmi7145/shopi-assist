@@ -26,11 +26,12 @@ const pages = readdirSync(ROUTES)
 describe("the app's pages", () => {
   it("are all as wide as the admin lets them be", () => {
     expect(PAGE_WIDTH).toBe("large");
-    // Home, the setup tour, Settings, Conversations and the store assistant.
+    // Home, the setup tour, Settings, Conversations, Returns and the store assistant.
     expect(pages.map((page) => page.file).sort()).toEqual([
       "app._index.tsx",
       "app.assistant.tsx",
       "app.conversations.tsx",
+      "app.returns.tsx",
       "app.settings.tsx",
       "app.setup.tsx",
     ]);
@@ -128,9 +129,9 @@ describe("the frame a page is laid out in", () => {
     );
     // As many columns as fit at a width a section can still be read at; one under the other below that.
     expect(cards).toContain("grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));");
-    // The long parts of Settings, Home's side column and the last setup step use it.
+    // Every part of Settings and the last setup step use it.
     const settings = readFileSync(join(process.cwd(), "app/components/settings/SettingsFields.tsx"), "utf8");
-    expect((settings.match(/<Cards>/g) ?? []).length).toBe(3);
+    expect((settings.match(/<Cards>/g) ?? []).length).toBe(4);
     expect(readFileSync(join(ROUTES, "app.setup.tsx"), "utf8")).toContain("<Cards>");
   });
 

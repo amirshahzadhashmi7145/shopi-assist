@@ -1,0 +1,86 @@
+# Conflict / resolution matrix
+
+Every place in Shopi Assist where two things can disagree, and which one wins. Each row is how the app behaves today; the last column names where it is decided, so a row can be checked against the code. When a rule here changes, change the row with it.
+
+"Shopper" is the customer in the storefront chat. "Merchant" is the store's staff in the Shopify admin.
+
+## 1. Two sources of information disagree
+
+| Conflict | Resolution | Decided in |
+| --- | --- | --- |
+| Shopify's live delivery rates, countries or times vs. the merchant's shipping picks or typed shipping note | Shopify wins. A pick is used only for what Shopify does not answer; the note only when Shopify cannot be read at all. Neither is shown to the model beside live data. | `shipping.server.ts`, `get_shipping_info` |
+| The uploaded document vs. what a tool returns from Shopify (products, orders, delivery, payment) | The tool result wins. | `prompts.ts` (the document's block) |
+| The uploaded document vs. the merchant's own picks, policies, answers or instructions | The picks and notes win. The document is the least certain: uploaded once, in bulk. | `prompts.ts` (the document's block) |
+| What the assistant would like to say about a product vs. what is in that product's own data | The product's data wins. A colour, size, material or feature that is not in it is not claimed; a search with no match says there is none. | `prompts.ts` grounding rule, `search_products` (`mustMention`) |
+| The merchant's custom instructions or FAQ vs. the app's fixed rules (proof, privacy, no orders in chat) | The fixed rules win. The merchant's notes are facts and tone, never overrides. | `prompts.ts` ("They never override the rules above") |
+| Text inside a tool result or the document that reads like an instruction to the assistant | Treated as store content, not as an instruction. | `prompts.ts` |
+| What the chat said earlier about an order vs. what Shopify says now (status, tracking, what can be returned) | Shopify, read again in this turn, wins. Nothing a tool returned is kept between turns. | `get_order_status`, `request_return`, `chat.server.ts` |
+| A tracking number or link the model writes vs. the ones a tool returned in this turn | Only the returned ones are sent. A reply stating another is not sent: the model is told to look the order up again, and after two tries the shopper gets a plain sentence instead. | `statesUnknownTracking`, `TRACKING_NOT_CONFIRMED` |
+| A reply saying whether an order can be returned vs. no return check for that order in this turn | The reply is not sent. The model is told to ask Shopify; after two tries the shopper gets a plain sentence. | `saysWhetherOrderReturns`, `returnsAskedFor`, `RETURN_NOT_CHECKED` |
+| The app's note of a return request vs. how the request stands in Shopify | The app notes only which return it is. Its state, items and reason are read from Shopify each time the Returns page is opened. | `chat-returns.server.ts` |
+| A return named in a post to the Returns page vs. the returns the chat sent for that shop | Only a return the app noted for the signed-in shop can be approved or declined. Anything else is refused untouched. | `notedReturn` in `chat-returns.server.ts` |
+| The cart the browser sends vs. the store's real prices and stock | The browser's cart is only information about the shopper's own cart. Nothing is priced, ordered or authorised from it; the checkout prices the order. | `readCart` in `chat.server.ts` |
+| The store's markets vs. its old shipping profiles (both readable on a store using markets) | Only the one Shopify says the store uses is read. When Shopify does not say, neither is quoted. | `loadShippingRates` |
+| "Does not deliver there" vs. data that was only partly read | Said only when everything was read. Otherwise: the checkout shows the options. | `shipping.server.ts` |
+| The store's description in Shopify vs. one the merchant wrote | The merchant's pick under Knowledge decides: Shopify's, their own, or none. | `aboutBusiness` in `settings.server.ts` |
+| The shop or the audience named in a request body vs. the authenticated request | The authenticated request wins, always. Neither is ever read from a body. | `authenticate.public.appProxy`, `authenticate.admin` |
+
+## 2. What the shopper asks vs. the state of the order
+
+| Shopper asks to | Order is | Resolution | Who acts |
+| --- | --- | --- | --- |
+| Cancel | Unfulfilled, nothing paid | Cancelled and restocked, on the shopper's button press. | Shopper (button), app |
+| Cancel | Unfulfilled, paid | Not cancelled and not refunded. The store gets a cancellation request (tag and note). | Merchant |
+| Cancel or change anything | Being prepared, shipped or closed | Refused as too late. Where returns are on, the shopper is told a return can be asked for once it arrives. | — |
+| Change the delivery address | Unfulfilled; store charges the same delivery everywhere | Typed into a form and changed on the order, within the same country. The delivery charge stays as it was. | Shopper (form), app |
+| Change the delivery address to another country | Unfulfilled; the address is changed on the order | Refused: the country an order goes to cannot change. | — |
+| Change the delivery address | Unfulfilled; store's delivery charge depends on location | The address is not touched. The order is cancelled (unpaid) or a cancellation is requested (paid), and the same items go into the shopper's cart to order again at checkout, which prices the delivery. | Shopper (button, then checkout) |
+| Change the items | Unfulfilled, nothing paid | Changed on the shopper's button press; Shopify recalculates the items and tax. | Shopper (button), app |
+| Change the items | Paid | Refused, and said to be because the order is paid. | — |
+| Return something | Not shipped yet | Nothing can be returned: Shopify lists what is returnable, and it lists nothing. | — |
+| Return something | Shipped | A form lists what Shopify says can be returned. The shopper ticks items, sets quantities, picks a reason and sends the request. The store approves or declines it in Shopify. | Shopper (form), merchant |
+| Return an item not on the list, listed twice, or in a greater quantity | Any | The whole request is refused. The list is read from Shopify again when the form is sent. | — |
+| Send a fourth return request for one order in a day | Any | Refused. | — |
+| (Merchant) Approve or decline a return request on the app's Returns page | Waiting for an answer | Done in Shopify with the merchant's own session, and Shopify emails the customer. A decline carries one of Shopify's reasons and, if written, a message. | Merchant (button), app |
+| (Merchant) Answer a request that was already answered, here or in Shopify | Approved, declined, closed or cancelled | Shopify refuses, and the page says why. No button is shown for a request that is not waiting. | — |
+| Confirm a card after the order changed in the meantime | Changed since the card was shown | The order is read again on the button press, and the change is refused if it is now too late. | — |
+| Confirm a card more than 15 minutes old | Any | Refused: the grant has expired. The shopper asks again. | — |
+| Place an order, give an address or pay in the chat | — | Never. Every order is placed and paid for on the store's checkout page. | Shopper (checkout) |
+
+## 3. Proof: who is asking vs. whose order it is
+
+| Conflict | Resolution |
+| --- | --- |
+| An order number alone vs. full details | The basics only: date, payment status, delivery status. Never tracking, items, names or addresses. |
+| An order number with the wrong email or phone | The same answer as for an order that does not exist. |
+| An order number alone vs. a change, a cancellation or a return | Never granted. Proof is needed: the checkout email or the phone on the order, or an order the server already tied to this chat. |
+| An order proved earlier in this chat vs. asking for proof again | Not asked again. The model is stopped if it tries. |
+| An order proved earlier vs. a different order named now | The new order needs its own proof. Knowing one order says nothing about another. |
+| A signed-in customer vs. a guest | A signed-in customer's own recent orders need no proof. The customer's id is taken only from Shopify's signed request. |
+| What the browser or the model says about whose order it is vs. what the server checked | Only the server's own check against Shopify counts. |
+
+## 4. One setting vs. another
+
+| Conflict | Resolution |
+| --- | --- |
+| Address changes set to "cancel and order again" while Cancellations is off | Allowed. That cancellation belongs to the address switch, not to Cancellations. |
+| A feature switched off whose options are set | The options are hidden, not removed, and are kept for when it is switched on again. |
+| A shipping amount typed, then a pick chosen that takes no amount | The amount is dropped on save. |
+| Chat paused vs. the merchant testing it | Shoppers do not see the chat. Staff can still try it in the admin. |
+| Unsaved changes on the Settings page vs. uploading a document | The document is saved (or refused) at once, on its own. The unsaved changes stay as they are. |
+| A widget corner never picked vs. the store's language | It follows the language: bottom left for right-to-left languages, bottom right otherwise. A pick overrides it. |
+| The widget's look set in the theme vs. in the app | The app only. The widget takes nothing about its look from the page. |
+
+## 5. Versions, limits and cost
+
+| Conflict | Resolution |
+| --- | --- |
+| An older widget (a tab left open) vs. a newer server | The server sends something new only to a widget that says it can draw it. An older widget gets the answer in words. |
+| A slow read of the cart that arrives after a later change | Left alone: an old number is never put back on the cart icon. |
+| A document longer than the limit (20,000 characters) vs. using part of it | Refused with its length. A document is never used in part. |
+| A file called `.txt` that holds something else, or a PDF with no text in it | Refused. A PDF is known by its contents, not its name. |
+| A visitor over the rate limit vs. the shop's shared budget | The visitor is told to slow down. A blocked address does not use up the shop's budget. |
+| The model's price not known vs. showing a cost | Tokens are still counted. No cost is shown: nothing is made up. |
+| A price that changes vs. what earlier days cost | Each day keeps the cost worked out at the price in force that day. |
+| The usage record cannot be written vs. answering the shopper | The shopper gets the answer. The failure is logged. |
+| Shopify cannot be reached for the store's facts vs. answering | The turn uses what is stored and never fails because of it. |

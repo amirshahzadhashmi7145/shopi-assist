@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { getLlmProvider, getLlmStatus } from "../app/assistant/llm/index.server";
+import {
+  DEFAULT_TEMPERATURE,
+  getLlmProvider,
+  getLlmStatus,
+  readTemperature,
+} from "../app/assistant/llm/index.server";
 import { createMockProvider } from "../app/assistant/llm/mock";
 import { createOpenAiProvider, toOpenAiMessages } from "../app/assistant/llm/openai.server";
 import { buildSystemPrompt } from "../app/assistant/prompts";
@@ -104,8 +109,8 @@ describe("rich text", () => {
 });
 
 describe("LLM configuration", () => {
-  it("defaults to OpenAI gpt-4o and requires a key", () => {
-    expect(getLlmStatus({})).toMatchObject({ ready: false, provider: "openai", model: "gpt-4o" });
+  it("defaults to OpenAI's gpt-6-luna and requires a key", () => {
+    expect(getLlmStatus({})).toMatchObject({ ready: false, provider: "openai", model: "gpt-6-luna" });
     expect(getLlmStatus({}).problem).toMatch(/OPENAI_API_KEY/);
     expect(getLlmProvider({})).toBeNull();
 
@@ -128,6 +133,31 @@ describe("LLM configuration", () => {
   });
 });
 
+describe("how freely the model words its answers", () => {
+  it("is low, 0.2, unless the app server says otherwise", () => {
+    expect(DEFAULT_TEMPERATURE).toBe(0.2);
+    expect(readTemperature({})).toBe(0.2);
+    // Zero is a temperature too, and can still be asked for.
+    expect(readTemperature({ OPENAI_TEMPERATURE: "0" })).toBe(0);
+    expect(readTemperature({ OPENAI_TEMPERATURE: "0.7" })).toBe(0.7);
+    expect(readTemperature({ OPENAI_TEMPERATURE: " 1 " })).toBe(1);
+    // "default", or set to nothing: none is sent, and the model uses its own.
+    expect(readTemperature({ OPENAI_TEMPERATURE: "default" })).toBeUndefined();
+    expect(readTemperature({ OPENAI_TEMPERATURE: "" })).toBeUndefined();
+    // Not a temperature: the app's own stands, not the model's.
+    for (const odd of ["hot", "-1", "2.5", "NaN"]) {
+      expect(readTemperature({ OPENAI_TEMPERATURE: odd }), odd).toBe(0.2);
+    }
+  });
+
+  it("is part of what makes a provider the same one", () => {
+    const base = { OPENAI_API_KEY: "k" };
+    const usual = getLlmProvider(base);
+    expect(getLlmProvider(base)).toBe(usual);
+    expect(getLlmProvider({ ...base, OPENAI_TEMPERATURE: "0.9" })).not.toBe(usual);
+  });
+});
+
 describe("OpenAI adapter", () => {
   const fakeClient = (message: Record<string, unknown>) => {
     const calls: Array<Record<string, unknown>> = [];
@@ -140,7 +170,7 @@ describe("OpenAI adapter", () => {
               calls.push(params);
               return {
                 choices: [{ message }],
-                usage: { prompt_tokens: 12, completion_tokens: 5 },
+                usage: { prompt_tokens: 12, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 8 } },
               };
             },
           },
@@ -173,11 +203,169 @@ describe("OpenAI adapter", () => {
       tool_choice: "auto",
       tools: [{ type: "function", function: { name: "get_best_sellers" } }],
     });
-    expect(calls[0]).not.toHaveProperty("temperature");
     expect(response.toolCalls).toEqual([
       { id: "call_1", name: "get_best_sellers", arguments: '{"limit":3}' },
     ]);
-    expect(response.usage).toEqual({ inputTokens: 12, outputTokens: 5 });
+    expect(response.usage).toEqual({ inputTokens: 12, outputTokens: 5, cachedInputTokens: 8 });
+  });
+
+  it("sends the temperature it is given, and none when it is given none", async () => {
+    const low = fakeClient({ content: "Done" });
+    await createOpenAiProvider({ apiKey: "k", model: "gpt-4o", temperature: 0.2, client: low.client }).complete({
+      messages: [],
+      tools: [],
+    });
+    expect(low.calls[0].temperature).toBe(0.2);
+
+    // Zero is a temperature, not "none".
+    const zero = fakeClient({ content: "Done" });
+    await createOpenAiProvider({ apiKey: "k", model: "gpt-4o", temperature: 0, client: zero.client }).complete({
+      messages: [],
+      tools: [],
+    });
+    expect(zero.calls[0].temperature).toBe(0);
+
+    const none = fakeClient({ content: "Done" });
+    await createOpenAiProvider({ apiKey: "k", model: "gpt-4o", client: none.client }).complete({
+      messages: [],
+      tools: [],
+    });
+    expect(none.calls[0]).not.toHaveProperty("temperature");
+  });
+
+  it("asks again without a temperature when the model will not take one, and sends none after that", async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const refusing = {
+      chat: {
+        completions: {
+          create: async (params: Record<string, unknown>) => {
+            calls.push(params);
+            if ("temperature" in params) {
+              throw Object.assign(
+                new Error("Unsupported value: 'temperature' does not support 0.2 with this model."),
+                { status: 400, param: "temperature" },
+              );
+            }
+            return { choices: [{ message: { content: "Hello" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } };
+          },
+        },
+      },
+    } as never;
+    const provider = createOpenAiProvider({ apiKey: "k", model: "reasoner", temperature: 0.2, client: refusing });
+
+    // The shopper still gets an answer: the chat never stops over this.
+    expect((await provider.complete({ messages: [], tools: [] })).content).toBe("Hello");
+    expect(calls.map((call) => "temperature" in call)).toEqual([true, false]);
+    // Learned once: the next request does not try it again.
+    await provider.complete({ messages: [], tools: [] });
+    expect(calls.map((call) => "temperature" in call)).toEqual([true, false, false]);
+  });
+
+  it("names the shop's requests for the provider's prompt cache, when it is given a name", async () => {
+    const named = fakeClient({ content: "Hi" });
+    const provider = createOpenAiProvider({ apiKey: "k", model: "gpt-4o", client: named.client });
+    await provider.complete({ messages: [], tools: [], cacheKey: "shopi-abc-shopper" });
+    await provider.complete({ messages: [], tools: [] });
+    expect(named.calls[0].prompt_cache_key).toBe("shopi-abc-shopper");
+    expect(named.calls[1]).not.toHaveProperty("prompt_cache_key");
+  });
+
+  it("asks again without the cache name on a server that does not know it, and with no temperature if that is refused too", async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const older = {
+      chat: {
+        completions: {
+          create: async (params: Record<string, unknown>) => {
+            calls.push(params);
+            if ("temperature" in params) {
+              throw Object.assign(new Error("'temperature' is not supported"), { status: 400, param: "temperature" });
+            }
+            if ("prompt_cache_key" in params) {
+              throw Object.assign(new Error("Unrecognized request argument supplied: prompt_cache_key"), {
+                status: 400,
+              });
+            }
+            return { choices: [{ message: { content: "Hello" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } };
+          },
+        },
+      },
+    } as never;
+    const provider = createOpenAiProvider({ apiKey: "k", model: "other", temperature: 0, client: older });
+    const request = { messages: [], tools: [], cacheKey: "shopi-abc-shopper" };
+
+    // Both refused, one after the other, and the shopper still gets an answer.
+    expect((await provider.complete(request)).content).toBe("Hello");
+    expect(calls.map((call) => ["temperature" in call, "prompt_cache_key" in call])).toEqual([
+      [true, true],
+      [false, true],
+      [false, false],
+    ]);
+    // Learned once: the next request sends neither.
+    await provider.complete(request);
+    expect(calls).toHaveLength(4);
+    expect(calls[3]).not.toHaveProperty("prompt_cache_key");
+  });
+
+  it("switches a reasoning model's reasoning off when it will not take tools otherwise, and keeps it off", async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const reasoner = {
+      chat: {
+        completions: {
+          create: async (params: Record<string, unknown>) => {
+            calls.push(params);
+            if (params.reasoning_effort !== "none") {
+              throw Object.assign(
+                new Error(
+                  "Function tools with reasoning_effort are not supported for gpt-6-luna in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.",
+                ),
+                { status: 400, param: "reasoning_effort" },
+              );
+            }
+            return { choices: [{ message: { content: "Hello" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } };
+          },
+        },
+      },
+    } as never;
+    const provider = createOpenAiProvider({ apiKey: "k", model: "gpt-6-luna", temperature: 0.2, client: reasoner });
+    const request = { messages: [], tools: [], cacheKey: "shopi-abc-shopper" };
+
+    // Refused once, asked again with reasoning off, and the shopper gets the answer.
+    expect((await provider.complete(request)).content).toBe("Hello");
+    expect(calls.map((call) => call.reasoning_effort)).toEqual([undefined, "none"]);
+    // The temperature and the cache name are kept: only the reasoning changed.
+    expect(calls[1]).toMatchObject({ temperature: 0.2, prompt_cache_key: "shopi-abc-shopper" });
+    // Learned once: the next request is right the first time.
+    await provider.complete(request);
+    expect(calls.map((call) => call.reasoning_effort)).toEqual([undefined, "none", "none"]);
+  });
+
+  it("sends nothing about reasoning to a model that never asks for it", async () => {
+    const plain = fakeClient({ content: "Hi" });
+    await createOpenAiProvider({ apiKey: "k", model: "gpt-4o", client: plain.client }).complete({ messages: [], tools: [] });
+    expect(plain.calls[0]).not.toHaveProperty("reasoning_effort");
+  });
+
+  it("does not hide any other refusal behind that", async () => {
+    for (const failure of [
+      Object.assign(new Error("Rate limit reached"), { status: 429 }),
+      Object.assign(new Error("Invalid value for 'model'"), { status: 400, param: "model" }),
+      Object.assign(new Error("temperature of the server room is too high"), { status: 500 }),
+    ]) {
+      let asked = 0;
+      const failing = {
+        chat: {
+          completions: {
+            create: async () => {
+              asked += 1;
+              throw failure;
+            },
+          },
+        },
+      } as never;
+      const provider = createOpenAiProvider({ apiKey: "k", model: "m", temperature: 0.2, client: failing });
+      await expect(provider.complete({ messages: [], tools: [] })).rejects.toBe(failure);
+      expect(asked).toBe(1);
+    }
   });
 
   it("passes tool_choice none and omits tools when there are none", async () => {
@@ -238,6 +426,38 @@ describe("system prompts", () => {
     orderLookupEnabled: false,
     today: new Date("2026-11-18T00:00:00Z"),
   };
+
+  it("keeps what changes with the turn at the end, so a shop's prompts begin alike", () => {
+    // The provider bills the repeated beginning of a prompt at less. That
+    // only works while everything about this turn (the cart, the orders the
+    // chat knows, the message) comes after everything about the shop.
+    const shop = {
+      ...input,
+      audience: "shopper" as const,
+      orderLookupEnabled: true,
+      quickPolicies: "Returns within 30 days.",
+      knowledge: { faq: "Do you gift wrap? Yes.", document: "Boards run small. ".repeat(40) },
+      merchantInstructions: "Mention free shipping over $50.",
+    };
+    const one = buildSystemPrompt({
+      ...shop,
+      cart: [{ variantId: "1", title: "Trail Mug", quantity: 1 }],
+      knownOrders: [{ id: "gid://shopify/Order/1", name: "#1005", source: "verified" }],
+      latestMessage: "where is my order",
+    });
+    const other = buildSystemPrompt({
+      ...shop,
+      cart: [{ variantId: "2", title: "Snowboard", quantity: 3 }],
+      knownOrders: [{ id: "gid://shopify/Order/2", name: "#1011", source: "verified" }],
+      latestMessage: "change the items in order 1011",
+    });
+    let same = 0;
+    while (same < one.length && one[same] === other[same]) same += 1;
+    // Alike through the rules and all of the owner's notes, to the last of them.
+    expect(same).toBeGreaterThanOrEqual(one.indexOf("Mention free shipping over $50.") + 31);
+    expect(one.slice(same)).toContain("Trail Mug");
+    expect(one.slice(0, same)).not.toContain("#1005");
+  });
 
   it("tells the shopper assistant it has no private store data", () => {
     const prompt = buildSystemPrompt({ ...input, audience: "shopper" });
@@ -436,6 +656,90 @@ describe("system prompts", () => {
     const off = buildSystemPrompt({ ...input, audience: "shopper" });
     expect(off).toMatch(/you cannot look up orders/);
     expect(off).not.toMatch(/with the order number alone, so look it up/);
+  });
+
+  it("leaves the items, the quantity and the reason of a return to the shopper's form, where the widget draws one", () => {
+    const form = buildSystemPrompt({
+      ...input,
+      audience: "shopper",
+      abilities: { returns: true, returnForm: true },
+    });
+    expect(form).toMatch(/- Returns: the shopper asks for a return of their own order in a form that your return tool shows/);
+    expect(form).toMatch(/You never pick the items, the quantity or the reason, and you never send a request yourself\./);
+    expect(form).toMatch(/do not list the order's items, do not ask which items or why, and do not say that a return has been requested/);
+    // Nothing left from the way a return is taken in words.
+    expect(form).not.toMatch(/allItems|offer these as choices|Changed my mind/);
+    expect(form).toMatch(/a request the store will review, not an approval, and never promise a refund/);
+
+    // A widget that cannot draw the form: the shopper still says it in the chat.
+    const words = buildSystemPrompt({ ...input, audience: "shopper", abilities: { returns: true } });
+    expect(words).toMatch(/- Returns: you can send the store a return request/);
+    expect(words).toMatch(/offer these as choices with allowOther: Changed my mind/);
+    expect(words).not.toMatch(/in a form that your return tool shows/);
+
+    // Proof given once is used again, not asked for again.
+    expect(form).toMatch(/passing the email address or phone number the shopper gave earlier in this chat if they gave one/);
+    // An order the chat has proved is never offered for a return from memory.
+    const known = [{ id: "gid://shopify/Order/1010", name: "#1010", source: "verified" as const }];
+    for (const abilities of [{ returns: true, returnForm: true }, { returns: true }]) {
+      const withOrders = buildSystemPrompt({ ...input, audience: "shopper", abilities, knownOrders: known });
+      expect(withOrders).toMatch(
+        /first check with list_returnable_orders: never offer or name an order to return from memory, because a return may have been asked for since/,
+      );
+      expect(buildSystemPrompt({ ...input, audience: "shopper", abilities })).not.toMatch(/This chat already knows orders/);
+    }
+
+    // The form is nothing without returns.
+    const off = buildSystemPrompt({ ...input, audience: "shopper", abilities: { returns: false, returnForm: true } });
+    expect(off).toMatch(/- Returns: you cannot start a return\./);
+  });
+
+  it("points at the items tool when the latest message asks to change what is in an order", () => {
+    const withItems = (latestMessage: string, changeItems = true) =>
+      buildSystemPrompt({ ...input, audience: "shopper", abilities: { returns: true, changeItems }, latestMessage });
+    for (const message of [
+      "add one more Compare at Price Snowboard to order 1035, email buyer@example.com",
+      "make it 2 of the Compare at Price Snowboard on order 1036",
+      "please remove the blanket from order #1005",
+      "can you change the quantity on order 1005 to 3?",
+    ]) {
+      const prompt = withItems(message);
+      expect(prompt, message).toMatch(/About the shopper's latest message: it asks to change what is in order #10\d\d\. Call your items tool now with that order number and no items/);
+      expect(prompt).toMatch(/Do not search the catalog for an item the order already holds, and do not judge from the order's status/);
+    }
+    for (const message of [
+      // No order named, the cart, another kind of request, or a phone number.
+      "add one more mug",
+      "add the mug to my cart, order 1005 was great",
+      "where is order 1005",
+      "cancel order 1005",
+      "i want to return order 1005",
+      "my number is 03198754964, add one more",
+    ]) {
+      expect(withItems(message), message).not.toMatch(/it asks to change what is in order/);
+    }
+    // Nothing is said for a store that does not let items be changed.
+    expect(withItems("add one more mug to order 1005", false)).not.toMatch(/it asks to change what is in order/);
+  });
+
+  it("says how an address change is made on this store: on the order, or by ordering again", () => {
+    const onOrder = buildSystemPrompt({ ...input, audience: "shopper", abilities: { returns: true, changeAddress: true } });
+    expect(onOrder).toMatch(/the card opens a form for it, and the new address must be in the same country/);
+    expect(onOrder).not.toMatch(/an order's address is not changed/);
+
+    const again = buildSystemPrompt({
+      ...input,
+      audience: "shopper",
+      abilities: { returns: true, changeAddress: true, addressByReorder: true },
+    });
+    expect(again).toMatch(/This store's delivery charge depends on the address, so an order's address is not changed/);
+    expect(again).toMatch(/shows a card that cancels the order \(or, for a paid order, asks the store to cancel it\) and puts its items in the cart/);
+    expect(again).toMatch(/Never take a new address in the chat messages\./);
+    expect(again).not.toMatch(/the card opens a form for it/);
+
+    // Nothing about it where address changes are off.
+    const off = buildSystemPrompt({ ...input, audience: "shopper", abilities: { returns: true, addressByReorder: true } });
+    expect(off).not.toMatch(/an order's address is not changed/);
   });
 
   it("explains order changes only as far as the store allows them", () => {
