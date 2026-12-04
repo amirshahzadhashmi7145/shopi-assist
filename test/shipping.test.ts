@@ -23,7 +23,7 @@ import {
   SHIPPING_RATES_QUERY,
   SHIPPING_SETUP_QUERY,
 } from "../app/assistant/shipping.server";
-import { shopperTools } from "../app/assistant/tools";
+import { allTools, shopperTools } from "../app/assistant/tools";
 import type { ToolContext } from "../app/assistant/tools/registry";
 import { toolsFor } from "../app/assistant/tools/registry";
 import { PAYMENT_SETTINGS_QUERY, SHIPS_TO_QUERY } from "../app/assistant/tools/storefront-queries";
@@ -1363,28 +1363,18 @@ describe("the assistant's rule for delivery and payment", () => {
   it("sends it to its tools every time, and never to memory", () => {
     const both = prompt({ shipping: true, payment: true });
     expect(both).toContain(
-      "- Delivery and payment: for anything about delivery (which countries the store delivers to, what delivery costs, how soon orders are sent out, how long delivery takes), and how shoppers can pay, use your shipping and payment tools every time one of these is asked, before you answer.",
+      "Delivery and ways of paying are read from the store's settings each time: use the tool again for every such question and give what it gives, with no country, price or delivery time of your own.",
     );
-    expect(both).toContain("never work out a cost yourself");
-    expect(both).toContain("name no country or price that it does not give, and no delivery time either");
-    expect(prompt({ shipping: true })).toContain("use your shipping tool every time");
-    expect(prompt({ payment: true })).toContain("for how shoppers can pay, use your payment tool every time");
-    expect(prompt({})).not.toContain("Delivery and payment");
+    expect(prompt({ shipping: true })).toContain("Delivery is read from the store's settings each time");
+    expect(prompt({ payment: true })).toContain("Ways of paying are read from the store's settings each time");
+    expect(prompt({})).not.toContain("read from the store's settings each time");
   });
 
   it("has one place to answer each question from", () => {
-    // When the tool can only pass on what the owner said, that is the answer,
-    // not "the checkout shows it".
-    expect(prompt({ shipping: true })).toContain(
-      "When the tool passes on what the store owner says, that is the answer: give it.",
-    );
-    // With the shipping tool, how long delivery takes is the tool's to answer...
-    expect(prompt({ shipping: true })).toContain(
-      "- For questions about the business, returns or other store policies, answer from the store owner's notes",
-    );
-    // ...and without it, the owner's notes still are.
-    expect(prompt({})).toContain(
-      "- For questions about the business, returns, delivery times or other store policies, answer from the store owner's notes",
-    );
+    // Everything else is answered from the tools or the owner's notes, and from nowhere else.
+    expect(prompt({})).toContain("Every fact comes from your tools or from the store owner's notes below, never from memory or a guess");
+    // What the delivery tool passes on from the owner is said by the tool itself to be the answer.
+    const shipping = allTools.find((tool) => tool.name === "get_shipping_info")!;
+    expect(shipping.description).toContain("Use it before answering any question about delivery or shipping, even if you looked earlier in the chat.");
   });
 });

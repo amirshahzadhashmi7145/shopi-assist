@@ -253,6 +253,20 @@ describe("shopper tools", () => {
     // One answer is not a choice.
     expect((await run("offer_choices", { options: ["Yes"] }, context)).ok).toBe(false);
 
+    // Buttons about having an order number answer nothing: the shopper has to
+    // type it, so none are shown and the model is told to ask for it outright.
+    const typed = await run(
+      "offer_choices",
+      { options: ["I have the order number", "I need help finding it"], allowOther: true },
+      context,
+    );
+    expect(typed.json.status).toBe("not_shown");
+    expect(typed.json.note).toMatch(/Ask them for it outright/);
+    expect(typed.actions ?? []).toEqual([]);
+    // Order numbers to pick from are answers, and are shown.
+    const orders = await run("offer_choices", { options: ["Order #1012", "Order #1008"] }, context);
+    expect(orders.actions).toEqual([{ type: "choices", options: ["Order #1012", "Order #1008"] }]);
+
     // A widget that has not said it can draw buttons is not offered the tool.
     const names = (supports?: string[]) =>
       toolsFor(allTools, toolContext({ clientSupports: supports })).map((tool) => tool.name);
