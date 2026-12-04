@@ -47,6 +47,8 @@ describe("what tokens cost", () => {
 
   it("knows the list price of the model it runs on, and takes other prices from the environment", () => {
     expect(readTokenRates("gpt-4o", {})).toEqual(RATES);
+    // The model the app runs on unless told otherwise.
+    expect(readTokenRates("gpt-6-luna", {})).toEqual({ input: 0.1, cachedInput: 0.01, output: 0.5, markup: 1 });
     // A model with no known price: nothing is made up.
     expect(readTokenRates("some-new-model", {})).toBeNull();
     expect(readTokenRates("mock", {})).toBeNull();

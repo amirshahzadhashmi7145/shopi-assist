@@ -28,6 +28,7 @@ export interface TokenRates {
  * the prices in the environment for a model that is not here.
  */
 const LIST_PRICES: Record<string, Omit<TokenRates, "markup">> = {
+  "gpt-6-luna": { input: 0.1, cachedInput: 0.01, output: 0.5 },
   "gpt-4o": { input: 2.5, cachedInput: 1.25, output: 10 },
 };
 

@@ -13,11 +13,14 @@ export interface LlmStatus {
 
 type Env = Record<string, string | undefined>;
 
+/** The model that answers unless the app server names another. */
+export const DEFAULT_MODEL = "gpt-6-luna";
+
 /**
  * Reads LLM configuration from the environment:
  *   LLM_PROVIDER             "openai" (default) or "mock"
  *   OPENAI_API_KEY           required for "openai"
- *   OPENAI_MODEL             default "gpt-4o"
+ *   OPENAI_MODEL             default "gpt-6-luna"
  *   OPENAI_BASE_URL          optional, for OpenAI-compatible endpoints
  *   OPENAI_MAX_OUTPUT_TOKENS optional, default 1200
  */
@@ -28,7 +31,7 @@ export function getLlmStatus(env: Env = process.env): LlmStatus {
     return { ready: true, provider: "mock", model: "mock" };
   }
 
-  const model = env.OPENAI_MODEL || "gpt-4o";
+  const model = env.OPENAI_MODEL || DEFAULT_MODEL;
   if (provider !== "openai") {
     return {
       ready: false,
@@ -50,12 +53,13 @@ export function getLlmStatus(env: Env = process.env): LlmStatus {
 
 /**
  * How freely the model words its answers, unless the app server says
- * otherwise. None at all: the same question gets the answer that follows
- * most directly from what the tools returned. At the model's own default (1)
- * it has filled a gap with something made up, and at 0.2 it still acted for
- * a shopper without asking.
+ * otherwise. Low, so the same question gets close to the same answer; the
+ * owner's choice for the model the app now runs on. What keeps an answer
+ * true is not this number but the checks on each reply (chat.server.ts):
+ * at the model's own default (1) an earlier model filled a gap with
+ * something made up.
  */
-export const DEFAULT_TEMPERATURE = 0;
+export const DEFAULT_TEMPERATURE = 0.2;
 
 /**
  * The temperature to send, from `OPENAI_TEMPERATURE`. Not set: the app's

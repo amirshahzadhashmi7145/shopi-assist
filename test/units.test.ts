@@ -109,8 +109,8 @@ describe("rich text", () => {
 });
 
 describe("LLM configuration", () => {
-  it("defaults to OpenAI gpt-4o and requires a key", () => {
-    expect(getLlmStatus({})).toMatchObject({ ready: false, provider: "openai", model: "gpt-4o" });
+  it("defaults to OpenAI's gpt-6-luna and requires a key", () => {
+    expect(getLlmStatus({})).toMatchObject({ ready: false, provider: "openai", model: "gpt-6-luna" });
     expect(getLlmStatus({}).problem).toMatch(/OPENAI_API_KEY/);
     expect(getLlmProvider({})).toBeNull();
 
@@ -134,10 +134,11 @@ describe("LLM configuration", () => {
 });
 
 describe("how freely the model words its answers", () => {
-  it("is as low as it goes unless the app server says otherwise", () => {
-    expect(DEFAULT_TEMPERATURE).toBe(0);
-    expect(readTemperature({})).toBe(0);
-    expect(readTemperature({ OPENAI_TEMPERATURE: "0.2" })).toBe(0.2);
+  it("is low, 0.2, unless the app server says otherwise", () => {
+    expect(DEFAULT_TEMPERATURE).toBe(0.2);
+    expect(readTemperature({})).toBe(0.2);
+    // Zero is a temperature too, and can still be asked for.
+    expect(readTemperature({ OPENAI_TEMPERATURE: "0" })).toBe(0);
     expect(readTemperature({ OPENAI_TEMPERATURE: "0.7" })).toBe(0.7);
     expect(readTemperature({ OPENAI_TEMPERATURE: " 1 " })).toBe(1);
     // "default", or set to nothing: none is sent, and the model uses its own.
@@ -145,7 +146,7 @@ describe("how freely the model words its answers", () => {
     expect(readTemperature({ OPENAI_TEMPERATURE: "" })).toBeUndefined();
     // Not a temperature: the app's own stands, not the model's.
     for (const odd of ["hot", "-1", "2.5", "NaN"]) {
-      expect(readTemperature({ OPENAI_TEMPERATURE: odd }), odd).toBe(0);
+      expect(readTemperature({ OPENAI_TEMPERATURE: odd }), odd).toBe(0.2);
     }
   });
 
@@ -303,6 +304,45 @@ describe("OpenAI adapter", () => {
     await provider.complete(request);
     expect(calls).toHaveLength(4);
     expect(calls[3]).not.toHaveProperty("prompt_cache_key");
+  });
+
+  it("switches a reasoning model's reasoning off when it will not take tools otherwise, and keeps it off", async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const reasoner = {
+      chat: {
+        completions: {
+          create: async (params: Record<string, unknown>) => {
+            calls.push(params);
+            if (params.reasoning_effort !== "none") {
+              throw Object.assign(
+                new Error(
+                  "Function tools with reasoning_effort are not supported for gpt-6-luna in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.",
+                ),
+                { status: 400, param: "reasoning_effort" },
+              );
+            }
+            return { choices: [{ message: { content: "Hello" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } };
+          },
+        },
+      },
+    } as never;
+    const provider = createOpenAiProvider({ apiKey: "k", model: "gpt-6-luna", temperature: 0.2, client: reasoner });
+    const request = { messages: [], tools: [], cacheKey: "shopi-abc-shopper" };
+
+    // Refused once, asked again with reasoning off, and the shopper gets the answer.
+    expect((await provider.complete(request)).content).toBe("Hello");
+    expect(calls.map((call) => call.reasoning_effort)).toEqual([undefined, "none"]);
+    // The temperature and the cache name are kept: only the reasoning changed.
+    expect(calls[1]).toMatchObject({ temperature: 0.2, prompt_cache_key: "shopi-abc-shopper" });
+    // Learned once: the next request is right the first time.
+    await provider.complete(request);
+    expect(calls.map((call) => call.reasoning_effort)).toEqual([undefined, "none", "none"]);
+  });
+
+  it("sends nothing about reasoning to a model that never asks for it", async () => {
+    const plain = fakeClient({ content: "Hi" });
+    await createOpenAiProvider({ apiKey: "k", model: "gpt-4o", client: plain.client }).complete({ messages: [], tools: [] });
+    expect(plain.calls[0]).not.toHaveProperty("reasoning_effort");
   });
 
   it("does not hide any other refusal behind that", async () => {

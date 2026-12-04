@@ -77,6 +77,18 @@ function refusesCacheKey(error: unknown): boolean {
 }
 
 /**
+ * True for the error a reasoning model gives when it is sent tools without
+ * being told not to reason: on this endpoint such a model takes tools only
+ * with its reasoning switched off ("Function tools with reasoning_effort are
+ * not supported ... set reasoning_effort to 'none'").
+ */
+function wantsReasoningOff(error: unknown): boolean {
+  const failure = error as { status?: unknown; param?: unknown; message?: unknown } | null;
+  if (!failure || failure.status !== 400) return false;
+  return failure.param === "reasoning_effort" || /reasoning_effort/i.test(String(failure.message ?? ""));
+}
+
+/**
  * Chat Completions adapter. Works with GPT-4o and with any server that speaks
  * the same protocol.
  *
@@ -89,6 +101,12 @@ function refusesCacheKey(error: unknown): boolean {
  * The same goes for the prompt cache key (`cacheKey` on the request), which
  * helps OpenAI bill the repeated beginning of a shop's prompts at its lower
  * price: a server that does not know it is asked again without, once.
+ *
+ * And for a reasoning model, which on this endpoint takes tools only with
+ * its reasoning switched off: the first time it says so, the request is sent
+ * again with `reasoning_effort: "none"`, and every request after that
+ * carries it. The assistant answers from its tools and its instructions; it
+ * is not asked to think at length.
  */
 export function createOpenAiProvider(
   options: OpenAiProviderOptions,
@@ -104,6 +122,7 @@ export function createOpenAiProvider(
 
   let temperature = options.temperature;
   let sendCacheKey = true;
+  let reasoningOff = false;
 
   return {
     name: `openai:${options.model}`,
@@ -118,7 +137,7 @@ export function createOpenAiProvider(
         },
       }));
 
-      const ask = (withTemperature: number | undefined, withCacheKey: boolean) =>
+      const ask = (withTemperature: number | undefined, withCacheKey: boolean, withoutReasoning: boolean) =>
         client.chat.completions.create(
           {
             model: options.model,
@@ -129,19 +148,25 @@ export function createOpenAiProvider(
             max_completion_tokens: options.maxOutputTokens ?? 1200,
             ...(withTemperature === undefined ? {} : { temperature: withTemperature }),
             ...(withCacheKey && request.cacheKey ? { prompt_cache_key: request.cacheKey } : {}),
+            ...(withoutReasoning ? { reasoning_effort: "none" as const } : {}),
           },
           { signal: request.signal },
         );
 
       let completion;
-      // At most two things can be refused, so at most three tries.
+      // At most three things can be refused, so at most four tries.
       for (let tries = 0; ; tries += 1) {
         try {
-          completion = await ask(temperature, sendCacheKey);
+          completion = await ask(temperature, sendCacheKey, reasoningOff);
           break;
         } catch (error) {
-          if (tries >= 2) throw error;
-          if (temperature !== undefined && refusesTemperature(error)) {
+          if (tries >= 3) throw error;
+          if (!reasoningOff && wantsReasoningOff(error)) {
+            reasoningOff = true;
+            console.warn(
+              `[shopi-assist] model ${options.model} takes tools only with reasoning off; sending reasoning_effort none`,
+            );
+          } else if (temperature !== undefined && refusesTemperature(error)) {
             // This model takes only its own default: stop sending one.
             temperature = undefined;
             console.warn(
