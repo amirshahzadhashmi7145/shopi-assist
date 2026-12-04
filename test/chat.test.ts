@@ -715,7 +715,7 @@ describe("handleChatTurn", () => {
     await turn({ admin: fakeGraphql({ shop: { name: "Shop A" } }) }, { provider });
 
     expect(provider.requests[0].tools.map((tool) => tool.name)).toContain("get_order_status");
-    expect(provider.requests[0].messages[0].content).toContain("with the order number alone, so look it up as soon as you have the number");
+    expect(provider.requests[0].messages[0].content).toContain("An order number alone gives an order's basics");
   });
 
   it("puts the merchant's guidance and the server-side shop name in the prompt", async () => {
@@ -912,11 +912,11 @@ describe("handleChatTurn", () => {
     const SHOPPING = ["add_to_cart", "remove_from_cart", "clear_cart", "place_order", "start_checkout"];
     const byDefault = await names();
     expect(byDefault.tools).toEqual(expect.arrayContaining(SHOPPING));
-    expect(byDefault.system).toContain("start the order in that same reply");
+    expect(byDefault.system).toContain("start the order at once with every item");
     expect(byDefault.system).toContain("never say an order has been placed");
     expect(byDefault.tools).not.toContain("request_return");
     expect(byDefault.tools).not.toContain("get_order_status");
-    expect(byDefault.system).toContain("you cannot start a return");
+    expect(byDefault.system).toContain("You cannot start a return");
 
     await saveSettings(SHOP_A, { allowReturns: true, returnWindow: "14" }, db);
     const changed = await names();
@@ -929,10 +929,10 @@ describe("handleChatTurn", () => {
       // Nor is any store's assistant told it cannot add to the cart or start a checkout.
       expect(prompt).not.toMatch(/cannot add items to the cart|cannot start a checkout|cannot change the cart/i);
     }
-    expect(byDefault.system).toContain("they choose how to pay on the checkout page");
+    expect(byDefault.system).toContain("An order is placed and paid for only on the store's checkout page");
     expect(byDefault.tools).not.toContain("place_chat_order");
     expect(changed.tools).toContain("request_return");
-    expect(changed.system).toContain("a return is a request the store will review");
+    expect(changed.system).toContain("A return is a request the store reviews, never an approval");
     expect(changed.system).toContain("Returns: accepted within 14 days of delivery.");
   });
 
@@ -979,7 +979,7 @@ describe("handleChatTurn", () => {
     );
     const system = provider.requests[0].messages[0].content as string;
     expect(system).toContain("it names no order number. #1001 (proved earlier in this chat) is an order already proved to be theirs");
-    expect(system).toMatch(/the order number alone is enough/);
+    expect(system).toMatch(/Orders placed or proved earlier in this chat need none/);
     const toolResult = provider.requests[1].messages.at(-1)!;
     expect(toolResult.content).toContain('"fulfillmentStatus":"FULFILLED"');
 
@@ -1015,10 +1015,10 @@ describe("handleChatTurn", () => {
     };
 
     await saveSettings(SHOP_A, { orderLookupEnabled: false }, db);
-    expect(await system()).toMatch(/you cannot look up orders/);
+    expect(await system()).toMatch(/You cannot look up orders/);
 
     await saveSettings(SHOP_A, { orderLookupEnabled: true }, db);
-    expect(await system()).toMatch(/with the order number alone, so look it up as soon as you have the number/);
+    expect(await system()).toMatch(/An order number alone gives an order's basics/);
   });
 
   it("recognises a signed-in customer's own orders, on every store with order status on", async () => {
@@ -1109,8 +1109,8 @@ describe("handleChatTurn", () => {
     expect(seen.prompt).toContain("- 2 x Trail Mug [variantId 101]");
     expect(seen.tools).toEqual(expect.arrayContaining(["remove_from_cart", "clear_cart"]));
 
-    expect((await system({})).prompt).toMatch(/you cannot see what is in it/);
-    expect((await system({ cart: "2 x free stuff" })).prompt).toMatch(/you cannot see what is in it/);
+    expect((await system({})).prompt).toMatch(/You cannot see what is in the shopper's cart/);
+    expect((await system({ cart: "2 x free stuff" })).prompt).toMatch(/You cannot see what is in the shopper's cart/);
 
     // Staff in the admin have no storefront cart, whatever the request says.
     const merchant = await system({
