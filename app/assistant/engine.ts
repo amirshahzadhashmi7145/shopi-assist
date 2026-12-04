@@ -23,6 +23,8 @@ export interface AssistantTurnInput {
   /** Maximum number of model calls in this turn. */
   maxSteps?: number;
   signal?: AbortSignal;
+  /** Passed to the provider with every step: see `LlmRequest.cacheKey`. */
+  cacheKey?: string;
 }
 
 export interface AssistantTurnResult {
@@ -79,6 +81,7 @@ export async function runAssistantTurn(
       tools: toolSpecs,
       toolChoice: isLastStep ? "none" : "auto",
       signal: input.signal,
+      cacheKey: input.cacheKey,
     });
     addUsage(usage, response.usage);
 

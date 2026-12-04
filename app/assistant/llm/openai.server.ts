@@ -69,6 +69,13 @@ function refusesTemperature(error: unknown): boolean {
   return failure.param === "temperature" || /temperature/i.test(String(failure.message ?? ""));
 }
 
+/** True for the error a server gives when it does not know the prompt cache key. */
+function refusesCacheKey(error: unknown): boolean {
+  const failure = error as { status?: unknown; param?: unknown; message?: unknown } | null;
+  if (!failure || failure.status !== 400) return false;
+  return failure.param === "prompt_cache_key" || /prompt_cache_key/i.test(String(failure.message ?? ""));
+}
+
 /**
  * Chat Completions adapter. Works with GPT-4o and with any server that speaks
  * the same protocol.
@@ -78,6 +85,10 @@ function refusesTemperature(error: unknown): boolean {
  * value. The first time that happens the request is sent again without one,
  * and none is sent from then on, so setting a temperature can never stop the
  * chat from answering.
+ *
+ * The same goes for the prompt cache key (`cacheKey` on the request), which
+ * helps OpenAI bill the repeated beginning of a shop's prompts at its lower
+ * price: a server that does not know it is asked again without, once.
  */
 export function createOpenAiProvider(
   options: OpenAiProviderOptions,
@@ -92,6 +103,7 @@ export function createOpenAiProvider(
     });
 
   let temperature = options.temperature;
+  let sendCacheKey = true;
 
   return {
     name: `openai:${options.model}`,
@@ -106,7 +118,7 @@ export function createOpenAiProvider(
         },
       }));
 
-      const ask = (withTemperature: number | undefined) =>
+      const ask = (withTemperature: number | undefined, withCacheKey: boolean) =>
         client.chat.completions.create(
           {
             model: options.model,
@@ -116,21 +128,34 @@ export function createOpenAiProvider(
               : {}),
             max_completion_tokens: options.maxOutputTokens ?? 1200,
             ...(withTemperature === undefined ? {} : { temperature: withTemperature }),
+            ...(withCacheKey && request.cacheKey ? { prompt_cache_key: request.cacheKey } : {}),
           },
           { signal: request.signal },
         );
 
       let completion;
-      try {
-        completion = await ask(temperature);
-      } catch (error) {
-        if (temperature === undefined || !refusesTemperature(error)) throw error;
-        // This model takes only its own default: stop sending one.
-        temperature = undefined;
-        console.warn(
-          `[shopi-assist] model ${options.model} does not take a temperature; using its default`,
-        );
-        completion = await ask(undefined);
+      // At most two things can be refused, so at most three tries.
+      for (let tries = 0; ; tries += 1) {
+        try {
+          completion = await ask(temperature, sendCacheKey);
+          break;
+        } catch (error) {
+          if (tries >= 2) throw error;
+          if (temperature !== undefined && refusesTemperature(error)) {
+            // This model takes only its own default: stop sending one.
+            temperature = undefined;
+            console.warn(
+              `[shopi-assist] model ${options.model} does not take a temperature; using its default`,
+            );
+          } else if (sendCacheKey && request.cacheKey && refusesCacheKey(error)) {
+            sendCacheKey = false;
+            console.warn(
+              `[shopi-assist] model ${options.model} does not take a prompt cache key; sending none`,
+            );
+          } else {
+            throw error;
+          }
+        }
       }
 
       const message = completion.choices[0]?.message;

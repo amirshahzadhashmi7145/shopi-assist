@@ -260,6 +260,51 @@ describe("OpenAI adapter", () => {
     expect(calls.map((call) => "temperature" in call)).toEqual([true, false, false]);
   });
 
+  it("names the shop's requests for the provider's prompt cache, when it is given a name", async () => {
+    const named = fakeClient({ content: "Hi" });
+    const provider = createOpenAiProvider({ apiKey: "k", model: "gpt-4o", client: named.client });
+    await provider.complete({ messages: [], tools: [], cacheKey: "shopi-abc-shopper" });
+    await provider.complete({ messages: [], tools: [] });
+    expect(named.calls[0].prompt_cache_key).toBe("shopi-abc-shopper");
+    expect(named.calls[1]).not.toHaveProperty("prompt_cache_key");
+  });
+
+  it("asks again without the cache name on a server that does not know it, and with no temperature if that is refused too", async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const older = {
+      chat: {
+        completions: {
+          create: async (params: Record<string, unknown>) => {
+            calls.push(params);
+            if ("temperature" in params) {
+              throw Object.assign(new Error("'temperature' is not supported"), { status: 400, param: "temperature" });
+            }
+            if ("prompt_cache_key" in params) {
+              throw Object.assign(new Error("Unrecognized request argument supplied: prompt_cache_key"), {
+                status: 400,
+              });
+            }
+            return { choices: [{ message: { content: "Hello" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } };
+          },
+        },
+      },
+    } as never;
+    const provider = createOpenAiProvider({ apiKey: "k", model: "other", temperature: 0, client: older });
+    const request = { messages: [], tools: [], cacheKey: "shopi-abc-shopper" };
+
+    // Both refused, one after the other, and the shopper still gets an answer.
+    expect((await provider.complete(request)).content).toBe("Hello");
+    expect(calls.map((call) => ["temperature" in call, "prompt_cache_key" in call])).toEqual([
+      [true, true],
+      [false, true],
+      [false, false],
+    ]);
+    // Learned once: the next request sends neither.
+    await provider.complete(request);
+    expect(calls).toHaveLength(4);
+    expect(calls[3]).not.toHaveProperty("prompt_cache_key");
+  });
+
   it("does not hide any other refusal behind that", async () => {
     for (const failure of [
       Object.assign(new Error("Rate limit reached"), { status: 429 }),
@@ -341,6 +386,38 @@ describe("system prompts", () => {
     orderLookupEnabled: false,
     today: new Date("2026-11-18T00:00:00Z"),
   };
+
+  it("keeps what changes with the turn at the end, so a shop's prompts begin alike", () => {
+    // The provider bills the repeated beginning of a prompt at less. That
+    // only works while everything about this turn (the cart, the orders the
+    // chat knows, the message) comes after everything about the shop.
+    const shop = {
+      ...input,
+      audience: "shopper" as const,
+      orderLookupEnabled: true,
+      quickPolicies: "Returns within 30 days.",
+      knowledge: { faq: "Do you gift wrap? Yes.", document: "Boards run small. ".repeat(40) },
+      merchantInstructions: "Mention free shipping over $50.",
+    };
+    const one = buildSystemPrompt({
+      ...shop,
+      cart: [{ variantId: "1", title: "Trail Mug", quantity: 1 }],
+      knownOrders: [{ id: "gid://shopify/Order/1", name: "#1005", source: "verified" }],
+      latestMessage: "where is my order",
+    });
+    const other = buildSystemPrompt({
+      ...shop,
+      cart: [{ variantId: "2", title: "Snowboard", quantity: 3 }],
+      knownOrders: [{ id: "gid://shopify/Order/2", name: "#1011", source: "verified" }],
+      latestMessage: "change the items in order 1011",
+    });
+    let same = 0;
+    while (same < one.length && one[same] === other[same]) same += 1;
+    // Alike through the rules and all of the owner's notes, to the last of them.
+    expect(same).toBeGreaterThanOrEqual(one.indexOf("Mention free shipping over $50.") + 31);
+    expect(one.slice(same)).toContain("Trail Mug");
+    expect(one.slice(0, same)).not.toContain("#1005");
+  });
 
   it("tells the shopper assistant it has no private store data", () => {
     const prompt = buildSystemPrompt({ ...input, audience: "shopper" });

@@ -172,6 +172,21 @@ describe("a shop's record of what it used", () => {
       { shop: SHOP_A, day: "2026-12-03", replies: 2, inputTokens: 8000, cachedInputTokens: 6000, outputTokens: 400, costMicros: 8250 + 16_500 },
     ]);
 
+    // Every step of a turn carries the same name for the provider's cache:
+    // the shop's, hashed, and the audience. Another shop's is another name.
+    const provider = scriptedProvider([{ ...text("Hi!"), usage: reply }]);
+    await ask({ provider });
+    const key = provider.requests[0].cacheKey!;
+    expect(key).toMatch(/^shopi-[0-9a-f]{16}-shopper$/);
+    expect(key).not.toContain("shop-a");
+    await saveSettings(SHOP_B, { enabled: true }, db);
+    const other = scriptedProvider([text("Hi!")]);
+    await handleChatTurn(
+      { shop: SHOP_B, audience: "shopper", visitorId: "visitor-0002", message: "hello", storefront: fakeGraphql({}) },
+      { db, provider: other, rateLimiter: new RateLimiter(), tokenBudget: new DailyBudget(), tokenRates: null },
+    );
+    expect(other.requests[0].cacheKey).not.toBe(key);
+
     // A record that cannot be written does not cost the shopper their answer.
     const broken = new Proxy(db, {
       get: (target, key) =>

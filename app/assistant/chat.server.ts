@@ -3,6 +3,8 @@
  * the admin assistant page) authenticate the request with Shopify first and
  * then call `handleChatTurn` with the shop and audience they established.
  */
+import { createHash } from "node:crypto";
+
 import type { PrismaClient } from "@prisma/client";
 
 import prisma from "../db.server";
@@ -515,6 +517,11 @@ export async function handleChatTurn(
     latestMessage: message,
     today: now,
   });
+  // One shop's prompts for one audience begin alike (the rules, the store's
+  // notes, its document), and what changes with the turn comes last. Named
+  // by a hash of the shop: the name is a label for the provider's cache,
+  // not something it needs to read.
+  const cacheKey = `shopi-${createHash("sha256").update(input.shop).digest("hex").slice(0, 16)}-${input.audience}`;
   const signal = AbortSignal.timeout(TURN_DEADLINE_MS);
   const provider = deps.provider;
   const run = (correction = "") =>
@@ -525,6 +532,7 @@ export async function handleChatTurn(
       systemPrompt: systemPrompt + correction,
       history: [...history, { role: "user", content: message }],
       signal,
+      cacheKey,
     });
 
   let turn: Awaited<ReturnType<typeof run>>;
@@ -637,7 +645,7 @@ export async function handleChatTurn(
   );
 
   console.info(
-    `[shopi-assist] chat turn shop=${input.shop} audience=${input.audience} steps=${turn.steps} tools=${turn.toolsUsed.join(",") || "-"} tokens=${turn.usage.inputTokens}+${turn.usage.outputTokens} cart=${context.cart ? context.cart.length : "-"} ms=${Date.now() - startedAt}`,
+    `[shopi-assist] chat turn shop=${input.shop} audience=${input.audience} steps=${turn.steps} tools=${turn.toolsUsed.join(",") || "-"} tokens=${turn.usage.inputTokens}+${turn.usage.outputTokens} cached=${turn.usage.cachedInputTokens ?? 0} cart=${context.cart ? context.cart.length : "-"} ms=${Date.now() - startedAt}`,
   );
 
   startRetentionSweeper(deps.db);
