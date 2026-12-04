@@ -26,11 +26,12 @@ const pages = readdirSync(ROUTES)
 describe("the app's pages", () => {
   it("are all as wide as the admin lets them be", () => {
     expect(PAGE_WIDTH).toBe("large");
-    // Home, the setup tour, Settings, Conversations and the store assistant.
+    // Home, the setup tour, Settings, Conversations, Returns and the store assistant.
     expect(pages.map((page) => page.file).sort()).toEqual([
       "app._index.tsx",
       "app.assistant.tsx",
       "app.conversations.tsx",
+      "app.returns.tsx",
       "app.settings.tsx",
       "app.setup.tsx",
     ]);

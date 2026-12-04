@@ -22,6 +22,7 @@ import { z } from "zod";
 
 import prisma from "../db.server";
 import type { FormOptions } from "./address-rules";
+import { rememberChatReturn } from "./chat-returns.server";
 import {
   grantSecret,
   readGrant,
@@ -533,7 +534,7 @@ async function requestReturn(
   admin: GraphqlFn,
   grant: OrderActionGrant,
   body: Record<string, unknown>,
-  deps: { rateLimiter: RateLimiter; now: number },
+  deps: { db: PrismaClient; rateLimiter: RateLimiter; now: number },
 ): Promise<string> {
   const asked = returnSchema.safeParse(body);
   if (!asked.success) {
@@ -569,7 +570,16 @@ async function requestReturn(
       reasonKind: reason,
       note: words ? `${RETURN_REASON_NAMES[reason]}: ${words}` : RETURN_REASON_NAMES[reason],
     },
-    deps,
+    {
+      rateLimiter: deps.rateLimiter,
+      now: deps.now,
+      record: (made) =>
+        rememberChatReturn(
+          deps.db,
+          { shop: grant.shop, orderId: grant.orderId, orderName: grant.orderName, ...made },
+          new Date(deps.now),
+        ),
+    },
   );
   if (!sent.ok) {
     throw sent.why === "too_many"
@@ -646,6 +656,7 @@ export async function handleOrderAction(
       // A return is for an order that has shipped: the test for "too late to
       // change" does not apply. What can be returned is read from Shopify now.
       message = await requestReturn(input.admin, grant, input.body, {
+        db: deps.db,
         rateLimiter: deps.rateLimiter,
         now: now.getTime(),
       });

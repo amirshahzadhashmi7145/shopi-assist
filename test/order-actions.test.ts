@@ -133,6 +133,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await db.conversation.deleteMany();
+  await db.chatReturn.deleteMany();
   await db.shopSettings.deleteMany();
   await saveSettings(
     SHOP,
@@ -621,7 +622,10 @@ describe("a return request from the form", () => {
         },
       }),
       ShopiAssistReturnRequest: () => ({
-        returnRequest: { return: { name: "#1005-R1", status: "REQUESTED" }, userErrors: [] },
+        returnRequest: {
+          return: { id: "gid://shopify/Return/9001", name: "#1005-R1", status: "REQUESTED" },
+          userErrors: [],
+        },
       }),
       ...overrides,
     });
@@ -657,6 +661,10 @@ describe("a return request from the form", () => {
       "ShopiAssistReturnableItems",
       "ShopiAssistReturnReasons",
       "ShopiAssistReturnRequest",
+    ]);
+    // Noted for the merchant's Returns page: which return, on which order, and no more.
+    expect(await db.chatReturn.findMany({ where: { shop: SHOP } })).toMatchObject([
+      { shop: SHOP, returnId: "gid://shopify/Return/9001", returnName: "#1005-R1", orderId: ORDER_ID, orderName: "#1005" },
     ]);
     expect(admin.calls[2].variables).toEqual({
       input: {

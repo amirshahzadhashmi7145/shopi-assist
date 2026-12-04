@@ -50,7 +50,7 @@ export const RETURN_REASONS_QUERY = `#graphql
 export const RETURN_REQUEST_MUTATION = `#graphql
   mutation ShopiAssistReturnRequest($input: ReturnRequestInput!) {
     returnRequest(input: $input) {
-      return { name status }
+      return { id name status }
       userErrors { field message }
     }
   }
@@ -145,7 +145,7 @@ export async function loadReturnableItems(admin: GraphqlFn, orderId: string): Pr
 }
 
 export type ReturnSent =
-  | { ok: true; reference: string }
+  | { ok: true; reference: string; returnId: string }
   /** Several requests were already sent for this order today. */
   | { ok: false; why: "too_many" }
   /** Shopify did not take the request; `detail` is its own first reason, if it gave one. */
@@ -166,7 +166,16 @@ export async function sendReturnRequest(
     /** Why, in the shopper's words. Shown to the merchant with the request. */
     note: string;
   },
-  deps: { rateLimiter: RateLimiter; now: number },
+  deps: {
+    rateLimiter: RateLimiter;
+    now: number;
+    /**
+     * Notes the request once Shopify has taken it, so the merchant finds it
+     * on the app's Returns page. A request is never undone or reported as
+     * failed because the note could not be written.
+     */
+    record?: (made: { returnId: string; returnName: string }) => Promise<void>;
+  },
 ): Promise<ReturnSent> {
   // Shopify wants one of its own reason categories with every request.
   const handle = RETURN_REASON_HANDLES[request.reasonKind];
@@ -184,7 +193,7 @@ export async function sendReturnRequest(
 
   const result = await admin<{
     returnRequest: {
-      return: { name: string; status: string } | null;
+      return: { id: string; name: string; status: string } | null;
       userErrors: Array<{ message: string }>;
     } | null;
   }>(RETURN_REQUEST_MUTATION, {
@@ -207,5 +216,11 @@ export async function sendReturnRequest(
     deps.rateLimiter.forget(onceKey);
     return { ok: false, why: "refused", detail: result.returnRequest?.userErrors[0]?.message };
   }
-  return { ok: true, reference: created.name };
+  // Without the return's id there is nothing to find it by later.
+  await (created.id ? deps.record?.({ returnId: created.id, returnName: created.name }) : undefined)?.catch((error: unknown) => {
+    console.error(
+      `[shopi-assist] could not note a return request shop=${request.shop} error=${error instanceof Error ? error.name : "unknown"}`,
+    );
+  });
+  return { ok: true, reference: created.name, returnId: created.id };
 }

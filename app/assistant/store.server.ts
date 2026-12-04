@@ -435,6 +435,7 @@ export async function deleteShopData(db: PrismaClient, shop: string): Promise<vo
     db.conversation.deleteMany({ where: { shop } }),
     db.shopSettings.deleteMany({ where: { shop } }),
     db.usageDay.deleteMany({ where: { shop } }),
+    db.chatReturn.deleteMany({ where: { shop } }),
     db.session.deleteMany({ where: { shop } }),
   ]);
 }

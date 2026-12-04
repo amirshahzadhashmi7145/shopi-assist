@@ -21,6 +21,7 @@ export default function App() {
         <s-link href="/app">Home</s-link>
         <s-link href="/app/assistant">Store assistant</s-link>
         <s-link href="/app/conversations">Conversations</s-link>
+        <s-link href="/app/returns">Returns</s-link>
         <s-link href="/app/settings">Settings</s-link>
         <s-link href="/app/setup">Setup tour</s-link>
       </s-app-nav>

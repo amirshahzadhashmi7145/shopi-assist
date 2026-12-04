@@ -1861,7 +1861,13 @@ const requestReturn = defineTool({
     const sent = await sendReturnRequest(
       context.admin!,
       { shop: context.shop, orderId: order.id, lines: chosen, reasonKind, note: reason },
-      { rateLimiter: context.rateLimiter, now: context.now().getTime() },
+      {
+        rateLimiter: context.rateLimiter,
+        now: context.now().getTime(),
+        record: context.rememberReturn
+          ? (made) => context.rememberReturn!({ ...made, orderId: order.id, orderName: order.name })
+          : undefined,
+      },
     );
     if (!sent.ok) {
       throw new ToolError(

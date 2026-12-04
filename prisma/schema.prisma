@@ -213,3 +213,24 @@ model UsageDay {
 
   @@id([shop, day])
 }
+
+// A return request a shopper sent from the chat, so the merchant can find
+// them in one place (the app's Returns page). Only which return it is: its
+// state, items and reason are read from Shopify when the page is opened.
+// Written only by the server, once Shopify has taken the request.
+model ChatReturn {
+  id         String   @id @default(cuid())
+  shop       String
+  // "gid://shopify/Return/123"
+  returnId   String
+  // "#1010-R1"
+  returnName String
+  // "gid://shopify/Order/123"
+  orderId    String
+  // "#1010"
+  orderName  String
+  createdAt  DateTime @default(now())
+
+  @@unique([shop, returnId])
+  @@index([shop, createdAt])
+}

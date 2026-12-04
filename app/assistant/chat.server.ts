@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 
 import prisma from "../db.server";
+import { rememberChatReturn } from "./chat-returns.server";
 import { runAssistantTurn } from "./engine";
 import { getLlmProvider, getLlmStatus } from "./llm/index.server";
 import type { LlmProvider } from "./llm/provider";
@@ -452,6 +453,7 @@ export async function handleChatTurn(
     cart: input.audience === "shopper" ? readCart(input.cart) : undefined,
     clientSupports: readSupports(input.supports),
     knownOrders: orders,
+    rememberReturn: (made) => rememberChatReturn(deps.db, { shop: input.shop, ...made }, now),
     rememberOrder: async (order) => {
       if (orders.some((known) => known.id === order.id)) return;
       const verified: KnownOrder = { ...order, source: "verified" };

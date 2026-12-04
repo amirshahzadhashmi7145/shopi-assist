@@ -1349,7 +1349,12 @@ describe("request_return", () => {
       ],
     },
   });
-  const created = { returnRequest: { return: { name: "#1001-R1", status: "REQUESTED" }, userErrors: [] } };
+  const created = {
+    returnRequest: {
+      return: { id: "gid://shopify/Return/77", name: "#1001-R1", status: "REQUESTED" },
+      userErrors: [],
+    },
+  };
   // Shopify's reason categories, which every request must name one of.
   const reasons = {
     returnReasonDefinitions: {
@@ -1507,13 +1512,18 @@ describe("request_return", () => {
       created,
     );
 
+    const noted: unknown[] = [];
     const result = await run(
       "request_return",
       { ...proof, quantity: 5, reasonKind: "too_small" },
-      returnsOn(admin),
+      { ...returnsOn(admin), rememberReturn: async (made) => void noted.push(made) },
     );
 
     expect(result.json).toMatchObject({ status: "requested", returnReference: "#1001-R1", quantity: 2 });
+    // Noted for the merchant's Returns page, once Shopify has taken it.
+    expect(noted).toEqual([
+      { returnId: "gid://shopify/Return/77", returnName: "#1001-R1", orderId: order.id, orderName: order.name },
+    ]);
     expect(result.json.note).toMatch(/request, not an approval/);
     expect(admin.calls[2].variables).toEqual({ handles: ["too-small", "other-reason"] });
     expect(admin.calls[3].variables).toEqual({

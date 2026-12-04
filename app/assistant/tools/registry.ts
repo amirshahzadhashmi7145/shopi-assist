@@ -100,6 +100,16 @@ export interface ToolContext {
   ) => string;
   /** Ties an order the shopper has just proved is theirs to the conversation. */
   rememberOrder?: (order: { id: string; name: string }) => Promise<void>;
+  /**
+   * Notes a return request the tool has just sent (only for a widget too old
+   * to draw the return form), so the merchant finds it on the Returns page.
+   */
+  rememberReturn?: (made: {
+    returnId: string;
+    returnName: string;
+    orderId: string;
+    orderName: string;
+  }) => Promise<void>;
   rateLimiter: RateLimiter;
   /** Counters that live for one chat turn, shared by every tool call in it. */
   turn: {
