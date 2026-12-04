@@ -246,6 +246,22 @@ describe("the cost on the home page", () => {
     expect(words).toContain("Estimated for December (USD)$0.00At this month's pace so far");
   });
 
+  it("has room at the end of its heading line for what is waiting on the merchant", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() =>
+      root.render(<ChatAnalyticsSection analytics={ANALYTICS} retentionDays={30} notice={<b>Return requests waiting</b>} />),
+    );
+    const heading = host.querySelector("s-heading")!;
+    expect(heading.textContent).toBe("How the chat is doing");
+    // On the heading's own line, so it takes no height of its own.
+    expect(heading.parentElement!.textContent).toBe("How the chat is doingReturn requests waiting");
+    act(() => root.unmount());
+    host.remove();
+    expect(draw()).toContain("How the chat is doing");
+  });
+
   it("shows no cost at all when the price of an answer is not known", () => {
     expect(draw(null)).not.toMatch(/Cost|USD/);
     expect(draw()).not.toMatch(/Cost|USD/);
