@@ -19,6 +19,14 @@ import {
 } from "../app/assistant/conversation-list.server";
 import { appendExchange, createConversation, rememberOrder } from "../app/assistant/store.server";
 import {
+  countMatches,
+  excerpt,
+  matchRanges,
+  searchPattern,
+  splitByMatches,
+  visibleLines,
+} from "../app/assistant/text-search";
+import {
   ConversationFiltersBar,
   ConversationsInbox,
   type ConversationsInboxProps,
@@ -61,6 +69,40 @@ describe("the filters in the page's address", () => {
     expect(filterQuery(filters, "abc")).toBe("?q=white+board&rating=up&show=100&id=abc");
     // There and back again gives the same filters.
     expect(readFilters(new URLSearchParams(filterQuery(filters).slice(1)))).toEqual(filters);
+  });
+});
+
+describe("looking for a phrase in what was said", () => {
+  it("takes the words in order, with any space between them, in any case", () => {
+    expect(searchPattern("")).toBeNull();
+    expect(searchPattern("   ")).toBeNull();
+    const pattern = searchPattern("  cannot   be returned ")!;
+    expect(matchRanges("It CANNOT be\n returned. It cannot be returned.", pattern)).toEqual([
+      [3, 22],
+      [27, 45],
+    ]);
+    // Signs that mean something in a pattern are just signs here.
+    expect(matchRanges("is it $5.00 (each)?", searchPattern("$5.00 (each)?")!)).toEqual([[6, 19]]);
+    expect(matchRanges("is it $5x00", searchPattern("$5.00")!)).toEqual([]);
+  });
+
+  it("cuts a text into what is the phrase and what is not", () => {
+    expect(splitByMatches("Order #1012 cannot be returned", searchPattern("#1012 cannot"))).toEqual([
+      { text: "Order ", hit: false },
+      { text: "#1012 cannot", hit: true },
+      { text: " be returned", hit: false },
+    ]);
+    expect(splitByMatches("plain", null)).toEqual([{ text: "plain", hit: false }]);
+    expect(splitByMatches("", null)).toEqual([]);
+  });
+
+  it("reads a message as its lines are drawn", () => {
+    expect(visibleLines("user", "one\n**two**")).toEqual(["one\n**two**"]);
+    expect(
+      visibleLines("assistant", "Order **#1012** is late.\nSee [tracking](https://t.example/1).\n\n- First\n- **Second** one"),
+    ).toEqual(["Order #1012 is late.", "See tracking (https://t.example/1).", "First", "Second one"]);
+    expect(countMatches("assistant", "**Late**, late, LATE.\n\n- late", searchPattern("late")!)).toBe(4);
+    expect(excerpt("assistant", "Nothing here.", searchPattern("late")!)).toBeNull();
   });
 });
 
@@ -174,6 +216,42 @@ describe("finding conversations", () => {
 
     const list = await findConversations(db, SHOP_A, { ...NO_FILTERS, q: "white" }, NOW);
     expect([list.matching, list.total]).toEqual([1, 2]);
+  });
+
+  it("finds a phrase as it is read on the page, through the assistant's formatting marks", async () => {
+    // Stored with its bold marks, which nobody types into a search.
+    await chat("can I return order 1012?", {
+      answer: "Order **#1012** cannot be returned right now because it has not been delivered yet.\n\n- You can ask again **once it arrives**.",
+    });
+    await chat("returned my board last week", { answer: "Thanks for letting us know." });
+
+    const found = await findConversations(db, SHOP_A, { ...NO_FILTERS, q: "#1012 cannot be returned right now" }, NOW);
+    expect(found.rows.map((row) => row.firstMessage)).toEqual(["can I return order 1012?"]);
+    expect([found.matching, found.total]).toEqual([1, 2]);
+    // Where it was said, and by whom, with a little of what stands around it.
+    expect(found.rows[0].match).toEqual({
+      from: "assistant",
+      text: "Order #1012 cannot be returned right now because it has not been delivered yet.",
+    });
+
+    // In any letter case, and in a list item as well as a paragraph.
+    expect(await said({ q: "ONCE IT ARRIVES" })).toEqual(["can I return order 1012?"]);
+    // The words have to stand together, in that order: these are both said, apart.
+    expect(await said({ q: "returned 1012" })).toEqual([]);
+    // What the customer said is found as they wrote it.
+    const mine = await findConversations(db, SHOP_A, { ...NO_FILTERS, q: "my board" }, NOW);
+    expect(mine.rows[0].match).toEqual({ from: "user", text: "returned my board last week" });
+    // Nothing is found by the marks themselves.
+    expect(await said({ q: "**" })).toEqual([]);
+  });
+
+  it("cuts a long message down to the part around the words", async () => {
+    await chat("tell me everything", {
+      answer: `${"Intro sentence. ".repeat(8)}The Glacier board ships in two days. ${"More detail follows. ".repeat(12)}`,
+    });
+    const [row] = (await findConversations(db, SHOP_A, { ...NO_FILTERS, q: "glacier board" }, NOW)).rows;
+    expect(row.match!.text).toMatch(/^….*The Glacier board ships in two days\..*…$/);
+    expect(row.match!.text.length).toBeLessThan(160);
   });
 
   it("lists as many as asked for and says how many more fit", async () => {
@@ -346,6 +424,60 @@ describe("the Conversations page", () => {
     act(() => void page.rowFor("a").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
     expect(page.calls.opened).toEqual(["a"]);
     expect(page.calls.closed).toBe(2);
+  });
+
+  it("marks what was searched for, in the list and in the open conversation", () => {
+    const filters = { ...NO_FILTERS, q: "#1012 cannot be RETURNED" };
+    const open: ConversationDetail = {
+      ...detail,
+      messages: [
+        { id: "m1", role: "user", content: "can order #1012\ncannot be returned?? <i>why</i>", at: "2026-12-04T10:00:00.000Z" },
+        {
+          id: "m2",
+          role: "assistant",
+          content: "Order **#1012** cannot be returned right now.\n\n- Order #1012 cannot be returned until it arrives.",
+          at: "2026-12-04T10:00:20.000Z",
+        },
+        { id: "m3", role: "user", content: "ok thanks", at: "2026-12-04T10:01:00.000Z" },
+      ],
+    };
+    const page = draw({
+      filters,
+      open,
+      rows: [
+        row("b", {
+          firstMessage: "can I return an order?",
+          match: { from: "assistant", text: "Order #1012 cannot be returned right now." },
+        }),
+      ],
+      matching: 1,
+      total: 9,
+    });
+
+    // The row says where the words were, with them marked.
+    const where = page.rowFor("b").querySelector("[data-match]")!;
+    expect(where.textContent).toBe("Assistant: Order #1012 cannot be returned right now.");
+    expect([...where.querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual(["#1012 cannot be returned"]);
+
+    const turns = [...page.host.querySelectorAll(".shopi-turn")];
+    const marked = (turn: Element) => [...turn.querySelectorAll("mark")].map((mark) => mark.textContent);
+    // In the customer's own words, across a line break, and still only as text.
+    expect(marked(turns[0])).toEqual(["#1012\ncannot be returned"]);
+    expect(turns[0].querySelector("i")).toBeNull();
+    expect(turns[0].querySelector(".shopi-bubble")!.textContent).toBe("can order #1012\ncannot be returned?? <i>why</i>");
+    // In the assistant's answer the phrase runs out of bold text into plain: both parts are marked.
+    expect(marked(turns[1])).toEqual(["#1012", " cannot be returned", "#1012 cannot be returned"]);
+    expect(turns[1].querySelector(".shopi-bubble")!.textContent).toContain("Order #1012 cannot be returned right now.");
+    expect(marked(turns[2])).toEqual([]);
+    // Counted as it is read: once by the customer, twice by the assistant.
+    expect(page.host.querySelector("[data-hits]")!.textContent).toBe("3 matches");
+  });
+
+  it("marks nothing, and counts nothing, while nothing is searched for", () => {
+    const page = draw({ open: detail });
+    expect(page.host.querySelectorAll("mark")).toHaveLength(0);
+    expect(page.host.querySelector("[data-hits]")).toBeNull();
+    expect(page.host.querySelector("[data-match]")).toBeNull();
   });
 
   it("says what the right-hand side is for while nothing is open, with the ratings and how long chats are kept", () => {

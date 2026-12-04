@@ -9,6 +9,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { WHEN_HOURS, type ConversationFilters } from "./conversation-filters";
+import { excerpt, searchPattern } from "./text-search";
 
 const HOUR_MS = 3_600_000;
 const lastPart = (gid: string) => gid.split("/").pop() ?? "";
@@ -23,6 +24,42 @@ export interface ConversationSummary {
   firstMessage: string;
   /** The orders that came up and were proved to be the customer's: "#1005". */
   orders: string[];
+  /** While searching: the first place the words were said, and by whom. */
+  match?: { from: "user" | "assistant"; text: string };
+}
+
+/** The most messages looked through for one search. */
+const SEARCH_LIMIT = 5000;
+
+/**
+ * The chats in which the phrase was said, each with the first place it was.
+ * The database narrows to messages holding every word; the phrase itself is
+ * then looked for in each message as it is read on the page, since the
+ * assistant's answers are stored with formatting marks nobody searches for.
+ */
+async function chatsSaying(
+  db: PrismaClient,
+  base: Prisma.ConversationWhereInput,
+  phrase: string,
+): Promise<Map<string, NonNullable<ConversationSummary["match"]>>> {
+  const found = new Map<string, NonNullable<ConversationSummary["match"]>>();
+  const pattern = searchPattern(phrase);
+  if (!pattern) return found;
+  const said = await db.message.findMany({
+    where: {
+      conversation: base,
+      AND: phrase.split(" ").map((word) => ({ content: { contains: word } })),
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    take: SEARCH_LIMIT,
+    select: { conversationId: true, role: true, content: true },
+  });
+  for (const message of said) {
+    if (found.has(message.conversationId)) continue;
+    const text = excerpt(message.role, message.content, pattern);
+    if (text) found.set(message.conversationId, { from: message.role === "user" ? "user" : "assistant", text });
+  }
+  return found;
 }
 
 export interface ConversationList {
@@ -43,6 +80,7 @@ export async function findConversations(
   now: Date = new Date(),
 ): Promise<ConversationList> {
   const base: Prisma.ConversationWhereInput = { shop, audience: "shopper", isPreview: false };
+  const saying = filters.q ? await chatsSaying(db, base, filters.q) : null;
   const where: Prisma.ConversationWhereInput = {
     ...base,
     ...(filters.rating === "none" ? { rating: null } : {}),
@@ -53,7 +91,7 @@ export async function findConversations(
       ? { updatedAt: { gte: new Date(now.getTime() - WHEN_HOURS[filters.when] * HOUR_MS) } }
       : {}),
     ...(filters.order === "with_order" ? { orders: { some: {} } } : {}),
-    ...(filters.q ? { messages: { some: { content: { contains: filters.q } } } } : {}),
+    ...(saying ? { id: { in: [...saying.keys()] } } : {}),
   };
 
   const [found, matching, total] = await Promise.all([
@@ -91,6 +129,7 @@ export async function findConversations(
       messageCount: row._count.messages,
       firstMessage: row.messages[0]?.content ?? "",
       orders: row.orders.map((order) => order.orderName),
+      ...(saying?.has(row.id) ? { match: saying.get(row.id) } : {}),
     })),
     matching,
     total,

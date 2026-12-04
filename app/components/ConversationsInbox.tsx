@@ -6,7 +6,7 @@
  * was found and is told what was picked. Everything a customer or the
  * assistant wrote is drawn as text, never as markup.
  */
-import type { FormEvent, MouseEvent } from "react";
+import { useEffect, useRef, type FormEvent, type MouseEvent } from "react";
 
 import {
   CUSTOMER_FILTER_LABELS,
@@ -23,6 +23,7 @@ import {
   type ConversationFilters,
 } from "../assistant/conversation-filters";
 import type { ConversationDetail, ConversationSummary } from "../assistant/conversation-list.server";
+import { countMatches, searchPattern, splitByMatches } from "../assistant/text-search";
 import { Css } from "./Css";
 import { RichText } from "./RichText";
 
@@ -162,6 +163,23 @@ const INBOX_CSS = `
 .shopi-chat-row-when {
   margin-inline-end: auto;
 }
+.shopi-chat-row-match {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: #616161;
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.shopi-mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: #ffe58a;
+  color: inherit;
+  font: inherit;
+}
 .shopi-thread {
   display: flex;
   flex-direction: column;
@@ -212,6 +230,23 @@ function formatWhen(iso: string): string {
 }
 
 const messages = (count: number) => `${count} ${count === 1 ? "message" : "messages"}`;
+
+/** A text with what is being searched for marked in it. Always text, never markup. */
+function Highlighted({ text, pattern }: { text: string; pattern: RegExp | null }) {
+  return (
+    <>
+      {splitByMatches(text, pattern).map((part, index) =>
+        part.hit ? (
+          <mark key={index} className="shopi-mark">
+            {part.text}
+          </mark>
+        ) : (
+          part.text
+        ),
+      )}
+    </>
+  );
+}
 
 function RatingBadge({ rating }: { rating: "up" | "down" | null }) {
   if (rating === "up") return <s-badge tone="success">Thumbs up</s-badge>;
@@ -301,11 +336,14 @@ function Row({
   row,
   current,
   href,
+  pattern,
   onOpen,
 }: {
   row: ConversationSummary;
   current: boolean;
   href: string;
+  /** What is being searched for, to mark it where it shows. */
+  pattern: RegExp | null;
   /** Opens the chat; pressed again on the one that is open, puts it away. */
   onOpen: (id: string) => void;
 }) {
@@ -323,7 +361,16 @@ function Row({
       data-conversation={row.id}
       {...(current ? { "aria-current": "true" as const } : {})}
     >
-      <span className="shopi-chat-row-text">{row.firstMessage.trim() || "(no message)"}</span>
+      <span className="shopi-chat-row-text">
+        {row.firstMessage.trim() ? <Highlighted text={row.firstMessage.trim()} pattern={pattern} /> : "(no message)"}
+      </span>
+      {/* Where the words were said, when that is not the first message itself. */}
+      {row.match && !(row.match.from === "user" && row.firstMessage.includes(row.match.text.replace(/…/g, ""))) && (
+        <span className="shopi-chat-row-match" data-match>
+          {row.match.from === "user" ? "Customer: " : "Assistant: "}
+          <Highlighted text={row.match.text} pattern={pattern} />
+        </span>
+      )}
       <span className="shopi-chat-row-meta">
         <span className="shopi-chat-row-when">
           {formatWhen(row.updatedAt)} · {messages(row.messageCount)}
@@ -381,7 +428,28 @@ function Overview({
   );
 }
 
-function Thread({ shop, open, onClose }: { shop: string; open: ConversationDetail; onClose: () => void }) {
+function Thread({
+  shop,
+  open,
+  pattern,
+  onClose,
+}: {
+  shop: string;
+  open: ConversationDetail;
+  pattern: RegExp | null;
+  onClose: () => void;
+}) {
+  const thread = useRef<HTMLDivElement>(null);
+  const hits = pattern
+    ? open.messages.reduce((total, message) => total + countMatches(message.role, message.content, pattern), 0)
+    : 0;
+  // Opened from a search, a chat is shown where the words first are.
+  const source = pattern?.source;
+  useEffect(() => {
+    if (!source) return;
+    thread.current?.querySelector(".shopi-mark")?.scrollIntoView?.({ block: "center" });
+  }, [open.id, source]);
+
   return (
     <>
       <div className="shopi-inbox-head" data-open={open.id}>
@@ -394,6 +462,11 @@ function Thread({ shop, open, onClose }: { shop: string; open: ConversationDetai
         <s-stack direction="inline" gap="small-200" alignItems="center">
           <s-badge tone={open.signedIn ? "info" : "neutral"}>{open.signedIn ? "Signed in" : "Guest"}</s-badge>
           {open.rating ? <RatingBadge rating={open.rating} /> : <s-badge>Not rated</s-badge>}
+          {pattern && (
+            <s-badge tone={hits ? "warning" : "neutral"} data-hits>
+              {hits === 1 ? "1 match" : `${hits} matches`}
+            </s-badge>
+          )}
           {open.orders.map((order) => (
             <s-link key={order.name} href={`https://${shop}/admin/orders/${order.adminId}`} target="_top">
               Order {order.name}
@@ -403,14 +476,18 @@ function Thread({ shop, open, onClose }: { shop: string; open: ConversationDetai
         </s-stack>
       </div>
       <div className="shopi-inbox-scroll">
-        <div className="shopi-thread">
+        <div className="shopi-thread" ref={thread}>
           {open.messages.map((message) => (
             <div key={message.id} className="shopi-turn" data-from={message.role}>
               <span className="shopi-turn-who">
                 {message.role === "user" ? "Customer" : "Assistant"} · {formatWhen(message.at)}
               </span>
               <div className="shopi-bubble">
-                {message.role === "user" ? message.content : <RichText text={message.content} links="plain" />}
+                {message.role === "user" ? (
+                  <Highlighted text={message.content} pattern={pattern} />
+                ) : (
+                  <RichText text={message.content} links="plain" highlight={pattern} />
+                )}
               </div>
             </div>
           ))}
@@ -423,6 +500,7 @@ function Thread({ shop, open, onClose }: { shop: string; open: ConversationDetai
 export function ConversationsInbox(props: ConversationsInboxProps) {
   const { filters, rows, matching, total, open, busy, hrefFor, onOpen, onClose, onClear, onMore } = props;
   const filtered = isFiltered(filters);
+  const pattern = searchPattern(filters.q);
   const more = rows.length < matching && rows.length < LIST_MAX;
 
   return (
@@ -456,6 +534,7 @@ export function ConversationsInbox(props: ConversationsInboxProps) {
                   row={row}
                   current={open?.id === row.id}
                   href={hrefFor(row.id)}
+                  pattern={pattern}
                   onOpen={(id) => (open?.id === id ? onClose() : onOpen(id))}
                 />
               ))}
@@ -473,7 +552,7 @@ export function ConversationsInbox(props: ConversationsInboxProps) {
 
       <section className="shopi-inbox-pane" aria-label="The open conversation">
         {open ? (
-          <Thread shop={props.shop} open={open} onClose={onClose} />
+          <Thread shop={props.shop} open={open} pattern={pattern} onClose={onClose} />
         ) : (
           <div className="shopi-inbox-scroll">
             <Overview
