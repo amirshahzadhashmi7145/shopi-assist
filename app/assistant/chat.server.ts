@@ -48,6 +48,8 @@ import {
 import { allTools } from "./tools";
 import {
   asksAboutReturn,
+  asksForTypedAnswer,
+  choicesNameOrders,
   asksForProof,
   ordersNamed,
   saysWhetherOrderReturns,
@@ -85,6 +87,17 @@ const TURN_DEADLINE_MS = 50_000;
 /** Sent in place of a reply that twice said whether an order can be returned without checking it. */
 export const RETURN_NOT_CHECKED =
   "I couldn't check that order for a return just now. Please give me the order number together with the email address or phone number used on it.";
+/**
+ * The same, for a shopper whose orders are already known to be theirs
+ * (signed in, or proved earlier in the chat): they are never asked for an
+ * email address or phone number, and no order is spoken of as "that order"
+ * when they may have named none.
+ */
+export const RETURN_NOT_CHECKED_OWN =
+  "I couldn't check your orders for a return just now. Please tell me the number of the order you'd like to return, or ask me again in a moment.";
+/** And for a shopper who named no order and has none known: what is needed to start. */
+export const RETURN_NOT_CHECKED_NO_ORDER =
+  "To look into a return I need the order number, together with the email address or phone number used when the order was placed.";
 
 export const TRACKING_NOT_CONFIRMED =
   "I couldn't confirm the tracking details for that order just now. Please ask me again in a moment, or contact the store.";
@@ -570,24 +583,48 @@ export async function handleChatTurn(
     // not sent: the model is told to ask, and if it still does not, the
     // shopper gets a plain sentence instead of a guess.
     if (input.audience === "shopper" && tools.some((tool) => tool.name === "request_return")) {
+      // The orders already known to be the shopper's, as a reply names them.
+      const own = orders.map((order) => order.name.trim().replace(/^#/, "").toLowerCase());
       const unasked = () => {
-        const claims =
-          (asksAboutReturn(message) && speaksOfReturningAnOrder(turn.reply)) ||
-          saysWhetherOrderReturns(turn.reply);
-        if (!claims) return [];
+        const claims = saysWhetherOrderReturns(turn.reply);
+        const speaks = asksAboutReturn(message) && speaksOfReturningAnOrder(turn.reply);
+        if (!claims && !speaks) return [];
         const asked = context.turn.returnsAskedFor ?? [];
-        return ordersNamed(turn.reply).filter((name) => !asked.includes(name));
+        const named = ordersNamed(turn.reply).filter((name) => !asked.includes(name));
+        // Naming the shopper's own orders is not a claim about them: "which
+        // of #1012, #1008 or #1007 do you mean?" says nothing that needs
+        // checking, and held to the rule it was withheld from a signed-in
+        // customer who had named no order. Saying that one of them can or
+        // cannot be returned still needs the check.
+        return claims ? named : named.filter((name) => !own.includes(name));
       };
       const missed = unasked();
       if (missed.length) {
         const first = turn.usage;
+        // Their own orders, none of them picked: every one is checked at once.
+        const all =
+          missed.every((name) => own.includes(name)) &&
+          tools.some((tool) => tool.name === "list_returnable_orders") &&
+          ordersNamed(message).length === 0;
+        const which = missed.map((name) => `#${name}`).join(" and ");
         turn = await run(
-          `\n\nCorrection: your draft reply spoke about returning order ${missed.map((name) => `#${name}`).join(" and ")}, but you did not ask your return tool about ${missed.length === 1 ? "that order" : "those orders"} in this reply. What can be returned is never known from an order's status, from another order, from earlier in this chat or from memory. Do it now: call the return tool with that order number, and with the email address or phone number the shopper gave earlier in this chat if they gave one. Then answer only from what the tool says about that order. If it says no order matches, the order may have been placed with other contact details: ask for the email address or phone number used on it.`,
+          `\n\nCorrection: your draft reply spoke about returning order ${which}, but you did not ask your return tool about ${missed.length === 1 ? "that order" : "those orders"} in this reply. What can be returned is never known from an order's status, from another order, from earlier in this chat or from memory. ${
+            all
+              ? "Do it now: call list_returnable_orders, which checks every order of the shopper's as it stands right now, and answer only from what it says."
+              : "Do it now: call the return tool with that order number, and with the email address or phone number the shopper gave earlier in this chat if they gave one. Then answer only from what the tool says about that order. If it says no order matches, the order may have been placed with other contact details: ask for the email address or phone number used on it."
+          }`,
         );
         addUsage(turn.usage, first);
         if (unasked().length) {
           console.warn(`[shopi-assist] reply withheld shop=${input.shop} reason=unchecked_return`);
-          turn = { ...turn, reply: RETURN_NOT_CHECKED, cards: [], actions: [] };
+          // Said to fit who is asking: someone whose orders are known is not
+          // asked for proof, and someone who named no order is not told about "that order".
+          const sentence = own.length
+            ? RETURN_NOT_CHECKED_OWN
+            : ordersNamed(message).length === 0 && !/\d{3,}/.test(message)
+              ? RETURN_NOT_CHECKED_NO_ORDER
+              : RETURN_NOT_CHECKED;
+          turn = { ...turn, reply: sentence, cards: [], actions: [] };
         }
       }
     }
@@ -652,6 +689,18 @@ export async function handleChatTurn(
   );
 
   startRetentionSweeper(deps.db);
+
+  // Buttons under a question that has to be answered by typing (an order
+  // number, an email address) are taken off, unless they are order numbers
+  // to pick from: they answer some other question than the one asked.
+  if (asksForTypedAnswer(turn.reply)) {
+    turn = {
+      ...turn,
+      actions: turn.actions.filter(
+        (action) => action.type !== "choices" || choicesNameOrders(action.options),
+      ),
+    };
+  }
 
   // A question whose answers the model wrote out as a list reaches the
   // shopper as that question with buttons. The saved transcript keeps the

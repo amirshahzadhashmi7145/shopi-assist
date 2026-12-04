@@ -1798,7 +1798,12 @@ describe("request_return", () => {
       { ...returnsOn(fakeGraphql(answer({ fulfillments: [] }))), knownOrders: [known(1002)] },
     );
     expect(none.json.returnable).toEqual([]);
-    expect(none.json.note).toMatch(/None of the shopper's orders can be returned right now/);
+    // What to say travels with the answer: these are their orders, none can go
+    // back, and another order can be asked about by its number.
+    expect(none.json.note).toMatch(/shopper's own orders as they stand right now, and none of them can be returned/);
+    expect(none.json.note).toMatch(/for any other order they can give its order number/);
+    expect(result.json.note).toMatch(/list each order with what is said about it here/);
+    expect(result.json.note).toMatch(/for any other order they can give its order number/);
 
     // Only for orders already known to be theirs, and only where returns are on.
     const names = (context: ReturnType<typeof toolContext>) =>

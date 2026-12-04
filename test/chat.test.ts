@@ -6,6 +6,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   ChatError,
   RETURN_NOT_CHECKED,
+  RETURN_NOT_CHECKED_NO_ORDER,
+  RETURN_NOT_CHECKED_OWN,
   TRACKING_NOT_CONFIRMED,
   handleChatTurn,
   maskForStorage,
@@ -481,6 +483,74 @@ describe("handleChatTurn", () => {
       await turn({ message: "where is order 1011", visitorId: "visitor-status", admin: adminFor("#1011") }, { provider: status });
       expect(status.requests).toHaveLength(2);
     });
+  });
+
+  it("lets the assistant ask a signed-in customer which of their own orders they mean", async () => {
+    await saveSettings(SHOP_A, { orderLookupEnabled: true, allowReturns: true }, db);
+    const admin = fakeGraphql({
+      shop: { name: "Alpine" },
+      orders: { nodes: [{ id: "gid://shopify/Order/1", name: "#1012" }, { id: "gid://shopify/Order/2", name: "#1008" }] },
+    });
+    const ask = (drafts: string[]) => {
+      const provider = scriptedProvider(drafts.map((draft) => text(draft)));
+      return turn(
+        { message: "i want to return an order", admin, customerId: "777", supports: ["choices", "return_form"], visitorId: `visitor-${drafts.length}-${drafts[0].length}` },
+        { provider },
+      ).then((result) => ({ result, provider }));
+    };
+
+    // A question that names their orders claims nothing about them: it is sent as it is.
+    const question = "Which order would you like to return: #1012 or #1008?";
+    const asked = await ask([question]);
+    expect(asked.result.reply).toBe(question);
+    expect(asked.provider.requests).toHaveLength(1);
+
+    // Saying one of them can be returned, without the check, is still not sent.
+    // The model is told to check all of their orders, and a signed-in customer
+    // is never asked for an email address or phone number, nor told of "that order".
+    const claim = "You can return order #1012. Shall I start?";
+    const claimed = await ask([claim, claim]);
+    expect(claimed.provider.requests).toHaveLength(2);
+    expect(claimed.provider.requests[1].messages[0].content as string).toMatch(
+      /Correction: your draft reply spoke about returning order #1012.*call list_returnable_orders, which checks every order of the shopper's/s,
+    );
+    expect(claimed.result.reply).toBe(RETURN_NOT_CHECKED_OWN);
+    expect(claimed.result.reply).not.toMatch(/that order|email|phone/);
+  });
+
+  it("takes buttons off a question that has to be answered by typing", async () => {
+    await saveSettings(SHOP_A, { orderLookupEnabled: true, allowReturns: true }, db);
+    const ask = (reply: string, options: string[]) =>
+      turn(
+        { message: "i want to cancel my order", admin: fakeGraphql({ shop: { name: "Alpine" } }), supports: ["choices"], visitorId: `visitor-${reply.length}-${options[0].length}` },
+        { provider: scriptedProvider([callTool("offer_choices", { options }), text(reply)]) },
+      );
+
+    // "I have the order number" does not answer "What is your order number?".
+    const typed = await ask("What is your order number?", ["I have the order number", "I need help finding it"]);
+    expect(typed.reply).toBe("What is your order number?");
+    expect(typed.actions ?? []).toEqual([]);
+
+    // Order numbers to pick from do answer it, and other questions keep their buttons.
+    const picked = await ask("Which order number do you mean?", ["#1012", "#1008"]);
+    expect(picked.actions).toEqual([{ type: "choices", options: ["#1012", "#1008"] }]);
+    const reason = await ask("Why do you want to cancel it?", ["Ordered by mistake", "Found it cheaper"]);
+    expect(reason.actions).toEqual([{ type: "choices", options: ["Ordered by mistake", "Found it cheaper"] }]);
+  });
+
+  it("tells a guest who named no order what is needed, not about 'that order'", async () => {
+    await saveSettings(SHOP_A, { orderLookupEnabled: true, allowReturns: true }, db);
+    // A made-up claim about an order nobody named, twice.
+    const claim = "Order #1015 cannot be returned.";
+    const provider = scriptedProvider([text(claim), text(claim)]);
+    const result = await turn(
+      { message: "i want to return an order", admin: fakeGraphql({ shop: { name: "Alpine" } }), supports: ["choices", "return_form"] },
+      { provider },
+    );
+    expect(result.reply).toBe(RETURN_NOT_CHECKED_NO_ORDER);
+    expect(result.reply).not.toMatch(/that order/);
+    // The retry is told to use the return tool with the order's number, as before.
+    expect(provider.requests[1].messages[0].content as string).toMatch(/call the return tool with that order number/);
   });
 
   it("answers again when the model asks a known shopper for an email or phone number", async () => {
