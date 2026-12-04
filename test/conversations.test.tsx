@@ -238,7 +238,7 @@ describe("the Conversations page", () => {
     document.body.replaceChildren();
   });
   const draw = (props: Partial<ConversationsInboxProps> = {}) => {
-    const calls = { filtered: [] as string[][], opened: [] as string[], cleared: 0, more: 0 };
+    const calls = { filtered: [] as string[][], opened: [] as string[], closed: 0, cleared: 0, more: 0 };
     const host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -258,6 +258,7 @@ describe("the Conversations page", () => {
       hrefFor: (id) => `/app/conversations?id=${id}`,
       onFilter: (name, value) => calls.filtered.push([name, value]),
       onOpen: (id) => calls.opened.push(id),
+      onClose: () => (calls.closed += 1),
       onClear: () => (calls.cleared += 1),
       onMore: () => (calls.more += 1),
       ...props,
@@ -329,6 +330,22 @@ describe("the Conversations page", () => {
     // A link the assistant gave is shown as where it points, not as something to press.
     expect(turns[1].querySelector(".shopi-bubble")!.textContent).toContain("tracking (https://track.example/1)");
     expect(turns[1].querySelector("a, s-link")).toBeNull();
+  });
+
+  it("puts the open conversation away with its close button, or by pressing its row again", () => {
+    const page = draw({ open: detail });
+    const close = page.host.querySelector('[data-open="b"] s-button')!;
+    expect(close.getAttribute("accessibilityLabel") ?? close.getAttribute("accessibilitylabel")).toBe("Close conversation");
+    act(() => void close.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    expect(page.calls.closed).toBe(1);
+
+    // The row of the open chat closes it; another row opens that one instead.
+    act(() => void page.rowFor("b").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
+    expect(page.calls.closed).toBe(2);
+    expect(page.calls.opened).toEqual([]);
+    act(() => void page.rowFor("a").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
+    expect(page.calls.opened).toEqual(["a"]);
+    expect(page.calls.closed).toBe(2);
   });
 
   it("says what the right-hand side is for while nothing is open, with the ratings and how long chats are kept", () => {

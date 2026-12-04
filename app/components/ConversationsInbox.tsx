@@ -52,6 +52,8 @@ export interface ConversationsInboxProps {
   hrefFor: (id: string) => string;
   onFilter: (name: FilterName, value: string) => void;
   onOpen: (id: string) => void;
+  /** Puts the open chat away: the right-hand side goes back to the overview. */
+  onClose: () => void;
   onClear: () => void;
   onMore: () => void;
 }
@@ -304,6 +306,7 @@ function Row({
   row: ConversationSummary;
   current: boolean;
   href: string;
+  /** Opens the chat; pressed again on the one that is open, puts it away. */
   onOpen: (id: string) => void;
 }) {
   const open = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -378,7 +381,7 @@ function Overview({
   );
 }
 
-function Thread({ shop, open }: { shop: string; open: ConversationDetail }) {
+function Thread({ shop, open, onClose }: { shop: string; open: ConversationDetail; onClose: () => void }) {
   return (
     <>
       <div className="shopi-inbox-head" data-open={open.id}>
@@ -396,6 +399,7 @@ function Thread({ shop, open }: { shop: string; open: ConversationDetail }) {
               Order {order.name}
             </s-link>
           ))}
+          <s-button variant="tertiary" icon="x" accessibilityLabel="Close conversation" onClick={onClose} />
         </s-stack>
       </div>
       <div className="shopi-inbox-scroll">
@@ -417,7 +421,7 @@ function Thread({ shop, open }: { shop: string; open: ConversationDetail }) {
 }
 
 export function ConversationsInbox(props: ConversationsInboxProps) {
-  const { filters, rows, matching, total, open, busy, hrefFor, onOpen, onClear, onMore } = props;
+  const { filters, rows, matching, total, open, busy, hrefFor, onOpen, onClose, onClear, onMore } = props;
   const filtered = isFiltered(filters);
   const more = rows.length < matching && rows.length < LIST_MAX;
 
@@ -452,7 +456,7 @@ export function ConversationsInbox(props: ConversationsInboxProps) {
                   row={row}
                   current={open?.id === row.id}
                   href={hrefFor(row.id)}
-                  onOpen={onOpen}
+                  onOpen={(id) => (open?.id === id ? onClose() : onOpen(id))}
                 />
               ))}
               {more && (
@@ -469,7 +473,7 @@ export function ConversationsInbox(props: ConversationsInboxProps) {
 
       <section className="shopi-inbox-pane" aria-label="The open conversation">
         {open ? (
-          <Thread shop={props.shop} open={open} />
+          <Thread shop={props.shop} open={open} onClose={onClose} />
         ) : (
           <div className="shopi-inbox-scroll">
             <Overview

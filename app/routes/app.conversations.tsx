@@ -85,6 +85,19 @@ export default function Conversations() {
     else go(next, open?.id);
   };
 
+  // Escape puts the open conversation away, as the close button does.
+  const openId = open?.id;
+  const query = filterQuery(filters);
+  useEffect(() => {
+    if (!openId) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      setParams(new URLSearchParams(query), { replace: true, preventScrollReset: true });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [openId, query, setParams]);
+
   const clear = () => {
     clearTimeout(pause.current);
     setResetKey((key) => key + 1);
@@ -122,6 +135,7 @@ export default function Conversations() {
             hrefFor={(id) => `/app/conversations${filterQuery(filters, id)}`}
             onFilter={onFilter}
             onOpen={(id) => go(filters, id)}
+            onClose={() => go(filters, null)}
             onClear={clear}
             onMore={() => go({ ...filters, show: Math.min(LIST_MAX, filters.show + LIST_STEP) }, open?.id)}
           />
