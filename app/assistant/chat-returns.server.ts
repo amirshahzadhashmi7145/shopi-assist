@@ -212,14 +212,14 @@ export async function countWaitingReturns(
   shop: string,
   admin: GraphqlFn,
 ): Promise<number | null> {
-  const noted = await db.chatReturn.findMany({
-    where: { shop },
-    orderBy: { createdAt: "desc" },
-    take: CHAT_RETURNS_SHOWN,
-    select: { returnId: true },
-  });
-  if (!noted.length) return 0;
   try {
+    const noted = await db.chatReturn.findMany({
+      where: { shop },
+      orderBy: { createdAt: "desc" },
+      take: CHAT_RETURNS_SHOWN,
+      select: { returnId: true },
+    });
+    if (!noted.length) return 0;
     const data = await admin<{ nodes: Array<{ id: string; status: string } | null> }>(
       CHAT_RETURN_STATES_QUERY,
       { ids: noted.map((row) => row.returnId) },

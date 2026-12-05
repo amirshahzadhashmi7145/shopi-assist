@@ -1,9 +1,10 @@
 import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { useEffect } from "react";
-import { Outlet, useFetcher, useLoaderData, useLocation, useRouteError } from "react-router";
+import { useEffect, useState } from "react";
+import { Outlet, useLoaderData, useLocation, useRouteError } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 
+import { readWaitingReturns } from "../components/waiting-returns";
 import { authenticate, POLARIS_URL } from "../shopify.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -27,17 +28,25 @@ export default function App() {
   const { pathname } = useLocation();
   // Asked apart from the pages, so no page waits for it: when the app opens,
   // on each move to another page (an answer may just have been given), and
-  // once a minute while the app is in view.
-  const counter = useFetcher<{ waiting: number | null }>({ key: "returns-waiting" });
-  const loadCount = counter.load;
+  // once a minute while the app is in view. A count that could not be read
+  // changes nothing: what was known stays, and the app carries on.
+  const [waitingReturns, setWaitingReturns] = useState<number | null>(null);
   useEffect(() => {
-    loadCount("/app/returns-waiting");
+    let current = true;
+    const ask = () => {
+      void readWaitingReturns().then((waiting) => {
+        if (current && waiting !== undefined) setWaitingReturns(waiting);
+      });
+    };
+    ask();
     const again = setInterval(() => {
-      if (document.visibilityState === "visible") loadCount("/app/returns-waiting");
+      if (document.visibilityState === "visible") ask();
     }, COUNT_EVERY_MS);
-    return () => clearInterval(again);
-  }, [loadCount, pathname]);
-  const waitingReturns = counter.data?.waiting ?? null;
+    return () => {
+      current = false;
+      clearInterval(again);
+    };
+  }, [pathname]);
 
   return (
     <AppProvider apiKey={apiKey} polarisUrl={polarisUrl}>
