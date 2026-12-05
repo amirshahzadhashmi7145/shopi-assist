@@ -1092,9 +1092,9 @@ describe("what the assistant is told from Settings", () => {
       expect(system).not.toContain(stale);
     }
     expect(system).toMatch(
-      /Delivery and payment: for anything about delivery .*, and how shoppers can pay, use your shipping and payment tools every time/,
+      /Delivery and ways of paying are read from the store's settings each time: use the tool again for every such question/,
     );
-    expect(system).toContain("never answer these from memory or from earlier in this chat");
+    expect(system).toContain("with no country, price or delivery time of your own");
   });
 
   it("keeps the store's description out unless the merchant chose it", async () => {

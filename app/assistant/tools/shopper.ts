@@ -1235,6 +1235,22 @@ const offerChoices = defineTool({
   async run({ options, allowOther }) {
     // The same answer twice is one button.
     const unique = [...new Map(options.map((option) => [option.toLowerCase(), option])).values()];
+    // Buttons about having an order number, an email address or a phone
+    // number ("I have the order number", "I need help finding it") answer
+    // nothing: the shopper has to type the thing itself. Said back to the
+    // model, which then asks for it outright. Order numbers to pick from are
+    // real answers and are shown.
+    if (
+      unique.some((option) => /\b(order number|e-?mail|phone)\b/i.test(option)) &&
+      !unique.some((option) => /\d{3}/.test(option))
+    ) {
+      return {
+        output: {
+          status: "not_shown",
+          note: "No buttons were shown: the shopper has to type this themselves. Ask them for it outright in one short sentence, for example 'Please send me your order number.'",
+        },
+      };
+    }
     return {
       output: {
         status: "buttons_shown",
