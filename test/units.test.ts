@@ -500,7 +500,8 @@ describe("system prompts", () => {
       merchantInstructions: "x".repeat(5000),
     });
     expect(prompt.match(/x+/g)!.sort((a, b) => b.length - a.length)[0]).toHaveLength(2000);
-    expect(prompt.indexOf("Rules:")).toBeLessThan(prompt.indexOf("Additional guidance"));
+    expect(prompt.indexOf("Limits:")).toBeGreaterThan(-1);
+    expect(prompt.indexOf("Limits:")).toBeLessThan(prompt.indexOf("Additional guidance"));
   });
 
   it("tells the shopper assistant that every fact comes from its tools or the owner's notes", () => {

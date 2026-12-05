@@ -516,6 +516,40 @@ describe("handleChatTurn", () => {
     );
     expect(claimed.result.reply).toBe(RETURN_NOT_CHECKED_OWN);
     expect(claimed.result.reply).not.toMatch(/that order|email|phone/);
+
+    // However the claim is worded: none of these was checked, so none is sent.
+    for (const worded of [
+      "Order #1012 is too old to return now.",
+      "Orders #1012 and #1008 are both returnable. Which one?",
+      "I've sent your return request for order #1012.",
+    ]) {
+      const said = await ask([worded, `${worded} `]);
+      expect(said.provider.requests, worded).toHaveLength(2);
+      expect(said.result.reply, worded).toBe(RETURN_NOT_CHECKED_OWN);
+    }
+
+    // Offering help before the question is still only a question.
+    const offer = "Sure, I can help with a return. Which order is it: #1012 or #1008?";
+    const offered = await ask([offer]);
+    expect(offered.result.reply).toBe(offer);
+    expect(offered.provider.requests).toHaveLength(1);
+  });
+
+  it("asks a signed-in customer for proof of an order that is not on their account", async () => {
+    await saveSettings(SHOP_A, { orderLookupEnabled: true, allowReturns: true }, db);
+    const admin = fakeGraphql({
+      shop: { name: "Alpine" },
+      orders: { nodes: [{ id: "gid://shopify/Order/1", name: "#1012" }, { id: "gid://shopify/Order/2", name: "#1008" }] },
+    });
+    const claim = "Order #1015 cannot be returned.";
+    const provider = scriptedProvider([text(claim), text(claim)]);
+    const result = await turn(
+      { message: "can i return order 1015", admin, customerId: "777", supports: ["choices", "return_form"] },
+      { provider },
+    );
+    // Not the sentence about "your orders": #1015 is not known to be theirs.
+    expect(result.reply).toBe(RETURN_NOT_CHECKED);
+    expect(provider.requests[1].messages[0].content as string).toMatch(/call the return tool with that order number/);
   });
 
   it("takes buttons off a question that has to be answered by typing", async () => {
@@ -536,6 +570,36 @@ describe("handleChatTurn", () => {
     expect(picked.actions).toEqual([{ type: "choices", options: ["#1012", "#1008"] }]);
     const reason = await ask("Why do you want to cancel it?", ["Ordered by mistake", "Found it cheaper"]);
     expect(reason.actions).toEqual([{ type: "choices", options: ["Ordered by mistake", "Found it cheaper"] }]);
+
+    // Naming an email in passing is not asking for one: the sizes stay.
+    const sizes = await ask("We'll send a confirmation email once it ships. Which size would you like?", ["Small", "Large"]);
+    expect(sizes.actions).toEqual([{ type: "choices", options: ["Small", "Large"] }]);
+    // Real things to pick from that happen to hold the words.
+    const kinds = await ask("Which kind are you looking for?", ["Phone cases", "Email gift card"]);
+    expect(kinds.actions).toEqual([{ type: "choices", options: ["Phone cases", "Email gift card"] }]);
+  });
+
+  it("makes no buttons of its own for a question that has to be answered by typing", async () => {
+    await saveSettings(SHOP_A, { orderLookupEnabled: true, allowReturns: true }, db);
+    const say = (reply: string) =>
+      turn(
+        { message: "where is my order", admin: fakeGraphql({ shop: { name: "Alpine" } }), supports: ["choices"], visitorId: `visitor-typed-${reply.length}` },
+        { provider: scriptedProvider([text(reply)]) },
+      );
+
+    // Answers written as a list: not lifted into buttons, and the reply is left whole.
+    const listed = "What is your order number?\n\n- I have the order number\n- I need help finding it";
+    const kept = await say(listed);
+    expect(kept.reply).toBe(listed);
+    expect(kept.actions ?? []).toEqual([]);
+
+    // "Would you like to provide it?" is answered by typing it, not by Yes.
+    const yesNo = await say("I need the email address used on the order. Would you like to provide it?");
+    expect(yesNo.actions ?? []).toEqual([]);
+
+    // A plain yes-or-no question still gets its two buttons.
+    const plain = await say("Shall I show you our best sellers?");
+    expect(plain.actions).toEqual([{ type: "choices", options: ["Yes", "No"], other: true }]);
   });
 
   it("tells a guest who named no order what is needed, not about 'that order'", async () => {
@@ -767,7 +831,8 @@ describe("handleChatTurn", () => {
     // the note is only what the shipping tool falls back on.
     expect(system).not.toContain("Ships next business day from Calgary.");
     // Owner notes come after the fixed rules, which they cannot override.
-    expect(system.indexOf("Rules:")).toBeLessThan(system.indexOf("Notes from the store owner"));
+    expect(system.indexOf("Limits:")).toBeGreaterThan(-1);
+    expect(system.indexOf("Limits:")).toBeLessThan(system.indexOf("Notes from the store owner"));
   });
 
   it("reads the store's delivery settings once in a turn, and again in the next", async () => {
