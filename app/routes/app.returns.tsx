@@ -8,7 +8,7 @@
  */
 import { useEffect } from "react";
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { useFetcher, useLoaderData } from "react-router";
+import { useFetcher, useLoaderData, useOutletContext } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
@@ -23,6 +23,7 @@ import { PAGE_WIDTH, PageColumns } from "../components/PageColumns";
 import { ReturnsBoard } from "../components/ReturnsBoard";
 import db from "../db.server";
 import { authenticate } from "../shopify.server";
+import type { AppFrameContext } from "./app";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
@@ -78,11 +79,17 @@ export default function Returns() {
   const busy = answer.state !== "idle";
   const busyId = busy ? String(answer.formData?.get("id") ?? "") || null : null;
 
+  // The frame's own function, the same one on every draw: the counter in the
+  // menu and on the pages is asked for again as soon as an answer is given,
+  // not a minute later.
+  const refreshWaitingReturns = useOutletContext<AppFrameContext | undefined>()?.refreshWaitingReturns;
+
   useEffect(() => {
     if (answer.state === "idle" && answer.data?.done) {
       shopify.toast.show(answer.data.done === "approved" ? "Return approved" : "Return declined");
+      refreshWaitingReturns?.();
     }
-  }, [answer.state, answer.data, shopify]);
+  }, [answer.state, answer.data, shopify, refreshWaitingReturns]);
 
   return (
     <s-page heading="Returns" inlineSize={PAGE_WIDTH}>

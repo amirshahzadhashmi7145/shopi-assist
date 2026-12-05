@@ -1,5 +1,5 @@
 import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Outlet, useLoaderData, useLocation, useRouteError } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
@@ -18,6 +18,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 export interface AppFrameContext {
   /** Return requests from the chat waiting for an answer; null while not known. */
   waitingReturns: number | null;
+  /** Asks for that count again now: called by a page that has just answered a request. */
+  refreshWaitingReturns: () => void;
 }
 
 /** How often the count of waiting return requests is asked for again. */
@@ -27,32 +29,34 @@ export default function App() {
   const { apiKey, polarisUrl } = useLoaderData<typeof loader>();
   const { pathname } = useLocation();
   // Asked apart from the pages, so no page waits for it: when the app opens,
-  // on each move to another page (an answer may just have been given), and
-  // once a minute while the app is in view. A count that could not be read
-  // changes nothing: what was known stays, and the app carries on.
+  // on each move to another page, once a minute while the app is in view,
+  // and whenever a page says an answer was just given (`refreshWaitingReturns`),
+  // so the menu and the pages follow an approval or a decline at once. A
+  // count that could not be read changes nothing: what was known stays, and
+  // the app carries on.
   const [waitingReturns, setWaitingReturns] = useState<number | null>(null);
+  const asked = useRef(0);
+  const refreshWaitingReturns = useCallback(() => {
+    asked.current += 1;
+    const mine = asked.current;
+    void readWaitingReturns().then((waiting) => {
+      // Only a number, and only the answer to the latest question: a slow
+      // earlier answer does not put an old count back, and a count Shopify
+      // could not give leaves the last one standing.
+      if (mine === asked.current && typeof waiting === "number") setWaitingReturns(waiting);
+    });
+  }, []);
   useEffect(() => {
-    let current = true;
-    let asked = 0;
-    const ask = () => {
-      asked += 1;
-      const mine = asked;
-      void readWaitingReturns().then((waiting) => {
-        // Only a number, and only the answer to the latest question: a
-        // slow earlier answer does not put an old count back, and a count
-        // Shopify could not give leaves the last one standing.
-        if (current && mine === asked && typeof waiting === "number") setWaitingReturns(waiting);
-      });
-    };
-    ask();
+    refreshWaitingReturns();
     const again = setInterval(() => {
-      if (document.visibilityState === "visible") ask();
+      if (document.visibilityState === "visible") refreshWaitingReturns();
     }, COUNT_EVERY_MS);
     return () => {
-      current = false;
+      // An answer still on its way belongs to a page that was left.
+      asked.current += 1;
       clearInterval(again);
     };
-  }, [pathname]);
+  }, [pathname, refreshWaitingReturns]);
 
   return (
     <AppProvider apiKey={apiKey} polarisUrl={polarisUrl}>
@@ -68,7 +72,7 @@ export default function App() {
         <s-link href="/app/settings">Settings</s-link>
         <s-link href="/app/setup">Setup tour</s-link>
       </s-app-nav>
-      <Outlet context={{ waitingReturns } satisfies AppFrameContext} />
+      <Outlet context={{ waitingReturns, refreshWaitingReturns } satisfies AppFrameContext} />
     </AppProvider>
   );
 }
