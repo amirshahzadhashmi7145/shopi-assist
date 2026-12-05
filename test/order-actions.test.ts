@@ -661,7 +661,11 @@ describe("a return request from the form", () => {
       "ShopiAssistReturnableItems",
       "ShopiAssistReturnReasons",
       "ShopiAssistReturnRequest",
+      "ShopiAssistOrderTagsAdd",
     ]);
+    // The order is tagged, by a name that says the request came from this chat,
+    // so the merchant finds it in Shopify's own orders list.
+    expect(admin.calls[3].variables).toEqual({ id: ORDER_ID, tags: ["shopi-assist-return-requested"] });
     // Noted for the merchant's Returns page: which return, on which order, and no more.
     expect(await db.chatReturn.findMany({ where: { shop: SHOP } })).toMatchObject([
       {
@@ -787,12 +791,27 @@ describe("a return request from the form", () => {
         }),
       });
     for (let attempt = 0; attempt < 4; attempt += 1) {
-      const error = await failure(form({ items: [{ id: "501", quantity: 1 }], reason: "too_small" }, refusing()).result);
+      const admin = refusing();
+      const error = await failure(form({ items: [{ id: "501", quantity: 1 }], reason: "too_small" }, admin).result);
+      // An order whose request was not taken is not tagged as having one.
+      expect(operations(admin)).not.toContain("ShopiAssistOrderTagsAdd");
       expect(error.code).toBe("order_failed");
       expect(error.message).toBe(
         "The store's system did not accept the return request. Nothing was sent. Please contact the store.",
       );
     }
+  });
+
+  it("keeps the request when the tag cannot be added", async () => {
+    const { result } = form(
+      { items: [{ id: "501", quantity: 1 }], reason: "too_small" },
+      returnsApi(undefined, {
+        ShopiAssistOrderTagsAdd: () => {
+          throw new Error("tags unavailable");
+        },
+      }),
+    );
+    expect(await result).toMatchObject({ ok: true, step: "return" });
   });
 
   it("stops one order being used to pile up requests", async () => {

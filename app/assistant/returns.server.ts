@@ -144,6 +144,21 @@ export async function loadReturnableItems(admin: GraphqlFn, orderId: string): Pr
     }));
 }
 
+export const ORDER_TAGS_ADD_MUTATION = `#graphql
+  mutation ShopiAssistOrderTagsAdd($id: ID!, $tags: [String!]!) {
+    tagsAdd(id: $id, tags: $tags) {
+      userErrors { field message }
+    }
+  }
+`;
+
+/**
+ * Put on the order of every return request the chat sent, so the merchant
+ * finds them in Shopify's own orders list, by a name that says where the
+ * request came from.
+ */
+export const RETURN_REQUESTED_TAG = "shopi-assist-return-requested";
+
 export type ReturnSent =
   | { ok: true; reference: string; returnId: string }
   /** Several requests were already sent for this order today. */
@@ -222,5 +237,9 @@ export async function sendReturnRequest(
       `[shopi-assist] could not note a return request shop=${request.shop} error=${error instanceof Error ? error.name : "unknown"}`,
     );
   });
+  // A missing tag never undoes the request it describes.
+  await admin(ORDER_TAGS_ADD_MUTATION, { id: request.orderId, tags: [RETURN_REQUESTED_TAG] }).catch(
+    () => undefined,
+  );
   return { ok: true, reference: created.name, returnId: created.id };
 }
