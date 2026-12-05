@@ -258,6 +258,23 @@ export function asksForProof(reply: string): boolean {
   );
 }
 
+/**
+ * True when the reply asks the shopper for something only they can type: an
+ * order number, an email address, a phone number. Buttons do not answer such
+ * a question. A model has put "I have the order number" and "I need help
+ * finding it" under "What is your order number?", which answers a different
+ * question and leaves the shopper pressing a button to be asked again.
+ */
+export function asksForTypedAnswer(reply: string): boolean {
+  if (!/\b(order (?:number|no\.?)|e-?mail(?: address)?|phone number)\b/i.test(reply)) return false;
+  return reply.includes("?") || /\b(send|give|tell|share|provide|enter|type)\b/i.test(reply);
+}
+
+/** True when the buttons are themselves answers to such a question: order numbers to pick from. */
+export function choicesNameOrders(options: readonly string[]): boolean {
+  return options.some((option) => /\d{3}/.test(option));
+}
+
 /** True when the shopper's message is about sending something back. */
 export function asksAboutReturn(message: string): boolean {
   return /\breturn(s|ed|ing)?\b|\bsend (it|them|this|that|something) back\b/i.test(message);
