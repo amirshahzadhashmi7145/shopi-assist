@@ -198,7 +198,7 @@ export function asksWhichOrder(reply: string): boolean {
 /** True when the reply asks why the shopper wants to return something. */
 export function asksReturnReason(reply: string): boolean {
   return (
-    reply.includes("?") && /\breason\b/i.test(reply) && /\breturn/i.test(reply)
+    reply.includes("?") && /\breason\b|\bwhy\b/i.test(reply) && /\breturn/i.test(reply)
   );
 }
 

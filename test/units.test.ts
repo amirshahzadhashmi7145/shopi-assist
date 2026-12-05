@@ -771,6 +771,23 @@ describe("system prompts", () => {
     expect(signedIn).toMatch(/This shopper is signed in to their account\. Their own recent orders need no proof: never ask them for an email address or phone number for one of those/);
     expect(signedIn).toContain("#1007 (on their account: they are signed in) is an order already proved to be theirs");
 
+    // With several, the newest is marked: "where is my latest order?" was
+    // answered with "which order?" and three buttons.
+    const several = buildSystemPrompt({
+      ...input,
+      audience: "shopper",
+      orderLookupEnabled: true,
+      signedIn: true,
+      knownOrders: [
+        { id: "gid://shopify/Order/12", name: "#1012", source: "customer", latest: true },
+        { id: "gid://shopify/Order/8", name: "#1008", source: "customer" },
+      ],
+      latestMessage: "where is my latest order?",
+    });
+    expect(several).toContain("#1012 (on their account: they are signed in; the latest order on their account), #1008 (on their account: they are signed in) are orders");
+    expect(several).toMatch(/their latest when they ask for their latest, last or most recent order, or ask which when that is unclear/);
+    expect(signedIn).not.toMatch(/latest order on their account/);
+
     const noOrders = buildSystemPrompt({
       ...input,
       audience: "shopper",

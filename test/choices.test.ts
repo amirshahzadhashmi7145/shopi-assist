@@ -131,6 +131,7 @@ describe("answers as buttons", () => {
     expect(asksReturnReason("Could you tell me the reason you'd like to return order #1012?")).toBe(true);
     expect(asksReturnReason("Your return request has been sent with the reason you gave.")).toBe(false);
     expect(asksReturnReason("Which order would you like to return?")).toBe(false);
+    expect(asksReturnReason("What is the order number, and why would you like to return it?")).toBe(true);
   });
 });
 

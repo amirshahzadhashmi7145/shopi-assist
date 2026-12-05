@@ -121,7 +121,7 @@ About the shopper's latest message: it names order #${stated.replace(/[^A-Za-z0-
         : order.source === "customer"
           ? "on their account: they are signed in"
           : "proved earlier in this chat"
-    })`;
+    }${order.latest && orders.length > 1 ? "; the latest order on their account" : ""})`;
   const use =
     "with the order number alone, straight away, and do not ask for an email or phone number";
 
@@ -141,7 +141,7 @@ About the shopper's latest message: ${named.map(describe).join(" and ")} ${one ?
   const one = listed.length === 1;
   return `
 
-About the shopper's latest message: it names no order number. ${listed.map(describe).join(", ")} ${one ? "is an order" : "are orders"} already proved to be theirs. This is only for a message that is about an order of theirs: a greeting or a question about something else is answered as it is, and no order is looked up for it. If they mean their order, it is ${one ? "that one" : "one of those: the one the conversation was just about, or ask which when that is unclear"}; use your tools for it ${use}.`;
+About the shopper's latest message: it names no order number. ${listed.map(describe).join(", ")} ${one ? "is an order" : "are orders"} already proved to be theirs. This is only for a message that is about an order of theirs: a greeting or a question about something else is answered as it is, and no order is looked up for it. If they mean their order, it is ${one ? "that one" : `one of those: the one the conversation was just about${listed.some((order) => order.latest) && listed.length > 1 ? ", their latest when they ask for their latest, last or most recent order," : ""} or ask which when that is unclear`}; use your tools for it ${use}.`;
 }
 
 /**
