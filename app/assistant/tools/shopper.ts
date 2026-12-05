@@ -1646,7 +1646,7 @@ const getOrderStatus = defineTool({
             ...shipmentState(fulfillment),
             carrier: fulfillment.trackingInfo[0]?.company ?? undefined,
           })),
-          note: "Basic status only, and nothing else is known about this order: not what is in it, and not whether anything can be returned. Never name its items or say it can be returned from this. The tracking number and link are shared when the shopper also gives the email address or the phone number used on the order: offer that if they want to track the parcel.",
+          note: "Basic status only, and nothing else is known about this order: not what is in it, and not whether anything can be returned. Never name its items or say it can be returned from this. Its tracking number and link need the email address or the phone number used on the order, and so do returning it and changing it, which have tools of their own: when the shopper asks for any of those, ask for one of the two. This lookup never gives what is in the order or the address it is going to, with or without proof: when asked for those, say you cannot show them here, and that their order confirmation email lists both.",
         },
       };
     }
@@ -1716,7 +1716,7 @@ const getOrderStatus = defineTool({
 const requestReturn = defineTool({
   name: "request_return",
   description:
-    "Check or ask for a return of the shopper's own order. Call it as soon as you have the order number, with whatever the shopper has given: it answers from the order as it is right now. Without a reason it only checks, and sends nothing: it says whether an email address or phone number is still needed to prove the order is theirs (neither is needed for an order placed or already proved earlier in this chat, or one on the account of a shopper who is signed in), which items on the order can be returned, or exactly why nothing can. With a reason and the items it sends the store a return REQUEST, which the store approves or declines; it does not approve the return or issue a refund. One request can hold one item, several ('items') or everything returnable ('allItems'): send them together, never one call per item.",
+    "Check or ask for a return of the shopper's own order. Call it as soon as you have the order number, with whatever the shopper has given: it answers from the order as it is right now, and its answer says what to ask the shopper next: never ask why they are returning something, or which items, before you have called it. Without a reason it only checks, and sends nothing: it says whether an email address or phone number is still needed to prove the order is theirs (neither is needed for an order placed or already proved earlier in this chat, or one on the account of a shopper who is signed in), which items on the order can be returned, or exactly why nothing can. With a reason and the items it sends the store a return REQUEST, which the store approves or declines; it does not approve the return or issue a refund. One request can hold one item, several ('items') or everything returnable ('allItems'): send them together, never one call per item.",
   audiences: ["shopper"],
   schema: z.object({
     ...orderProofSchema,

@@ -198,7 +198,11 @@ export function asksWhichOrder(reply: string): boolean {
 /** True when the reply asks why the shopper wants to return something. */
 export function asksReturnReason(reply: string): boolean {
   return (
-    reply.includes("?") && /\breason\b/i.test(reply) && /\breturn/i.test(reply)
+    reply.includes("?") &&
+    /\breturn/i.test(reply) &&
+    // "Why would you like to return it?", not "I am not sure why the return is delayed."
+    (/\breason\b/i.test(reply) ||
+      /\bwhy (?:would you like|do you want|are you|did you want|you(?:['\u2019]d| would) like)\b/i.test(reply))
   );
 }
 
@@ -283,10 +287,10 @@ function sentencesOf(reply: string): string[] {
     .filter(Boolean);
 }
 
-const TYPED_THING = /\b(?:order (?:number|no\.?)|e-?mail address|phone number|(?:your|the|an) e-?mail)\b/i;
+const TYPED_THING = /\b(?:order (?:number|no\.?)|e-?mail address|phone number|(?:your|the|an|what|which) e-?mail)\b/i;
 /** "Please send me...", "Send me...", "I'll need...": asked for without a question mark. */
 const ASKS_FOR_IT =
-  /^(?:please |kindly )?(?:send|give|tell|share|provide|enter|type)\b|\bplease (?:send|give|tell|share|provide|enter|type)\b|\bi(?:'ll|\u2019ll| will)? need\b/i;
+  /(?:^|[,;:] )(?:please |kindly )?(?:send|give|tell|share|provide|enter|type)\b|\bplease (?:send|give|tell|share|provide|enter|type)\b|\b(?:i|we)(?:['\u2019]ll| will)? need\b/i;
 
 /**
  * True when the reply says nothing of its own about returning the orders it
@@ -300,21 +304,28 @@ const ASKS_FOR_IT =
  */
 export function onlyAsksAboutReturn(reply: string): boolean {
   const about = sentencesOf(reply).filter((sentence) => RETURN_TALK.test(sentence));
-  return about.every(
-    (sentence) =>
-      sentence.endsWith("?") || (!NAMES_AN_ORDER.test(sentence) && !RETURN_VERDICT.test(sentence)),
+  return about.every((sentence) =>
+    sentence.endsWith("?")
+      ? // A question can carry a verdict too: "Would you like to return
+        // order #1012, which is no longer eligible?".
+        !RULES_ON_RETURN.test(sentence)
+      : !NAMES_AN_ORDER.test(sentence) && !RETURN_VERDICT.test(sentence),
   );
 }
 
 const RETURN_TALK =
   /\breturn|\brefund|\beligib|\bqualif|\bsen[dt] (?:(?:it|them|this|that|something) )?back\b|\btoo (?:late|old)\b/i;
+/** A ruling in so many words, wherever it stands in a sentence. */
+const RULES_ON_RETURN =
+  /\b(?:returnable|(?:in)?eligib\w*|qualif\w*|too (?:late|old)|no longer|expired|cannot|can(?:['\u2019]t| not| only| still)|could ?n(?:o|['\u2019])t)\b/i;
 /** What a sentence about a return says when it rules on one without naming the order. */
 const RETURN_VERDICT =
   /\b(?:returnable|(?:in)?eligib\w*|qualif\w*|too (?:late|old)|no longer|expired|closed|already|both|neither|none|sent|submitted|requested)\b/i;
 
 /** True when the buttons are themselves answers to such a question: order numbers to pick from. */
 export function choicesNameOrders(options: readonly string[]): boolean {
-  return options.some((option) => /\d{3}/.test(option));
+  // A number of nine digits or more is a phone number, not an order's.
+  return options.some((option) => /\d{3}/.test(option) && option.replace(/\D/g, "").length < 9);
 }
 
 /** True when the shopper's message is about sending something back. */
@@ -369,12 +380,27 @@ export function ordersNamed(reply: string): string[] {
  */
 export function saysWhetherOrderReturns(reply: string): boolean {
   if (!NAMES_AN_ORDER.test(reply)) return false;
+  // What can be done later is no claim about the order as it stands: "Once
+  // it arrives, you can return it" is the cancel tool's own "once it
+  // arrives they can ask for a return" in other words, and held to the rule
+  // it cost a shopper cancelling a shipped order their answer, one time in
+  // three. Only where nothing is ruled out: "once delivered, it cannot be
+  // returned" is still a claim.
+  const said = sentencesOf(reply)
+    .filter((sentence) => !(SPEAKS_OF_LATER.test(sentence) && !RULES_OUT.test(sentence)))
+    .join(" ");
   return (
     // "can be returned", "cannot be returned", "you can return", "can't return anything"
-    /\b(?:can(?:not|'t| not)?|could(?: not|n't)?|(?:un)?able to)\s+(?:be\s+)?return(?:ed)?\b/i.test(reply) ||
+    /\b(?:can(?:not|['\u2019]t| not)?|could(?: not|n['\u2019]t)?|(?:un)?able to)\s+(?:be\s+)?return(?:ed)?\b/i.test(said) ||
     // "not eligible for a return", "no items eligible for return"
-    /\b(?:in)?eligible\b[^.?!\n]{0,30}\breturn|\breturn eligibility\b/i.test(reply) ||
+    /\b(?:in)?eligible\b[^.?!\n]{0,30}\breturn|\breturn eligibility\b/i.test(said) ||
     // "a return for it is already in progress", "a return is not possible"
-    /\breturn\b[^.?!\n]{0,40}\b(?:not possible|in progress)\b/i.test(reply)
+    /\breturn\b[^.?!\n]{0,40}\b(?:not possible|in progress)\b/i.test(said)
   );
 }
+
+/** "Once it arrives", "after it is delivered", "when you receive it". */
+const SPEAKS_OF_LATER =
+  /\b(?:once|when|after)\b[^.?!\n]{0,40}\b(?:arrives?|arrived|delivered|delivery|receive[sd]?|get it|have it)\b/i;
+const RULES_OUT =
+  /\b(?:cannot|can['\u2019]t|can not|could not|couldn['\u2019]t|unable|not|no longer|never|won['\u2019]t|ineligible)\b/i;

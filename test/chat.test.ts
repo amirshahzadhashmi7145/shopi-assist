@@ -512,7 +512,7 @@ describe("handleChatTurn", () => {
     const claimed = await ask([claim, claim]);
     expect(claimed.provider.requests).toHaveLength(2);
     expect(claimed.provider.requests[1].messages[0].content as string).toMatch(
-      /Correction: your draft reply spoke about returning order #1012.*call list_returnable_orders, which checks every order of the shopper's/s,
+      /Correction: your draft reply spoke about returning order #1012.*call list_returnable_orders, which checks the shopper's own recent orders/s,
     );
     expect(claimed.result.reply).toBe(RETURN_NOT_CHECKED_OWN);
     expect(claimed.result.reply).not.toMatch(/that order|email|phone/);
@@ -577,6 +577,75 @@ describe("handleChatTurn", () => {
     // Real things to pick from that happen to hold the words.
     const kinds = await ask("Which kind are you looking for?", ["Phone cases", "Email gift card"]);
     expect(kinds.actions).toEqual([{ type: "choices", options: ["Phone cases", "Email gift card"] }]);
+  });
+
+  it("does not ask why something is being returned where the return form asks", async () => {
+    await saveSettings(SHOP_A, { orderLookupEnabled: true, allowReturns: true }, db);
+    const admin = () => fakeGraphql({ shop: { name: "Alpine" } });
+    const asked = "Please send me your order number. What is the reason for the return?";
+
+    // The form is given only where its request can be signed.
+    const before = process.env.SHOPIFY_API_SECRET;
+    process.env.SHOPIFY_API_SECRET = "test-signing-secret";
+    try {
+      // A widget with the form: the model is told, and its second answer is the one sent.
+      const provider = scriptedProvider([text(asked), text("Please send me your order number.")]);
+      const form = await turn(
+        { message: "i want to return an order", admin: admin(), supports: ["choices", "return_form"], visitorId: "visitor-form-1" },
+        { provider },
+      );
+      expect(provider.requests).toHaveLength(2);
+      expect(provider.requests[1].messages[0].content as string).toMatch(
+        /Correction: your draft reply asked the shopper why they are returning something\. Do not ask that: they pick the reason in the return form/,
+      );
+      expect(form.reply).toBe("Please send me your order number.");
+      expect(form.actions ?? []).toEqual([]);
+
+      // Asked a second time, it is sent as it is, once, and without the reasons as buttons.
+      const twice = scriptedProvider([text(asked), text(asked)]);
+      const stubborn = await turn(
+        { message: "i want to return an order", admin: admin(), supports: ["choices", "return_form"], visitorId: "visitor-form-2" },
+        { provider: twice },
+      );
+      expect(twice.requests).toHaveLength(2);
+      expect(stubborn.reply).toBe(asked);
+      expect(stubborn.actions ?? []).toEqual([]);
+      // With the form already on its way the reply is left alone: answering
+      // again would lose the form.
+      const form_ = { type: "order_action" as const, kind: "return" as const, order: "#1012", token: "t", title: "Return items", lines: [], confirmLabel: "Request return" };
+      const shows = defineTool({
+        name: "request_return",
+        description: "stands in for the return tool",
+        audiences: ["shopper"],
+        schema: z.object({}),
+        async run() {
+          return { output: { status: "form_shown" }, actions: [form_] };
+        },
+      });
+      const shown = scriptedProvider([
+        { content: null, toolCalls: [{ id: "c1", name: "request_return", arguments: "{}" }] },
+        text("Please fill in the return form below. What is the reason for the return?"),
+      ]);
+      const kept = await turn(
+        { message: "i want to return order 1012", admin: admin(), supports: ["choices", "return_form"], visitorId: "visitor-form-4" },
+        { provider: shown, tools: [shows] },
+      );
+      expect(shown.requests).toHaveLength(2);
+      expect(kept.actions).toEqual([form_]);
+    } finally {
+      if (before === undefined) delete process.env.SHOPIFY_API_SECRET;
+      else process.env.SHOPIFY_API_SECRET = before;
+    }
+
+    // A widget without the form is asked in the chat, with the store's reasons to pick from.
+    const old = scriptedProvider([text("Why would you like to return it?")]);
+    const words = await turn(
+      { message: "i want to return order 1012", admin: admin(), supports: ["choices"], visitorId: "visitor-form-3" },
+      { provider: old },
+    );
+    expect(old.requests).toHaveLength(1);
+    expect(words.actions?.[0]).toMatchObject({ type: "choices", other: true });
+    expect((words.actions![0] as { options: string[] }).options).toContain("Changed my mind");
   });
 
   it("makes no buttons of its own for a question that has to be answered by typing", async () => {
@@ -1115,6 +1184,14 @@ describe("handleChatTurn", () => {
     expect(later.calls.some((call) => call.variables?.query === "customer_id:7001")).toBe(true);
     expect(next.system).toContain("#2009 (on their account: they are signed in)");
     expect(next.system).not.toContain("#2001");
+
+    // Shopify gives them newest first, and the first is marked as their latest.
+    const two = fakeGraphql({
+      shop: { name: "Shop A" },
+      orders: { nodes: [{ id: "gid://shopify/Order/2012", name: "#2012" }, { id: "gid://shopify/Order/2008", name: "#2008" }] },
+    });
+    const both = await prompt({ customerId: "7001", admin: two, message: "where is my latest order?", visitorId: "visitor-0003" });
+    expect(both.system).toContain("#2012 (on their account: they are signed in; the latest order on their account), #2008 (on their account: they are signed in)");
 
     // A guest gets no such list.
     const guest = await prompt({ visitorId: "visitor-0002", admin: adminFor("#2002") });

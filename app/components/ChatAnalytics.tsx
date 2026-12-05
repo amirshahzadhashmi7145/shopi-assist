@@ -158,6 +158,12 @@ function Ring({
   );
 }
 
+/** "about $0.012", and "under $0.001" for less: never "about under". */
+function costEach(micros: number): string {
+  const fine = formatUsdFine(micros);
+  return fine.startsWith("under") ? fine : `about ${fine}`;
+}
+
 /** How the storefront chat has been used lately, from the chats on record. */
 export function ChatAnalyticsSection({
   analytics,
@@ -212,7 +218,7 @@ export function ChatAnalyticsSection({
                 value={formatUsd(cost.soFarMicros)}
                 note={
                   cost.replies > 0
-                    ? `${cost.replies} ${cost.replies === 1 ? "reply" : "replies"}, about ${formatUsdFine(cost.soFarMicros / cost.replies)} each`
+                    ? `${cost.replies} ${cost.replies === 1 ? "reply" : "replies"}, ${costEach(cost.soFarMicros / cost.replies)} each`
                     : "No replies yet this month"
                 }
               />

@@ -135,8 +135,14 @@ export async function ordersOfCustomer(
         }`,
       { query: `customer_id:${customerId}` },
     );
+    // Newest first, as asked for: the first is their latest order.
     return data.orders.nodes.map(
-      (order): KnownOrder => ({ id: order.id, name: order.name, source: "customer" }),
+      (order, index): KnownOrder => ({
+        id: order.id,
+        name: order.name,
+        source: "customer",
+        ...(index === 0 ? { latest: true } : {}),
+      }),
     );
   } catch {
     return [];

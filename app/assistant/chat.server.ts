@@ -387,7 +387,10 @@ export async function handleChatTurn(
     // The admin client is the signed shop's own, so only its orders can come back.
     const theirs = await ordersOfCustomer(input.customerId!, input.admin);
     for (const order of theirs) {
-      if (!orders.some((known) => known.id === order.id)) orders.push(order);
+      const known = orders.find((entry) => entry.id === order.id);
+      // Proved in this chat as well: still their latest, if it is.
+      if (known) known.latest = order.latest;
+      else orders.push(order);
     }
   }
   const secret = grantSecret();
@@ -493,16 +496,21 @@ export async function handleChatTurn(
   // it. A turn never fails for want of it.
   const document = await getKnowledgeFile(input.shop, deps.db).catch(() => null);
 
+  // Only a widget that can draw the return form is given it: an older one
+  // still tells the assistant what to return, in words.
+  const returnForm =
+    Boolean(context.grantOrderAction) && Boolean(context.clientSupports?.includes(RETURN_FORM));
+  // A return this shopper makes in that form, where the reason is asked for.
+  const returnInForm =
+    input.audience === "shopper" && returnForm && tools.some((tool) => tool.name === "request_return");
+
   const systemPrompt = buildSystemPrompt({
     audience: input.audience,
     shopName,
     assistantName: settings.assistantName,
     abilities: {
       returns: tools.some((tool) => tool.name === "request_return"),
-      // Only a widget that can draw the return form is given it: an older
-      // one still tells the assistant what to return, in words.
-      returnForm:
-        Boolean(context.grantOrderAction) && Boolean(context.clientSupports?.includes(RETURN_FORM)),
+      returnForm,
       cancelOrder: tools.some((tool) => tool.name === "cancel_order"),
       changeAddress: tools.some((tool) => tool.name === "change_delivery_address"),
       addressByReorder: settings.addressChangeMode === "reorder",
@@ -574,6 +582,23 @@ export async function handleChatTurn(
       );
       addUsage(turn.usage, first);
     }
+    // A widget that draws the return form asks for the reason there, when
+    // the shopper sends the request. A model that asks for it in the chat
+    // has them say it twice, and has asked before it had an order number at
+    // all: it is told so and answers again. Once: a second such draft is
+    // sent as it is, without the reasons as buttons.
+    // Not when the form is already on its way: answering again would drop it.
+    if (
+      returnInForm &&
+      asksReturnReason(turn.reply) &&
+      !turn.actions.some((action) => action.type === "order_action")
+    ) {
+      const first = turn.usage;
+      turn = await run(
+        "\n\nCorrection: your draft reply asked the shopper why they are returning something. Do not ask that: they pick the reason in the return form your return tool shows. Ask only for what the return tool needs and you do not have (the order number, when none was given), or call the tool now when you have it.",
+      );
+      addUsage(turn.usage, first);
+    }
     // Whether an order can be returned is known only from asking Shopify
     // about that order, in this turn. A model has said "you can return order
     // #1010" from what the chat said earlier, after a request for the last
@@ -615,7 +640,7 @@ export async function handleChatTurn(
         turn = await run(
           `\n\nCorrection: your draft reply spoke about returning order ${which}, but you did not ask your return tool about ${missed.length === 1 ? "that order" : "those orders"} in this reply. What can be returned is never known from an order's status, from another order, from earlier in this chat or from memory. ${
             all
-              ? "Do it now: call list_returnable_orders, which checks every order of the shopper's as it stands right now, and answer only from what it says."
+              ? "Do it now: call list_returnable_orders, which checks the shopper's own recent orders as they stand right now, and answer only from what it says."
               : "Do it now: call the return tool with that order number, and with the email address or phone number the shopper gave earlier in this chat if they gave one. Then answer only from what the tool says about that order. If it says no order matches, the order may have been placed with other contact details: ask for the email address or phone number used on it."
           }`,
         );
@@ -753,7 +778,9 @@ export async function handleChatTurn(
       ? null
       : asksOrder && orderChoices.length > 1
         ? orderChoices
-        : asksReturnReason(turn.reply) && canReturn
+        : // Only for a widget without the return form, which asks for the reason
+          // itself, and not beside a question for an order number.
+          asksReturnReason(turn.reply) && canReturn && !returnInForm && !typed
           ? [...RETURN_REASON_LABELS]
           : // "I need the email address used on the order. Would you like
             // to provide it?" is answered by typing it, not by Yes.

@@ -717,7 +717,7 @@ function KnowledgeSection({ settings, facts, errors, shop, draft, knowledgeFile 
                 name="businessDescription"
                 label="Your description"
                 details="A few sentences: what you sell and who it is for."
-                rows={4}
+                rows={3}
                 maxLength={1500}
                 defaultValue={settings.businessDescription}
                 {...errorProp(errors.businessDescription)}
@@ -737,7 +737,7 @@ function KnowledgeSection({ settings, facts, errors, shop, draft, knowledgeFile 
                 name="faq"
                 label="Other questions customers often ask"
                 details="One per line, question then answer. Leave empty to remove them."
-                rows={5}
+                rows={3}
                 maxLength={3000}
                 defaultValue={settings.faq}
                 {...errorProp(errors.faq)}
