@@ -266,9 +266,51 @@ export function asksForProof(reply: string): boolean {
  * question and leaves the shopper pressing a button to be asked again.
  */
 export function asksForTypedAnswer(reply: string): boolean {
-  if (!/\b(order (?:number|no\.?)|e-?mail(?: address)?|phone number)\b/i.test(reply)) return false;
-  return reply.includes("?") || /\b(send|give|tell|share|provide|enter|type)\b/i.test(reply);
+  // Sentence by sentence: the one that names the thing has to be the one
+  // that asks for it. Read across the whole reply, "We'll send a
+  // confirmation email once it ships. Which size would you like?" lost the
+  // sizes it offered, and so did "Your order number is #1015. Cancel it?".
+  return sentencesOf(reply).some(
+    (sentence) => TYPED_THING.test(sentence) && (sentence.endsWith("?") || ASKS_FOR_IT.test(sentence)),
+  );
 }
+
+/** The sentences and lines of a reply, each trimmed. */
+function sentencesOf(reply: string): string[] {
+  return reply
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+}
+
+const TYPED_THING = /\b(?:order (?:number|no\.?)|e-?mail address|phone number|(?:your|the|an) e-?mail)\b/i;
+/** "Please send me...", "Send me...", "I'll need...": asked for without a question mark. */
+const ASKS_FOR_IT =
+  /^(?:please |kindly )?(?:send|give|tell|share|provide|enter|type)\b|\bplease (?:send|give|tell|share|provide|enter|type)\b|\bi(?:'ll|\u2019ll| will)? need\b/i;
+
+/**
+ * True when the reply says nothing of its own about returning the orders it
+ * names: "Which of #1012, #1008 or #1007 would you like to return?", with or
+ * without "Sure, I can help with a return." before it. Such a reply claims
+ * nothing that needs checking. A sentence that states something about a
+ * return and names an order, or gives a verdict without naming one, does:
+ * "Order #1012 is too old to return.", "I've sent your return request for
+ * order #1012.", "Both are returnable. Which one?" are things only Shopify
+ * can say.
+ */
+export function onlyAsksAboutReturn(reply: string): boolean {
+  const about = sentencesOf(reply).filter((sentence) => RETURN_TALK.test(sentence));
+  return about.every(
+    (sentence) =>
+      sentence.endsWith("?") || (!NAMES_AN_ORDER.test(sentence) && !RETURN_VERDICT.test(sentence)),
+  );
+}
+
+const RETURN_TALK =
+  /\breturn|\brefund|\beligib|\bqualif|\bsen[dt] (?:(?:it|them|this|that|something) )?back\b|\btoo (?:late|old)\b/i;
+/** What a sentence about a return says when it rules on one without naming the order. */
+const RETURN_VERDICT =
+  /\b(?:returnable|(?:in)?eligib\w*|qualif\w*|too (?:late|old)|no longer|expired|closed|already|both|neither|none|sent|submitted|requested)\b/i;
 
 /** True when the buttons are themselves answers to such a question: order numbers to pick from. */
 export function choicesNameOrders(options: readonly string[]): boolean {
@@ -291,7 +333,10 @@ export function speaksOfReturningAnOrder(reply: string): boolean {
   return /\breturn/i.test(reply) && NAMES_AN_ORDER.test(reply);
 }
 
-const NAMES_AN_ORDER = /(?:#|\border\s*(?:number|no\.?)?\s*#?\s*)\d{3,}/i;
+// One run of spaces at each place, never two side by side: with three in a
+// row, a message of "order" and two thousand spaces took over a second to
+// be found to name none (the time grows with the cube of the spaces).
+const NAMES_AN_ORDER = /(?:#|\border\s*(?:(?:number|no\.?)\s*)?(?:#\s*)?)\d{3,}/i;
 
 /**
  * The order numbers a reply names, without the "#", lower case: "#1015",
@@ -299,7 +344,7 @@ const NAMES_AN_ORDER = /(?:#|\border\s*(?:number|no\.?)?\s*#?\s*)\d{3,}/i;
  */
 export function ordersNamed(reply: string): string[] {
   const found = new Set<string>();
-  const pattern = /(?:#|\border\s*(?:number|no\.?)?\s*#?\s*)([A-Za-z0-9][A-Za-z0-9\-_]{2,19})/gi;
+  const pattern = /(?:#|\border\s*(?:(?:number|no\.?)\s*)?(?:#\s*)?)([A-Za-z0-9][A-Za-z0-9\-_]{2,19})/gi;
   for (const match of reply.matchAll(pattern)) {
     const name = match[1].replace(/[-_]+$/, "");
     if (/\d{3}/.test(name)) found.add(name.toLowerCase());

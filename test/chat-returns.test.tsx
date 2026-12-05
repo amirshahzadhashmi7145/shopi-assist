@@ -7,11 +7,13 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { ChatReturnRow } from "../app/assistant/chat-returns";
 import {
   approveChatReturn,
+  countWaitingReturns,
   declineChatReturn,
   listChatReturns,
   rememberChatReturn,
 } from "../app/assistant/chat-returns.server";
 import { appendExchange, createConversation, deleteShopData } from "../app/assistant/store.server";
+import { CountDot, countText } from "../app/components/CountDot";
 import { ReturnsBoard, type ReturnsBoardProps } from "../app/components/ReturnsBoard";
 import { createTestDb } from "./helpers/db";
 import { fakeGraphql } from "./helpers/fakes";
@@ -219,6 +221,33 @@ describe("the return requests sent from the chat", () => {
     expect(untouched.calls).toEqual([]);
   });
 
+  it("are counted while they wait for an answer, as Shopify has them now", async () => {
+    await rememberChatReturn(db, { shop: SHOP_A, ...made(1, 1005) }, at("10:00"));
+    await rememberChatReturn(db, { shop: SHOP_A, ...made(2, 1006) }, at("11:00"));
+    await rememberChatReturn(db, { shop: SHOP_A, ...made(3, 1007) }, at("12:00"));
+    await rememberChatReturn(db, { shop: SHOP_B, ...made(4, 2001) }, at("12:30"));
+
+    const admin = fakeGraphql({
+      nodes: [
+        { id: "gid://shopify/Return/3", status: "REQUESTED" },
+        { id: "gid://shopify/Return/2", status: "OPEN" },
+        { id: "gid://shopify/Return/1", status: "REQUESTED" },
+      ],
+    });
+    expect(await countWaitingReturns(db, SHOP_A, admin)).toBe(2);
+    // Only this shop's returns are asked about.
+    expect(admin.calls[0].variables).toEqual({
+      ids: ["gid://shopify/Return/3", "gid://shopify/Return/2", "gid://shopify/Return/1"],
+    });
+
+    // A shop with none is not asked about, and has none waiting.
+    const idle = fakeGraphql({ nodes: [] });
+    expect(await countWaitingReturns(db, "new-shop.myshopify.com", idle)).toBe(0);
+    expect(idle.calls).toEqual([]);
+    // Shopify not answering is "not known", never "none".
+    expect(await countWaitingReturns(db, SHOP_A, fakeGraphql(new Error("timeout")))).toBeNull();
+  });
+
   it("say so when Shopify does not take the answer", async () => {
     await rememberChatReturn(db, { shop: SHOP_A, ...made(1) }, at("10:00"));
     const row = (await db.chatReturn.findFirst({ where: { shop: SHOP_A } }))!;
@@ -238,6 +267,34 @@ describe("the return requests sent from the chat", () => {
     await deleteShopData(db, SHOP_A);
     expect(await db.chatReturn.count({ where: { shop: SHOP_A } })).toBe(0);
     expect(await db.chatReturn.count({ where: { shop: SHOP_B } })).toBe(1);
+  });
+});
+
+describe("the red counter", () => {
+  const draw = (count: number | null | undefined) => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() => root.render(<CountDot count={count} label="return requests waiting" />));
+    const dot = host.querySelector(".shopi-count");
+    const result = dot ? { text: dot.textContent, label: dot.getAttribute("aria-label") } : null;
+    act(() => root.unmount());
+    host.remove();
+    return result;
+  };
+
+  it("shows the number, and nothing at all while there is nothing to count", () => {
+    expect(draw(2)).toEqual({ text: "2", label: "2 return requests waiting" });
+    expect(draw(0)).toBeNull();
+    expect(draw(null)).toBeNull();
+    expect(draw(undefined)).toBeNull();
+  });
+
+  it("stays a circle past ninety-nine", () => {
+    expect(countText(99)).toBe("99");
+    expect(countText(100)).toBe("99+");
+    // The circle's own text is the number and nothing else: no styles inside it.
+    expect(draw(140)).toEqual({ text: "99+", label: "140 return requests waiting" });
   });
 });
 
@@ -309,10 +366,15 @@ describe("the Returns page", () => {
       ],
     });
     const sections = [...page.host.querySelectorAll("s-section")];
-    expect(sections.map((section) => section.getAttribute("heading"))).toEqual([
+    expect(sections.map((section) => section.getAttribute("heading") ?? section.getAttribute("accessibilityLabel") ?? section.getAttribute("accessibilitylabel"))).toEqual([
       "Waiting for your answer (2)",
       "Answered (2)",
     ]);
+    // How many are waiting stands beside the heading as a red counter.
+    const dot = sections[0].querySelector(".shopi-count")!;
+    expect(dot.textContent).toBe("2");
+    expect(dot.getAttribute("aria-label")).toBe("2 return requests waiting for your answer");
+    expect(sections[1].querySelector(".shopi-count")).toBeNull();
     expect([...sections[0].querySelectorAll("[data-return]")].map((card) => card.getAttribute("data-return"))).toEqual(["a", "d"]);
 
     const waiting = page.card("a");

@@ -13,6 +13,7 @@ import {
   statesUnknownTracking,
   asksForTypedAnswer,
   choicesNameOrders,
+  onlyAsksAboutReturn,
 } from "../app/assistant/choices";
 
 describe("answers as buttons", () => {
@@ -273,6 +274,43 @@ describe("the orders a reply names", () => {
     expect(ordersNamed("It costs $785.95 and was delivered on November 26, 2026. Call +12025550143.")).toEqual([]);
     expect(ordersNamed("Please give me your order number.")).toEqual([]);
   });
+
+  it("are looked for in no more time than the message is long", () => {
+    // Three runs of spaces side by side once made this take over a second.
+    const long = `can I return my order${" ".repeat(20000)}x`;
+    const started = performance.now();
+    expect(ordersNamed(long)).toEqual([]);
+    expect(speaksOfReturningAnOrder(long)).toBe(false);
+    expect(saysWhetherOrderReturns(long)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+});
+
+describe("a reply that only asks about a return", () => {
+  it("claims nothing about the orders it names", () => {
+    for (const reply of [
+      "Which order would you like to return: #1012 or #1008?",
+      "Which of #1012, #1008 or #1007 do you mean? Would you like to return all of it?",
+      "Sure, I can help with a return. Which order is it: #1012 or #1008?",
+      "Your recent orders are #1012 and #1008. Which one would you like to send back?",
+    ]) {
+      expect(onlyAsksAboutReturn(reply), reply).toBe(true);
+    }
+  });
+
+  it("is not one that states something about a return, however it is worded", () => {
+    for (const reply of [
+      "Order #1012 can no longer be returned.",
+      "Orders #1012 and #1008 are both returnable. Which one?",
+      "You have #1012 and #1008. Both are returnable. Which one would you like to return?",
+      "I've sent your return request for order #1012.",
+      "Order #1012 is too old to return. Would you like to return #1008 instead?",
+      "The return window for order #1012 ended last week.",
+      "Your return has been requested. Anything else for #1012?",
+    ]) {
+      expect(onlyAsksAboutReturn(reply), reply).toBe(false);
+    }
+  });
 });
 
 describe("buttons under a question that has to be answered by typing", () => {
@@ -283,6 +321,8 @@ describe("buttons under a question that has to be answered by typing", () => {
       "Please send me the order number so I can check.",
       "Could you give me the email address used on the order?",
       "Which phone number did you use at checkout?",
+      "I need the email address used on the order. Would you like to provide it?",
+      "Order #1015 was found. To show tracking, I'll need your email.",
     ]) {
       expect(asksForTypedAnswer(reply), reply).toBe(true);
     }
@@ -292,6 +332,10 @@ describe("buttons under a question that has to be answered by typing", () => {
       "Shall I add it to your cart?",
       // Said, not asked for.
       "Your order number is on the confirmation we emailed.",
+      // The thing is named in one sentence and something else is asked in another.
+      "We'll send a confirmation email once it ships. Which size would you like?",
+      "Your order number is #1015. Would you like to cancel it?",
+      "You can reach the store by email or phone. Which do you prefer?",
     ]) {
       expect(asksForTypedAnswer(reply), reply).toBe(false);
     }
