@@ -18,6 +18,7 @@ import {
   type DeclineReason,
   type ReturnState,
 } from "../assistant/chat-returns";
+import { CountDot } from "./CountDot";
 import { CardColumn, Cards } from "./PageColumns";
 
 export interface ReturnsBoardProps {
@@ -222,8 +223,13 @@ export function ReturnsBoard({ shop, rows, live, busyId, error, onApprove, onDec
       ) : (
         <Cards>
           <CardColumn>
-            <s-section heading={`Waiting for your answer (${waiting.length})`}>
+            <s-section accessibilityLabel={`Waiting for your answer (${waiting.length})`} data-waiting={waiting.length}>
               <s-stack direction="block" gap="base">
+                {/* Its own heading line, so the count can stand beside it in red. */}
+                <s-stack direction="inline" alignItems="center">
+                  <s-heading>Waiting for your answer</s-heading>
+                  <CountDot count={waiting.length} label="return requests waiting for your answer" />
+                </s-stack>
                 {waiting.length ? (
                   waiting.map(card)
                 ) : (

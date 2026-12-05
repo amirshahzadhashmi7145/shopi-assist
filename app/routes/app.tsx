@@ -1,5 +1,6 @@
 import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { Outlet, useLoaderData, useRouteError } from "react-router";
+import { useEffect } from "react";
+import { Outlet, useFetcher, useLoaderData, useLocation, useRouteError } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 
@@ -12,8 +13,31 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   return { apiKey: process.env.SHOPIFY_API_KEY || "", polarisUrl: POLARIS_URL };
 };
 
+/** What every page of the app is handed by the frame around it. */
+export interface AppFrameContext {
+  /** Return requests from the chat waiting for an answer; null while not known. */
+  waitingReturns: number | null;
+}
+
+/** How often the count of waiting return requests is asked for again. */
+const COUNT_EVERY_MS = 60_000;
+
 export default function App() {
   const { apiKey, polarisUrl } = useLoaderData<typeof loader>();
+  const { pathname } = useLocation();
+  // Asked apart from the pages, so no page waits for it: when the app opens,
+  // on each move to another page (an answer may just have been given), and
+  // once a minute while the app is in view.
+  const counter = useFetcher<{ waiting: number | null }>({ key: "returns-waiting" });
+  const loadCount = counter.load;
+  useEffect(() => {
+    loadCount("/app/returns-waiting");
+    const again = setInterval(() => {
+      if (document.visibilityState === "visible") loadCount("/app/returns-waiting");
+    }, COUNT_EVERY_MS);
+    return () => clearInterval(again);
+  }, [loadCount, pathname]);
+  const waitingReturns = counter.data?.waiting ?? null;
 
   return (
     <AppProvider apiKey={apiKey} polarisUrl={polarisUrl}>
@@ -21,11 +45,12 @@ export default function App() {
         <s-link href="/app">Home</s-link>
         <s-link href="/app/assistant">Store assistant</s-link>
         <s-link href="/app/conversations">Conversations</s-link>
-        <s-link href="/app/returns">Returns</s-link>
+        {/* Shopify's menu takes words only: the count goes into the label. */}
+        <s-link href="/app/returns">{waitingReturns ? `Returns (${waitingReturns})` : "Returns"}</s-link>
         <s-link href="/app/settings">Settings</s-link>
         <s-link href="/app/setup">Setup tour</s-link>
       </s-app-nav>
-      <Outlet />
+      <Outlet context={{ waitingReturns } satisfies AppFrameContext} />
     </AppProvider>
   );
 }
