@@ -259,6 +259,26 @@ describe("a reply that says whether an order can be returned", () => {
       expect(saysWhetherOrderReturns(reply), reply).toBe(false);
     }
     expect(saysWhetherOrderReturns("You cannot return anything from order #1015 right now, as there are no items eligible for return.")).toBe(true);
+    // Written with a typographic apostrophe, as models write it.
+    expect(saysWhetherOrderReturns("Order #1015 can\u2019t be returned.")).toBe(true);
+  });
+
+  it("does not take what can be done later for a claim about the order as it stands", () => {
+    for (const reply of [
+      "Order #1082 has shipped, so it can no longer be cancelled. Once it arrives, you can return it and I can help with that.",
+      "Order #1082 can no longer be cancelled. When you receive it, you can return it.",
+      "Order #1082 is already on its way. After it is delivered you can return it.",
+    ]) {
+      expect(saysWhetherOrderReturns(reply), reply).toBe(false);
+    }
+    // Ruling a return out, now or later, is still a claim.
+    for (const reply of [
+      "Order #1082 has shipped. Once it arrives, it cannot be returned.",
+      "Order #1082 was delivered, and you can return it.",
+      "Order #1082 can be returned. Once it arrives, I can help.",
+    ]) {
+      expect(saysWhetherOrderReturns(reply), reply).toBe(true);
+    }
   });
 });
 

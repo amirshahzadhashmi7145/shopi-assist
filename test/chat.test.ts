@@ -512,7 +512,7 @@ describe("handleChatTurn", () => {
     const claimed = await ask([claim, claim]);
     expect(claimed.provider.requests).toHaveLength(2);
     expect(claimed.provider.requests[1].messages[0].content as string).toMatch(
-      /Correction: your draft reply spoke about returning order #1012.*call list_returnable_orders, which checks every order of the shopper's/s,
+      /Correction: your draft reply spoke about returning order #1012.*call list_returnable_orders, which checks the shopper's own recent orders/s,
     );
     expect(claimed.result.reply).toBe(RETURN_NOT_CHECKED_OWN);
     expect(claimed.result.reply).not.toMatch(/that order|email|phone/);

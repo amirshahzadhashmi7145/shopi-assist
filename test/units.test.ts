@@ -757,6 +757,22 @@ describe("system prompts", () => {
     // A paid order's cancellation is spoken of only where orders can be cancelled.
     const addressOnly = buildSystemPrompt({ ...input, audience: "shopper", abilities: { ...base, changeAddress: true } });
     expect(addressOnly).not.toMatch(/cancellation request/);
+    // And only what is on is said to happen on a card: the rest is said to be off.
+    expect(addressOnly).toMatch(/Here a shopper can change its delivery address, and it happens only when they press the button/);
+    expect(addressOnly).toMatch(/You cannot cancel an order or change its items: for that, tell the shopper to contact the store/);
+    expect(addressOnly).not.toMatch(/Cancelling an order or changing it/);
+    const noItems = buildSystemPrompt({
+      ...input,
+      audience: "shopper",
+      abilities: { ...base, cancelOrder: true, changeAddress: true },
+    });
+    expect(noItems).toMatch(/Here a shopper can cancel an order or change its delivery address, and it happens only when they press/);
+    expect(noItems).toMatch(/call it a request\. You cannot change its items: for that, tell the shopper to contact the store/);
+
+    // Order status off does not take the other order tools with it.
+    const statusOff = buildSystemPrompt({ ...input, audience: "shopper", abilities: base });
+    expect(statusOff).toMatch(/You cannot give an order's status or tracking.*Your other order tools still work/);
+    expect(statusOff).not.toMatch(/You cannot look up orders/);
   });
 
   it("tells the assistant when the shopper is signed in", () => {

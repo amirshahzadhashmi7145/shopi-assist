@@ -369,12 +369,27 @@ export function ordersNamed(reply: string): string[] {
  */
 export function saysWhetherOrderReturns(reply: string): boolean {
   if (!NAMES_AN_ORDER.test(reply)) return false;
+  // What can be done later is no claim about the order as it stands: "Once
+  // it arrives, you can return it" is the cancel tool's own "once it
+  // arrives they can ask for a return" in other words, and held to the rule
+  // it cost a shopper cancelling a shipped order their answer, one time in
+  // three. Only where nothing is ruled out: "once delivered, it cannot be
+  // returned" is still a claim.
+  const said = sentencesOf(reply)
+    .filter((sentence) => !(SPEAKS_OF_LATER.test(sentence) && !RULES_OUT.test(sentence)))
+    .join(" ");
   return (
     // "can be returned", "cannot be returned", "you can return", "can't return anything"
-    /\b(?:can(?:not|'t| not)?|could(?: not|n't)?|(?:un)?able to)\s+(?:be\s+)?return(?:ed)?\b/i.test(reply) ||
+    /\b(?:can(?:not|['\u2019]t| not)?|could(?: not|n['\u2019]t)?|(?:un)?able to)\s+(?:be\s+)?return(?:ed)?\b/i.test(said) ||
     // "not eligible for a return", "no items eligible for return"
-    /\b(?:in)?eligible\b[^.?!\n]{0,30}\breturn|\breturn eligibility\b/i.test(reply) ||
+    /\b(?:in)?eligible\b[^.?!\n]{0,30}\breturn|\breturn eligibility\b/i.test(said) ||
     // "a return for it is already in progress", "a return is not possible"
-    /\breturn\b[^.?!\n]{0,40}\b(?:not possible|in progress)\b/i.test(reply)
+    /\breturn\b[^.?!\n]{0,40}\b(?:not possible|in progress)\b/i.test(said)
   );
 }
+
+/** "Once it arrives", "after it is delivered", "when you receive it". */
+const SPEAKS_OF_LATER =
+  /\b(?:once|when|after)\b[^.?!\n]{0,40}\b(?:arrives?|arrived|delivered|delivery|receive[sd]?|get it|have it)\b/i;
+const RULES_OUT =
+  /\b(?:cannot|can['\u2019]t|can not|could not|couldn['\u2019]t|unable|not|no longer|never|won['\u2019]t|ineligible)\b/i;

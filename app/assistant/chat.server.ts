@@ -635,7 +635,7 @@ export async function handleChatTurn(
         turn = await run(
           `\n\nCorrection: your draft reply spoke about returning order ${which}, but you did not ask your return tool about ${missed.length === 1 ? "that order" : "those orders"} in this reply. What can be returned is never known from an order's status, from another order, from earlier in this chat or from memory. ${
             all
-              ? "Do it now: call list_returnable_orders, which checks every order of the shopper's as it stands right now, and answer only from what it says."
+              ? "Do it now: call list_returnable_orders, which checks the shopper's own recent orders as they stand right now, and answer only from what it says."
               : "Do it now: call the return tool with that order number, and with the email address or phone number the shopper gave earlier in this chat if they gave one. Then answer only from what the tool says about that order. If it says no order matches, the order may have been placed with other contact details: ask for the email address or phone number used on it."
           }`,
         );

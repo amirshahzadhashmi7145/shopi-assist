@@ -229,12 +229,27 @@ function shopperPrompt(input: PromptInput): string {
           : "";
   const hasKnownOrders = Boolean(input.signedIn && input.knownOrders?.length);
   const canChange = abilities.cancelOrder || abilities.changeAddress || abilities.changeItems;
+  // Said by what this store has on: told that "cancelling an order or
+  // changing it" happens on a card, an assistant with no cancel tool has
+  // nothing to show for it.
+  const changes: Array<[boolean | undefined, string]> = [
+    [abilities.cancelOrder, "cancel an order"],
+    [abilities.changeAddress, "change its delivery address"],
+    [abilities.changeItems, "change its items"],
+  ];
+  const listed = (on: boolean) => {
+    const parts = changes.filter(([able]) => Boolean(able) === on).map(([, words]) => words);
+    return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} or ${parts.at(-1)}` : (parts[0] ?? "");
+  };
+  const allChanges = changes.every(([able]) => able);
 
   // What can be done about an order that exists, by what this store has switched on.
   const orderLines = [
     input.orderLookupEnabled
       ? "- An order number alone gives an order's basics: its date, payment and delivery status. When you need an order number and have none, ask for it plainly. Tracking details and anything that changes an order need proof that the order is the shopper's, which your tools check, never you: use the tool with whatever the shopper has given, and ask for an email address or phone number only when its answer says one is needed. Orders placed or proved earlier in this chat need none."
-      : "- You cannot look up orders. Point the shopper to their order confirmation email or to the store's contact page.",
+      : canChange || abilities.returns
+        ? "- You cannot give an order's status or tracking: for those, point the shopper to their order confirmation email or to the store's contact page. Your other order tools still work."
+        : "- You cannot look up orders. Point the shopper to their order confirmation email or to the store's contact page.",
     input.orderLookupEnabled
       ? "- Give a tracking number or link only as your tool returned it for that order in this reply. When it returned none, say none has been added yet."
       : "",
@@ -244,9 +259,13 @@ function shopperPrompt(input: PromptInput): string {
         : "- This shopper is signed in to their account, which has no recent orders."
       : "",
     canChange
-      ? `- Cancelling an order or changing it happens only when the shopper presses the button on the card or form your tool shows: tell them to press it, and never say it is done. Never take an address in the chat.${
+      ? `- ${
+          allChanges
+            ? "Cancelling an order or changing it happens only when the shopper presses"
+            : `Here a shopper can ${listed(true)}, and it happens only when they press`
+        } the button on the card or form your tool shows: tell them to press it, and never say it is done. Never take an address in the chat.${
           abilities.cancelOrder ? " For an order that has been paid for, the button sends the store a cancellation request: call it a request." : ""
-        }`
+        }${allChanges ? "" : ` You cannot ${listed(false)}: for that, tell the shopper to contact the store.`}`
       : "- You cannot cancel an order or change its address or items. Tell the shopper to contact the store.",
     abilities.returns
       ? `- A return is a request the store reviews, never an approval. ${
