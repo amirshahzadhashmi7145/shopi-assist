@@ -587,7 +587,12 @@ export async function handleChatTurn(
     // has them say it twice, and has asked before it had an order number at
     // all: it is told so and answers again. Once: a second such draft is
     // sent as it is, without the reasons as buttons.
-    if (returnInForm && asksReturnReason(turn.reply)) {
+    // Not when the form is already on its way: answering again would drop it.
+    if (
+      returnInForm &&
+      asksReturnReason(turn.reply) &&
+      !turn.actions.some((action) => action.type === "order_action")
+    ) {
       const first = turn.usage;
       turn = await run(
         "\n\nCorrection: your draft reply asked the shopper why they are returning something. Do not ask that: they pick the reason in the return form your return tool shows. Ask only for what the return tool needs and you do not have (the order number, when none was given), or call the tool now when you have it.",

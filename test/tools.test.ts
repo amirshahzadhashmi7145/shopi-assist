@@ -835,8 +835,8 @@ describe("get_order_status", () => {
     expect(other.content).not.toMatch(/1Z999|ups\.example|buyer@/i);
     expect(other.json.note).toMatch(/Basic status only/);
     // Asked for more, the assistant asks for proof instead of sending them to the store.
-    expect(other.json.note).toMatch(/when they ask for any of those, ask for one of the two/);
-    expect(other.json.note).toMatch(/not shown in this chat at all, with or without proof/);
+    expect(other.json.note).toMatch(/when the shopper asks for any of those, ask for one of the two/);
+    expect(other.json.note).toMatch(/This lookup never gives what is in the order or the address it is going to, with or without proof/);
 
     // A known name whose id no longer matches what Shopify returns is refused.
     const renamed = await run(
@@ -949,7 +949,7 @@ describe("get_order_status", () => {
     });
     // Nothing that leads to where the parcel is going, and nothing personal.
     expect(result.content).not.toMatch(/1Z999|ups\.example|buyer@/i);
-    expect(result.json.note).toMatch(/its tracking number and link, and what on it can be returned or changed, are shared when the shopper also gives the email address or the phone number/i);
+    expect(result.json.note).toMatch(/its tracking number and link need the email address or the phone number used on the order/i);
     // A number proves nothing, so the order is not treated as the shopper's from now on.
     expect(context.remembered).toEqual([]);
 

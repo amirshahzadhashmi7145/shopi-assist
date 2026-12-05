@@ -610,6 +610,28 @@ describe("handleChatTurn", () => {
       expect(twice.requests).toHaveLength(2);
       expect(stubborn.reply).toBe(asked);
       expect(stubborn.actions ?? []).toEqual([]);
+      // With the form already on its way the reply is left alone: answering
+      // again would lose the form.
+      const form_ = { type: "order_action" as const, kind: "return" as const, order: "#1012", token: "t", title: "Return items", lines: [], confirmLabel: "Request return" };
+      const shows = defineTool({
+        name: "request_return",
+        description: "stands in for the return tool",
+        audiences: ["shopper"],
+        schema: z.object({}),
+        async run() {
+          return { output: { status: "form_shown" }, actions: [form_] };
+        },
+      });
+      const shown = scriptedProvider([
+        { content: null, toolCalls: [{ id: "c1", name: "request_return", arguments: "{}" }] },
+        text("Please fill in the return form below. What is the reason for the return?"),
+      ]);
+      const kept = await turn(
+        { message: "i want to return order 1012", admin: admin(), supports: ["choices", "return_form"], visitorId: "visitor-form-4" },
+        { provider: shown, tools: [shows] },
+      );
+      expect(shown.requests).toHaveLength(2);
+      expect(kept.actions).toEqual([form_]);
     } finally {
       if (before === undefined) delete process.env.SHOPIFY_API_SECRET;
       else process.env.SHOPIFY_API_SECRET = before;

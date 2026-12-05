@@ -137,7 +137,11 @@ About the shopper's latest message: ${named.map(describe).join(" and ")} ${one ?
   }
   if (/@|\d{3,}/.test(text)) return "";
 
-  const listed = orders.slice(0, 5);
+  // Five at most, and their latest order always among them: orders proved
+  // earlier in a long chat come first and could push it off the list.
+  const latest = orders.find((order) => order.latest);
+  const first = orders.slice(0, 5);
+  const listed = latest && !first.includes(latest) ? [latest, ...first.slice(0, 4)] : first;
   const one = listed.length === 1;
   return `
 

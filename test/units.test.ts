@@ -803,6 +803,20 @@ describe("system prompts", () => {
     expect(several).toContain("#1012 (on their account: they are signed in; the latest order on their account), #1008 (on their account: they are signed in) are orders");
     expect(several).toMatch(/their latest when they ask for their latest, last or most recent order, or ask which when that is unclear/);
     expect(signedIn).not.toMatch(/latest order on their account/);
+    // Their latest stays on the list however many orders the chat proved before it.
+    const long = buildSystemPrompt({
+      ...input,
+      audience: "shopper",
+      orderLookupEnabled: true,
+      signedIn: true,
+      knownOrders: [
+        ...[1001, 1002, 1003, 1004, 1005].map((n) => ({ id: `gid://shopify/Order/${n}`, name: `#${n}`, source: "verified" as const })),
+        { id: "gid://shopify/Order/12", name: "#1012", source: "customer" as const, latest: true },
+      ],
+      latestMessage: "where is my latest order?",
+    });
+    expect(long).toContain("#1012 (on their account: they are signed in; the latest order on their account), #1001");
+    expect(long).not.toContain("#1005");
 
     const noOrders = buildSystemPrompt({
       ...input,

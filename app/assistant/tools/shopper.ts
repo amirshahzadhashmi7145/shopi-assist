@@ -1646,7 +1646,7 @@ const getOrderStatus = defineTool({
             ...shipmentState(fulfillment),
             carrier: fulfillment.trackingInfo[0]?.company ?? undefined,
           })),
-          note: "Basic status only, and nothing else is known about this order: not what is in it, and not whether anything can be returned. Never name its items or say it can be returned from this. Its tracking number and link, and what on it can be returned or changed, are shared when the shopper also gives the email address or the phone number used on the order: when they ask for any of those, ask for one of the two. What is in the order and the address it is going to are not shown in this chat at all, with or without proof: when asked, say so, and that their order confirmation email lists both.",
+          note: "Basic status only, and nothing else is known about this order: not what is in it, and not whether anything can be returned. Never name its items or say it can be returned from this. Its tracking number and link need the email address or the phone number used on the order, and so do returning it and changing it, which have tools of their own: when the shopper asks for any of those, ask for one of the two. This lookup never gives what is in the order or the address it is going to, with or without proof: when asked for those, say you cannot show them here, and that their order confirmation email lists both.",
         },
       };
     }

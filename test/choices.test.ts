@@ -132,6 +132,8 @@ describe("answers as buttons", () => {
     expect(asksReturnReason("Your return request has been sent with the reason you gave.")).toBe(false);
     expect(asksReturnReason("Which order would you like to return?")).toBe(false);
     expect(asksReturnReason("What is the order number, and why would you like to return it?")).toBe(true);
+    // Not every "why" beside "return" asks for the shopper's reason.
+    expect(asksReturnReason("I am not sure why the return is delayed. Would you like the store's contact details?")).toBe(false);
   });
 });
 
@@ -328,6 +330,9 @@ describe("a reply that only asks about a return", () => {
       "Order #1012 is too old to return. Would you like to return #1008 instead?",
       "The return window for order #1012 ended last week.",
       "Your return has been requested. Anything else for #1012?",
+      // A verdict inside a question is still a verdict.
+      "Would you like to return order #1012, which is no longer eligible?",
+      "Order #1008 is fine, but can't #1012 only be returned in store?",
     ]) {
       expect(onlyAsksAboutReturn(reply), reply).toBe(false);
     }
@@ -344,6 +349,9 @@ describe("buttons under a question that has to be answered by typing", () => {
       "Which phone number did you use at checkout?",
       "I need the email address used on the order. Would you like to provide it?",
       "Order #1015 was found. To show tracking, I'll need your email.",
+      "What email did you use at checkout?",
+      "To check that, send me your order number.",
+      "We'll need the phone number on the order.",
     ]) {
       expect(asksForTypedAnswer(reply), reply).toBe(true);
     }
@@ -366,5 +374,7 @@ describe("buttons under a question that has to be answered by typing", () => {
     expect(choicesNameOrders(["#1012", "#1008"])).toBe(true);
     expect(choicesNameOrders(["Order 1012", "Another order"])).toBe(true);
     expect(choicesNameOrders(["I have the order number", "I need help finding it"])).toBe(false);
+    // A phone number is not an order to pick.
+    expect(choicesNameOrders(["+1 202 555 0143", "0300 1234567"])).toBe(false);
   });
 });

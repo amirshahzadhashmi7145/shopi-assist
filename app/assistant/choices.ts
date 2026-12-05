@@ -198,7 +198,11 @@ export function asksWhichOrder(reply: string): boolean {
 /** True when the reply asks why the shopper wants to return something. */
 export function asksReturnReason(reply: string): boolean {
   return (
-    reply.includes("?") && /\breason\b|\bwhy\b/i.test(reply) && /\breturn/i.test(reply)
+    reply.includes("?") &&
+    /\breturn/i.test(reply) &&
+    // "Why would you like to return it?", not "I am not sure why the return is delayed."
+    (/\breason\b/i.test(reply) ||
+      /\bwhy (?:would you like|do you want|are you|did you want|you(?:['\u2019]d| would) like)\b/i.test(reply))
   );
 }
 
@@ -283,10 +287,10 @@ function sentencesOf(reply: string): string[] {
     .filter(Boolean);
 }
 
-const TYPED_THING = /\b(?:order (?:number|no\.?)|e-?mail address|phone number|(?:your|the|an) e-?mail)\b/i;
+const TYPED_THING = /\b(?:order (?:number|no\.?)|e-?mail address|phone number|(?:your|the|an|what|which) e-?mail)\b/i;
 /** "Please send me...", "Send me...", "I'll need...": asked for without a question mark. */
 const ASKS_FOR_IT =
-  /^(?:please |kindly )?(?:send|give|tell|share|provide|enter|type)\b|\bplease (?:send|give|tell|share|provide|enter|type)\b|\bi(?:'ll|\u2019ll| will)? need\b/i;
+  /(?:^|[,;:] )(?:please |kindly )?(?:send|give|tell|share|provide|enter|type)\b|\bplease (?:send|give|tell|share|provide|enter|type)\b|\b(?:i|we)(?:['\u2019]ll| will)? need\b/i;
 
 /**
  * True when the reply says nothing of its own about returning the orders it
@@ -300,21 +304,28 @@ const ASKS_FOR_IT =
  */
 export function onlyAsksAboutReturn(reply: string): boolean {
   const about = sentencesOf(reply).filter((sentence) => RETURN_TALK.test(sentence));
-  return about.every(
-    (sentence) =>
-      sentence.endsWith("?") || (!NAMES_AN_ORDER.test(sentence) && !RETURN_VERDICT.test(sentence)),
+  return about.every((sentence) =>
+    sentence.endsWith("?")
+      ? // A question can carry a verdict too: "Would you like to return
+        // order #1012, which is no longer eligible?".
+        !RULES_ON_RETURN.test(sentence)
+      : !NAMES_AN_ORDER.test(sentence) && !RETURN_VERDICT.test(sentence),
   );
 }
 
 const RETURN_TALK =
   /\breturn|\brefund|\beligib|\bqualif|\bsen[dt] (?:(?:it|them|this|that|something) )?back\b|\btoo (?:late|old)\b/i;
+/** A ruling in so many words, wherever it stands in a sentence. */
+const RULES_ON_RETURN =
+  /\b(?:returnable|(?:in)?eligib\w*|qualif\w*|too (?:late|old)|no longer|expired|cannot|can(?:['\u2019]t| not| only| still)|could ?n(?:o|['\u2019])t)\b/i;
 /** What a sentence about a return says when it rules on one without naming the order. */
 const RETURN_VERDICT =
   /\b(?:returnable|(?:in)?eligib\w*|qualif\w*|too (?:late|old)|no longer|expired|closed|already|both|neither|none|sent|submitted|requested)\b/i;
 
 /** True when the buttons are themselves answers to such a question: order numbers to pick from. */
 export function choicesNameOrders(options: readonly string[]): boolean {
-  return options.some((option) => /\d{3}/.test(option));
+  // A number of nine digits or more is a phone number, not an order's.
+  return options.some((option) => /\d{3}/.test(option) && option.replace(/\D/g, "").length < 9);
 }
 
 /** True when the shopper's message is about sending something back. */
