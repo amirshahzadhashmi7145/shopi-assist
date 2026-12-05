@@ -14,6 +14,15 @@
  */
 export const WAITING_RETURNS_PATH = "/app/returns-waiting";
 
+/**
+ * The Returns item in Shopify's sidebar. Shopify draws that menu from each
+ * item's words and nothing else, so the red of the counter is a character in
+ * the words: a red circle, then the number.
+ */
+export function returnsMenuLabel(waiting: number | null): string {
+  return waiting ? `Returns \u{1F534} ${waiting > 99 ? "99+" : waiting}` : "Returns";
+}
+
 type Ask = (input: string, init?: RequestInit) => Promise<Response>;
 
 /** The count, null when the app could not ask Shopify, undefined when the app could not be asked. */
