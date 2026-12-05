@@ -51,6 +51,7 @@ import {
   asksForTypedAnswer,
   choicesNameOrders,
   asksForProof,
+  onlyAsksAboutReturn,
   ordersNamed,
   saysWhetherOrderReturns,
   speaksOfReturningAnOrder,
@@ -591,12 +592,16 @@ export async function handleChatTurn(
         if (!claims && !speaks) return [];
         const asked = context.turn.returnsAskedFor ?? [];
         const named = ordersNamed(turn.reply).filter((name) => !asked.includes(name));
-        // Naming the shopper's own orders is not a claim about them: "which
-        // of #1012, #1008 or #1007 do you mean?" says nothing that needs
-        // checking, and held to the rule it was withheld from a signed-in
-        // customer who had named no order. Saying that one of them can or
-        // cannot be returned still needs the check.
-        return claims ? named : named.filter((name) => !own.includes(name));
+        // Asking which of the shopper's own orders they mean is not a claim
+        // about them: "which of #1012, #1008 or #1007 would you like to
+        // return?" says nothing that needs checking, and held to the rule it
+        // was withheld from a signed-in customer who had named no order.
+        // Only a reply whose every word on a return is a question is let
+        // off: anything it states about one ("can no longer be returned",
+        // "are both returnable", "I've sent your return request") still
+        // needs the check, however it is worded.
+        const onlyAsks = !claims && onlyAsksAboutReturn(turn.reply);
+        return onlyAsks ? named.filter((name) => !own.includes(name)) : named;
       };
       const missed = unasked();
       if (missed.length) {
@@ -615,11 +620,15 @@ export async function handleChatTurn(
           }`,
         );
         addUsage(turn.usage, first);
-        if (unasked().length) {
+        const still = unasked();
+        if (still.length) {
           console.warn(`[shopi-assist] reply withheld shop=${input.shop} reason=unchecked_return`);
-          // Said to fit who is asking: someone whose orders are known is not
-          // asked for proof, and someone who named no order is not told about "that order".
-          const sentence = own.length
+          // Said to fit what was asked: about an order already known to be
+          // theirs nobody is asked for proof, and someone who named no order
+          // is not told about "that order". A signed-in customer asking
+          // about an order that is not on their account is still asked for
+          // what proves it.
+          const sentence = still.every((name) => own.includes(name))
             ? RETURN_NOT_CHECKED_OWN
             : ordersNamed(message).length === 0 && !/\d{3,}/.test(message)
               ? RETURN_NOT_CHECKED_NO_ORDER
@@ -693,7 +702,8 @@ export async function handleChatTurn(
   // Buttons under a question that has to be answered by typing (an order
   // number, an email address) are taken off, unless they are order numbers
   // to pick from: they answer some other question than the one asked.
-  if (asksForTypedAnswer(turn.reply)) {
+  const typed = asksForTypedAnswer(turn.reply);
+  if (typed) {
     turn = {
       ...turn,
       actions: turn.actions.filter(
@@ -714,7 +724,12 @@ export async function handleChatTurn(
     Boolean(context.clientSupports?.includes("choices")) &&
     turn.cards.length === 0 &&
     !turn.actions.some((action) => action.type === "choices");
-  const lifted = mayOffer ? liftChoices(turn.reply) : null;
+  const offered = mayOffer ? liftChoices(turn.reply) : null;
+  // A list under a question that has to be answered by typing is the same
+  // buttons by another road ("What is your order number?" over "I have it"
+  // and "I need help finding it"), unless it is order numbers to pick from.
+  // Such a list is no set of answers, so it stays in the reply as written.
+  const lifted = offered && (!typed || choicesNameOrders(offered.choices)) ? offered : null;
   // Questions with answers the server already knows, in the order they are
   // asked: which of the shopper's own orders (their numbers), why something
   // is being returned (the store's reason categories), and a plain yes or
@@ -740,7 +755,9 @@ export async function handleChatTurn(
         ? orderChoices
         : asksReturnReason(turn.reply) && canReturn
           ? [...RETURN_REASON_LABELS]
-          : !lifted && asksYesOrNo(turn.reply)
+          : // "I need the email address used on the order. Would you like
+            // to provide it?" is answered by typing it, not by Yes.
+            !lifted && !typed && asksYesOrNo(turn.reply)
             ? ["Yes", "No"]
             : null;
 

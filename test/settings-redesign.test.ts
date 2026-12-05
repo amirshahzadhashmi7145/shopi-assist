@@ -1055,7 +1055,8 @@ describe("what the assistant is told from Settings", () => {
       expect(system).toContain(line);
     }
     // Notes come after the rules they cannot override.
-    expect(system.indexOf("Rules:")).toBeLessThan(system.indexOf("Notes from the store owner"));
+    expect(system.indexOf("Limits:")).toBeGreaterThan(-1);
+    expect(system.indexOf("Limits:")).toBeLessThan(system.indexOf("Notes from the store owner"));
     // Fresh facts: nothing was asked of Shopify for this turn.
     expect(storefront.calls).toHaveLength(0);
   });

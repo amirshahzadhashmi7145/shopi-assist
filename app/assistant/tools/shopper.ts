@@ -1239,9 +1239,10 @@ const offerChoices = defineTool({
     // number ("I have the order number", "I need help finding it") answer
     // nothing: the shopper has to type the thing itself. Said back to the
     // model, which then asks for it outright. Order numbers to pick from are
-    // real answers and are shown.
+    // real answers and are shown. Only the thing itself counts: "Phone
+    // cases", "By email" and "Email gift card" are answers to pick from.
     if (
-      unique.some((option) => /\b(order number|e-?mail|phone)\b/i.test(option)) &&
+      unique.some((option) => /\b(order number|e-?mail address|phone number)\b/i.test(option)) &&
       !unique.some((option) => /\d{3}/.test(option))
     ) {
       return {

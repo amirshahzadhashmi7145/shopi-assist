@@ -103,7 +103,7 @@ function rememberedOrdersNote(orders: KnownOrder[] | undefined, message: string 
   // theirs: that order is what the message is about. Without this the model
   // answers about the orders it knows instead. A bare number is left alone:
   // it may be a phone number given as proof.
-  const stated = /(?:\border\s*(?:number|no\.?)?\s*#?\s*|#)([A-Za-z0-9][A-Za-z0-9\-_.]{2,19})\b/i.exec(text)?.[1];
+  const stated = /(?:\border\s*(?:(?:number|no\.?)\s*)?(?:#\s*)?|#)([A-Za-z0-9][A-Za-z0-9\-_.]{2,19})\b/i.exec(text)?.[1];
   if (
     stated &&
     /\d{3}/.test(stated) &&
@@ -154,7 +154,7 @@ About the shopper's latest message: it names no order number. ${listed.map(descr
 function itemsChangeNote(message: string | undefined, canChangeItems: boolean | undefined): string {
   if (!canChangeItems) return "";
   const text = message ?? "";
-  const stated = /(?:\border\s*(?:number|no\.?)?\s*#?\s*|#)([A-Za-z0-9][A-Za-z0-9\-_.]{2,19})\b/i.exec(text)?.[1];
+  const stated = /(?:\border\s*(?:(?:number|no\.?)\s*)?(?:#\s*)?|#)([A-Za-z0-9][A-Za-z0-9\-_.]{2,19})\b/i.exec(text)?.[1];
   if (!stated || !/\d{3}/.test(stated) || /^\d{9,}$/.test(stated)) return "";
   const asksForItems =
     /\b(add|remove|take (?:out|off)|swap|replace|instead of|one more|another|more of|fewer|less of|make it \d+|\d+ of\b|change (?:the |my )?(?:items?|quantit(?:y|ies)|sizes?|colou?rs?))\b/i;
