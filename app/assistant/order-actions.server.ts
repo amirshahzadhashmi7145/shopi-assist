@@ -47,6 +47,7 @@ import {
   returnItemKey,
   sendReturnRequest,
   type ReturnableItem,
+  ORDER_TAGS_ADD_MUTATION,
 } from "./returns.server";
 import { getSettings, type AssistantSettings } from "./settings.server";
 import { appendExchange } from "./store.server";
@@ -104,14 +105,6 @@ export const ORDER_UPDATE_MUTATION = `#graphql
   mutation ShopiAssistOrderUpdate($input: OrderInput!) {
     orderUpdate(input: $input) {
       order { id }
-      userErrors { field message }
-    }
-  }
-`;
-
-export const ORDER_TAGS_ADD_MUTATION = `#graphql
-  mutation ShopiAssistOrderTagsAdd($id: ID!, $tags: [String!]!) {
-    tagsAdd(id: $id, tags: $tags) {
       userErrors { field message }
     }
   }
