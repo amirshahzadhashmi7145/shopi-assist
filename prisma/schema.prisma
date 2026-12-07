@@ -154,9 +154,29 @@ model Conversation {
   updatedAt  DateTime  @updatedAt
   messages   Message[]
   orders     ConversationOrder[]
+  title      ConversationTitle?
 
   @@index([shop, audience, updatedAt])
   @@index([shop, customerId])
+}
+
+// A few words on what a customer chat was about, written by the model from
+// the chat itself, so the merchant's list of chats does not repeat the same
+// first message. An extra: where there is none the list shows the first
+// message, and nothing depends on one. Written only by the server, for a chat
+// of the same shop; deleted with its chat. Kept apart from the chat's own
+// row, so that writing one does not count as activity in the chat.
+model ConversationTitle {
+  conversationId String       @id
+  shop           String
+  title          String
+  // How many messages the chat held when this was written: a chat that has
+  // grown since is given a new one.
+  messageCount   Int
+  writtenAt      DateTime     @default(now())
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([shop])
 }
 
 model Message {

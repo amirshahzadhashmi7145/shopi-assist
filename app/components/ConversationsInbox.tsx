@@ -353,6 +353,8 @@ function Row({
     event.preventDefault();
     onOpen(row.id);
   };
+  const title = row.title.trim();
+  const heading = title || row.firstMessage.trim();
   return (
     <a
       className="shopi-chat-row"
@@ -361,11 +363,13 @@ function Row({
       data-conversation={row.id}
       {...(current ? { "aria-current": "true" as const } : {})}
     >
-      <span className="shopi-chat-row-text">
-        {row.firstMessage.trim() ? <Highlighted text={row.firstMessage.trim()} pattern={pattern} /> : "(no message)"}
+      {/* What the chat was about, in a few words; the customer's first message where it has no title. */}
+      <span className="shopi-chat-row-text" {...(title ? { "data-title": "" } : {})}>
+        {heading ? <Highlighted text={heading} pattern={pattern} /> : "(no message)"}
       </span>
-      {/* Where the words were said, when that is not the first message itself. */}
-      {row.match && !(row.match.from === "user" && row.firstMessage.includes(row.match.text.replace(/…/g, ""))) && (
+      {/* Where the words were said, when that is not the line above itself. */}
+      {row.match &&
+        !(!title && row.match.from === "user" && row.firstMessage.includes(row.match.text.replace(/…/g, ""))) && (
         <span className="shopi-chat-row-match" data-match>
           {row.match.from === "user" ? "Customer: " : "Assistant: "}
           <Highlighted text={row.match.text} pattern={pattern} />

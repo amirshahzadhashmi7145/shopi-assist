@@ -88,3 +88,5 @@ Every place in Shopi Assist where two things can disagree, and which one wins. E
 | A price that changes vs. what earlier days cost | Each day keeps the cost worked out at the price in force that day. |
 | The usage record cannot be written vs. answering the shopper | The shopper gets the answer. The failure is logged. |
 | Shopify cannot be reached for the store's facts vs. answering | The turn uses what is stored and never fails because of it. |
+| A chat's title vs. the customer's first message, at the head of a row in the Conversations list | The title where there is one. The first message where there is none: a short chat, the model out of reach, or an answer not fit to show. (`Row` in `ConversationsInbox.tsx`, `conversation-titles.ts`) |
+| Writing a title vs. answering shoppers, when the day's tokens are nearly used up | Shoppers. No title is written once the day's ceiling is reached, and a title that cannot be written never fails or delays anything. (`titleOne` in `conversation-titles.server.ts`) |

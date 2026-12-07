@@ -21,6 +21,7 @@ import {
   type ConversationFilters,
 } from "../assistant/conversation-filters";
 import { findConversations, readConversation } from "../assistant/conversation-list.server";
+import { TITLES_PER_REQUEST } from "../assistant/conversation-titles";
 import { getSettings } from "../assistant/settings.server";
 import { ratingCounts } from "../assistant/store.server";
 import {
@@ -28,6 +29,7 @@ import {
   ConversationsInbox,
   type FilterName,
 } from "../components/ConversationsInbox";
+import { askTitles } from "../components/conversation-titles";
 import { PAGE_WIDTH, PageColumns } from "../components/PageColumns";
 import db from "../db.server";
 import { authenticate } from "../shopify.server";
@@ -98,6 +100,39 @@ export default function Conversations() {
     return () => window.removeEventListener("keydown", onKey);
   }, [openId, query, setParams]);
 
+  // Titles that are due are asked for once the list is drawn, a few at a time,
+  // and put in as they come. Each chat is asked about once for as long as the
+  // page is open; one that could not be had keeps its first message.
+  const [titles, setTitles] = useState<Record<string, string>>({});
+  const asked = useRef(new Set<string>());
+  const due = data.rows
+    .filter((row) => row.titleDue)
+    .map((row) => row.id)
+    .join(",");
+  useEffect(() => {
+    let left = false;
+    void (async () => {
+      // A list that changes meanwhile starts its own round: this one stops
+      // after the few it is on, and the next asks for what is still not asked.
+      while (!left) {
+        const ids = due
+          .split(",")
+          .filter((id) => id && !asked.current.has(id))
+          .slice(0, TITLES_PER_REQUEST);
+        if (ids.length === 0) return;
+        for (const id of ids) asked.current.add(id);
+        const found = await askTitles(ids);
+        // The app could not be asked: the rest are left as they are.
+        if (!found) return;
+        if (Object.keys(found).length) setTitles((known) => ({ ...known, ...found }));
+      }
+    })();
+    return () => {
+      left = true;
+    };
+  }, [due]);
+  const rows = data.rows.map((row) => (titles[row.id] ? { ...row, title: titles[row.id] } : row));
+
   const clear = () => {
     clearTimeout(pause.current);
     setResetKey((key) => key + 1);
@@ -130,6 +165,7 @@ export default function Conversations() {
         ) : (
           <ConversationsInbox
             {...data}
+            rows={rows}
             busy={navigation.state === "loading"}
             resetKey={resetKey}
             hrefFor={(id) => `/app/conversations${filterQuery(filters, id)}`}
