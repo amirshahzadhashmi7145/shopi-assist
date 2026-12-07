@@ -30,7 +30,7 @@ vi.mock("../app/assistant/chat-returns.server", () => ({
   },
 }));
 
-const { action } = await import("../app/routes/app.returns");
+const { action, returnHref, shouldRevalidate } = await import("../app/routes/app.returns");
 
 const post = (fields: Record<string, string>) => {
   const form = new FormData();
@@ -89,5 +89,33 @@ describe("the Returns page's action", () => {
       ok: false,
       error: "Shopify couldn't be reached. Nothing was changed. Try again.",
     });
+  });
+});
+
+describe("picking a request on the Returns page", () => {
+  const moving = (from: string, to: string, formMethod?: string) =>
+    shouldRevalidate({
+      currentUrl: new URL(`https://app.example${from}`),
+      nextUrl: new URL(`https://app.example${to}`),
+      formMethod,
+      defaultShouldRevalidate: true,
+    } as Parameters<typeof shouldRevalidate>[0]);
+
+  it("does not ask Shopify again: everything shown was read already", () => {
+    expect(moving("/app/returns", "/app/returns?id=a")).toBe(false);
+    expect(moving("/app/returns?id=a", "/app/returns?id=b")).toBe(false);
+    expect(moving("/app/returns?id=a&host=x", "/app/returns?id=b&host=x")).toBe(false);
+  });
+
+  it("still reads afresh after an answer, and on any other move", () => {
+    expect(moving("/app/returns?id=a", "/app/returns?id=a", "POST")).toBe(true);
+    expect(moving("/app/returns?id=a", "/app/returns?id=a")).toBe(true);
+    expect(moving("/app/conversations", "/app/returns?id=a")).toBe(true);
+    expect(moving("/app/returns?id=a", "/app/returns?id=a&host=y")).toBe(true);
+  });
+
+  it("keeps whatever else the address holds", () => {
+    expect(returnHref("", "a")).toBe("?id=a");
+    expect(returnHref("host=x&id=old", "b c")).toBe("?host=x&id=b+c");
   });
 });

@@ -3,6 +3,8 @@
  * them on the app's Returns page: what a row holds, and the words for it.
  */
 
+import type { Money } from "./types";
+
 /** Where a return request stands, in Shopify's own terms. */
 export type ReturnState = "REQUESTED" | "OPEN" | "DECLINED" | "CLOSED" | "CANCELED";
 
@@ -30,6 +32,107 @@ export const isDeclineReason = (value: unknown): value is DeclineReason =>
 /** The longest message to the customer that goes with a decline. */
 export const DECLINE_NOTE_MAX = 500;
 
+/** One thing being returned, as the order has it. */
+export interface ReturnItem {
+  title: string;
+  /** The version's name; empty for a product with one version. */
+  variant: string;
+  sku: string;
+  quantity: number;
+  /** A small picture of it from Shopify, when the product has one. */
+  image: { url: string; alt: string } | null;
+  /** What one cost after its discounts, and what the returned quantity comes to. */
+  unitPrice: Money | null;
+  total: Money | null;
+}
+
+/** The order a return is for, as far as the page shows it. */
+export interface ReturnOrder {
+  /** When it was placed, as an ISO date. */
+  placedAt: string;
+  /** Shopify's own words for how it is paid and how far it has been sent ("PAID", "FULFILLED"). */
+  payment: string;
+  fulfillment: string;
+  total: Money | null;
+  /** When it reached the customer, where a carrier said so. */
+  deliveredAt: string | null;
+}
+
+/**
+ * Who the order is going to, read from the order when the page is opened and
+ * kept nowhere. Null when Shopify does not let the app read it.
+ */
+export interface ReturnCustomer {
+  name: string;
+  email: string;
+  phone: string;
+  /** The delivery address, a line at a time, without the name. */
+  address: string[];
+}
+
+/** Shopify's words for a payment and for a delivery, as its own order page puts them. */
+const PAYMENT_LABELS: Record<string, string> = {
+  AUTHORIZED: "Authorized",
+  EXPIRED: "Expired",
+  PAID: "Paid",
+  PARTIALLY_PAID: "Partially paid",
+  PARTIALLY_REFUNDED: "Partially refunded",
+  PENDING: "Payment pending",
+  REFUNDED: "Refunded",
+  VOIDED: "Voided",
+};
+const FULFILLMENT_LABELS: Record<string, string> = {
+  FULFILLED: "Fulfilled",
+  IN_PROGRESS: "In progress",
+  ON_HOLD: "On hold",
+  OPEN: "Unfulfilled",
+  PARTIALLY_FULFILLED: "Partially fulfilled",
+  PENDING_FULFILLMENT: "Unfulfilled",
+  REQUEST_DECLINED: "Unfulfilled",
+  RESTOCKED: "Restocked",
+  SCHEDULED: "Scheduled",
+  UNFULFILLED: "Unfulfilled",
+};
+
+/** A state Shopify adds later is still said, in plain words: "SOME_STATE" as "Some state". */
+const plain = (code: string) => {
+  const words = code.toLowerCase().replace(/_/g, " ").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : "";
+};
+export const paymentLabel = (code: string) => PAYMENT_LABELS[code] ?? plain(code);
+export const fulfillmentLabel = (code: string) => FULFILLMENT_LABELS[code] ?? plain(code);
+
+/** A sum of money as the merchant reads it; empty when the currency is not one. */
+export function formatMoney(money: Money | null | undefined, locale?: string): string {
+  if (!money) return "";
+  const amount = Number(money.amount);
+  if (!Number.isFinite(amount)) return "";
+  try {
+    return new Intl.NumberFormat(locale, { style: "currency", currency: money.currencyCode }).format(amount);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * What several sums come to together, in hundredths so that no cent is lost
+ * to arithmetic. Null when one is missing or they are in different
+ * currencies: a total that leaves something out is not shown.
+ */
+export function sumMoney(sums: ReadonlyArray<Money | null>): Money | null {
+  if (!sums.length) return null;
+  let cents = 0;
+  let currencyCode = "";
+  for (const sum of sums) {
+    const amount = Number(sum?.amount);
+    if (!sum || !Number.isFinite(amount)) return null;
+    if (currencyCode && sum.currencyCode !== currencyCode) return null;
+    currencyCode = sum.currencyCode;
+    cents += Math.round(amount * 100);
+  }
+  return { amount: (cents / 100).toFixed(2), currencyCode };
+}
+
 export interface ChatReturnRow {
   /** The app's own id for the row: what the page posts back. Never Shopify's. */
   id: string;
@@ -43,9 +146,20 @@ export interface ChatReturnRow {
   requestedAt: string;
   /** null: Shopify could not be asked, or no longer has this return. */
   state: ReturnState | null;
-  items: Array<{ title: string; quantity: number }>;
-  /** Why, as the shopper put it in the chat's form. */
+  items: ReturnItem[];
+  /** What the things being returned come to together, when every price is known. */
+  value: Money | null;
+  /** Why, as the shopper put it in the chat's form: their own words, else Shopify's category. */
   reason: string;
+  /** Shopify's category for the reason, and the shopper's own words where they wrote some. */
+  reasonKind: string;
+  reasonWords: string;
+  /** When the request was approved, or the return was closed, as ISO dates. */
+  approvedAt: string | null;
+  closedAt: string | null;
+  /** null: Shopify could not be asked, or no longer has this return. */
+  order: ReturnOrder | null;
+  customer: ReturnCustomer | null;
   /** The reason and message given when it was declined. */
   declined: { reason: string; note: string } | null;
   /**

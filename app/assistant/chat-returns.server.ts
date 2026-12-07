@@ -6,8 +6,9 @@
  * Shopify has no list of a shop's returns, and in its orders list a request
  * is hard to spot. So the app notes each request it sends (which return, on
  * which order; nothing else), and the Returns page reads the rest from
- * Shopify when it is opened: the state, the items, the reason. Nothing
- * about a return's state is stored here.
+ * Shopify when it is opened: the state, the items and what they cost, the
+ * reason, the order it is for and who that order is going to. Nothing of
+ * that is stored here, and none of it is logged.
  *
  * Every query filters by the shop, which the caller takes from the
  * authenticated admin session. Approving and declining act only on a return
@@ -19,32 +20,74 @@ import {
   DECLINE_NOTE_MAX,
   DECLINE_REASON_LABELS,
   isDeclineReason,
+  sumMoney,
   type ChatReturnRow,
   type DeclineReason,
+  type ReturnCustomer,
+  type ReturnItem,
   type ReturnState,
 } from "./chat-returns";
-import type { GraphqlFn } from "./types";
+import type { GraphqlFn, Money } from "./types";
 
 /** How many of the latest requests the page shows. */
 export const CHAT_RETURNS_SHOWN = 50;
 
-/** Admin API. The returns the app noted, as they stand now. */
+/** Admin API. The returns the app noted, as they stand now, each with the order it is for. */
 export const CHAT_RETURNS_QUERY = `#graphql
   query ShopiAssistChatReturns($ids: [ID!]!) {
     nodes(ids: $ids) {
       ... on Return {
         id
         status
+        requestApprovedAt
+        closedAt
         decline { reason note }
+        order {
+          createdAt
+          displayFinancialStatus
+          displayFulfillmentStatus
+          currentTotalPriceSet { shopMoney { amount currencyCode } }
+          fulfillments(first: 5) { deliveredAt }
+        }
         returnLineItems(first: 20) {
           nodes {
             quantity
             customerNote
             returnReasonDefinition { name }
             ... on ReturnLineItem {
-              fulfillmentLineItem { lineItem { title variantTitle } }
+              withCodeDiscountedTotalPriceSet { shopMoney { amount currencyCode } }
+              fulfillmentLineItem {
+                lineItem {
+                  title
+                  variantTitle
+                  sku
+                  image { url(transform: { maxWidth: 96, maxHeight: 96 }) altText }
+                  discountedUnitPriceSet { shopMoney { amount currencyCode } }
+                }
+              }
             }
           }
+        }
+      }
+    }
+  }
+`;
+
+/**
+ * Admin API. Who each of those orders is going to. Asked apart from the
+ * rest: an app that Shopify does not let read customers' details is refused
+ * this whole query, and the page is then drawn without them, not without
+ * everything. Needs no scope beyond the orders themselves.
+ */
+export const CHAT_RETURN_CUSTOMERS_QUERY = `#graphql
+  query ShopiAssistChatReturnCustomers($ids: [ID!]!) {
+    nodes(ids: $ids) {
+      ... on Return {
+        id
+        order {
+          email
+          phone
+          shippingAddress { name phone formatted(withName: false) }
         }
       }
     }
@@ -108,21 +151,87 @@ export async function rememberChatReturn(
   });
 }
 
+interface MoneyBag {
+  shopMoney?: { amount?: string | null; currencyCode?: string | null } | null;
+}
+
 interface ReturnNode {
   id: string;
   status: ReturnState;
+  requestApprovedAt?: string | null;
+  closedAt?: string | null;
   decline: { reason: string; note: string | null } | null;
+  order?: {
+    createdAt?: string | null;
+    displayFinancialStatus?: string | null;
+    displayFulfillmentStatus?: string | null;
+    currentTotalPriceSet?: MoneyBag | null;
+    fulfillments?: Array<{ deliveredAt?: string | null } | null> | null;
+  } | null;
   returnLineItems: {
     nodes: Array<{
       quantity: number;
       customerNote: string | null;
       returnReasonDefinition: { name: string } | null;
-      fulfillmentLineItem?: { lineItem: { title: string; variantTitle: string | null } } | null;
+      withCodeDiscountedTotalPriceSet?: MoneyBag | null;
+      fulfillmentLineItem?: {
+        lineItem: {
+          title: string;
+          variantTitle: string | null;
+          sku?: string | null;
+          image?: { url?: string | null; altText?: string | null } | null;
+          discountedUnitPriceSet?: MoneyBag | null;
+        };
+      } | null;
     }>;
   };
 }
 
+interface CustomerNode {
+  id: string;
+  order?: {
+    email?: string | null;
+    phone?: string | null;
+    shippingAddress?: { name?: string | null; phone?: string | null; formatted?: string[] | null } | null;
+  } | null;
+}
+
 const lastPart = (gid: string) => gid.split("/").pop() ?? "";
+
+const money = (bag: MoneyBag | null | undefined): Money | null => {
+  const amount = bag?.shopMoney?.amount;
+  const currencyCode = bag?.shopMoney?.currencyCode;
+  return amount && currencyCode && Number.isFinite(Number(amount)) ? { amount, currencyCode } : null;
+};
+
+/** A date as Shopify gave it, as an ISO date, or null when it is not one. */
+const isoDate = (value: string | null | undefined): string | null => {
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? new Date(time).toISOString() : null;
+};
+
+const words = (value: string | null | undefined, most: number) =>
+  (value ?? "").replace(/\s+/g, " ").trim().slice(0, most);
+
+/** A picture is taken only from an https address: it is drawn in the merchant's admin. */
+const picture = (image: { url?: string | null; altText?: string | null } | null | undefined) =>
+  image?.url && /^https:\/\//i.test(image.url) ? { url: image.url, alt: words(image.altText, 200) } : null;
+
+function customerOf(node: CustomerNode | null | undefined): ReturnCustomer | null {
+  const order = node?.order;
+  if (!order) return null;
+  const address = order.shippingAddress;
+  const customer: ReturnCustomer = {
+    name: words(address?.name, 120),
+    email: words(order.email, 254),
+    phone: words(order.phone || address?.phone, 40),
+    address: (Array.isArray(address?.formatted) ? address.formatted : [])
+      .map((line) => words(line, 200))
+      .filter(Boolean)
+      .slice(0, 8),
+  };
+  return customer.name || customer.email || customer.phone || customer.address.length ? customer : null;
+}
 
 /**
  * The shop's latest chat returns, each as Shopify has it now. `live` is
@@ -141,17 +250,31 @@ export async function listChatReturns(
   });
   if (!noted.length) return { rows: [], live: true };
 
+  const ids = noted.map((row) => row.returnId);
   let nodes: Array<ReturnNode | null> | null = null;
-  try {
-    const data = await admin<{ nodes: Array<ReturnNode | null> }>(CHAT_RETURNS_QUERY, {
-      ids: noted.map((row) => row.returnId),
-    });
-    nodes = data.nodes;
-  } catch (error) {
-    console.error(
-      `[shopi-assist] could not read returns shop=${shop} error=${error instanceof Error ? error.name : "unknown"}`,
-    );
-  }
+  // Who the orders are going to is an extra: without it the page is the same, less one card.
+  let people: Array<CustomerNode | null> = [];
+  await Promise.all([
+    admin<{ nodes: Array<ReturnNode | null> }>(CHAT_RETURNS_QUERY, { ids }).then(
+      (data) => {
+        nodes = data.nodes;
+      },
+      (error: unknown) =>
+        console.error(
+          `[shopi-assist] could not read returns shop=${shop} error=${error instanceof Error ? error.name : "unknown"}`,
+        ),
+    ),
+    admin<{ nodes: Array<CustomerNode | null> }>(CHAT_RETURN_CUSTOMERS_QUERY, { ids }).then(
+      (data) => {
+        people = Array.isArray(data?.nodes) ? data.nodes : [];
+      },
+      (error: unknown) =>
+        console.error(
+          `[shopi-assist] could not read the customers of returns shop=${shop} error=${error instanceof Error ? error.name : "unknown"}`,
+        ),
+    ),
+  ]);
+  const found = nodes as Array<ReturnNode | null> | null;
 
   // The chats the requests were sent from, as far as they are still on
   // record: this shop's own customer chats and no others.
@@ -165,13 +288,31 @@ export async function listChatReturns(
 
   const rows = noted.map((row): ChatReturnRow => {
     const chat = chats.find((candidate) => candidate.id === row.conversationId);
-    const node = nodes?.find((candidate) => candidate?.id === row.returnId) ?? null;
+    const node = found?.find((candidate) => candidate?.id === row.returnId) ?? null;
     const lines = node?.returnLineItems.nodes ?? [];
     // One reason is given for the whole request in the chat's form.
     const first = lines[0];
     const category = first?.returnReasonDefinition?.name ?? "";
-    const words = first?.customerNote?.trim() ?? "";
+    const said = first?.customerNote?.trim() ?? "";
     const declineReason = node?.decline?.reason;
+    const items = lines.map((line): ReturnItem => {
+      const item = line.fulfillmentLineItem?.lineItem;
+      return {
+        title: item?.title || "Item",
+        // A product with one version is not given a version's name.
+        variant: item?.variantTitle && item.variantTitle !== "Default Title" ? item.variantTitle : "",
+        sku: words(item?.sku, 80),
+        quantity: line.quantity,
+        image: picture(item?.image),
+        unitPrice: money(item?.discountedUnitPriceSet),
+        total: money(line.withCodeDiscountedTotalPriceSet),
+      };
+    });
+    const delivered = (node?.order?.fulfillments ?? [])
+      .map((fulfillment) => isoDate(fulfillment?.deliveredAt))
+      .filter((when): when is string => Boolean(when))
+      .sort();
+    const placedAt = isoDate(node?.order?.createdAt);
     return {
       id: row.id,
       returnName: row.returnName,
@@ -179,13 +320,27 @@ export async function listChatReturns(
       orderAdminId: lastPart(row.orderId),
       requestedAt: row.createdAt.toISOString(),
       state: node?.status ?? null,
-      items: lines.map((line) => {
-        const item = line.fulfillmentLineItem?.lineItem;
-        const variant = item?.variantTitle && item.variantTitle !== "Default Title" ? ` (${item.variantTitle})` : "";
-        return { title: item ? `${item.title}${variant}` : "Item", quantity: line.quantity };
-      }),
+      items,
+      value: sumMoney(items.map((item) => item.total)),
       // The shopper's own words where they wrote some; Shopify's category otherwise.
-      reason: words || category,
+      reason: said || category,
+      reasonKind: category,
+      reasonWords: said,
+      approvedAt: isoDate(node?.requestApprovedAt),
+      closedAt: isoDate(node?.closedAt),
+      order:
+        node?.order && placedAt
+          ? {
+              placedAt,
+              payment: node.order.displayFinancialStatus ?? "",
+              fulfillment: node.order.displayFulfillmentStatus ?? "",
+              total: money(node.order.currentTotalPriceSet),
+              // The last parcel to arrive is when the order was all there.
+              deliveredAt: delivered.at(-1) ?? null,
+            }
+          : null,
+      // Only for a return Shopify still has, and only this shop's own.
+      customer: node ? customerOf(people.find((candidate) => candidate?.id === row.returnId)) : null,
       declined: node?.decline
         ? {
             reason: isDeclineReason(declineReason) ? DECLINE_REASON_LABELS[declineReason] : "",
@@ -199,7 +354,7 @@ export async function listChatReturns(
           : null,
     };
   });
-  return { rows, live: nodes !== null };
+  return { rows, live: found !== null };
 }
 
 /**
