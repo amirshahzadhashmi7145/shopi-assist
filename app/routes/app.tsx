@@ -4,7 +4,7 @@ import { Outlet, useLoaderData, useLocation, useRouteError } from "react-router"
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 
-import { readWaitingReturns } from "../components/waiting-returns";
+import { readWaitingReturns, returnsMenuLabel } from "../components/waiting-returns";
 import { authenticate, POLARIS_URL } from "../shopify.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -60,8 +60,11 @@ export default function App() {
         <s-link href="/app">Home</s-link>
         <s-link href="/app/assistant">Store assistant</s-link>
         <s-link href="/app/conversations">Conversations</s-link>
-        {/* Shopify's menu takes words only: the count goes into the label. */}
-        <s-link href="/app/returns">{waitingReturns ? `Returns (${waitingReturns})` : "Returns"}</s-link>
+        {/* Shopify's menu takes words only: the count, and its red, go into the label.
+            A new label is a new item, so Shopify's menu is told of every change. */}
+        <s-link key={returnsMenuLabel(waitingReturns)} href="/app/returns">
+          {returnsMenuLabel(waitingReturns)}
+        </s-link>
         <s-link href="/app/settings">Settings</s-link>
         <s-link href="/app/setup">Setup tour</s-link>
       </s-app-nav>

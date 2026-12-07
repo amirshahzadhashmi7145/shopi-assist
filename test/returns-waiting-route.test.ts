@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { readWaitingReturns } from "../app/components/waiting-returns";
+import { readWaitingReturns, returnsMenuLabel } from "../app/components/waiting-returns";
 
 const SHOP = "real-shop.myshopify.com";
 const asked: string[] = [];
@@ -82,6 +82,17 @@ describe("asking for the count from the page", () => {
     for (const odd of [{}, { waiting: "3" }, { waiting: -1 }, { waiting: 2.5 }, null, []]) {
       expect(await readWaitingReturns(answer(odd)), JSON.stringify(odd)).toBeUndefined();
     }
+  });
+
+  it("goes into the words of Shopify's menu, red circle and all, since the menu takes words only", () => {
+    expect(returnsMenuLabel(2)).toBe("Returns \u{1F534} 2");
+    expect(returnsMenuLabel(120)).toBe("Returns \u{1F534} 99+");
+    // Nothing waiting, or not known yet: the plain word.
+    expect(returnsMenuLabel(0)).toBe("Returns");
+    expect(returnsMenuLabel(null)).toBe("Returns");
+    // The menu item is drawn from that label, and replaced when it changes.
+    const frame = readFileSync(join(process.cwd(), "app/routes/app.tsx"), "utf8");
+    expect(frame).toMatch(/<s-link key=\{returnsMenuLabel\(waitingReturns\)\} href="\/app\/returns">\s*\{returnsMenuLabel\(waitingReturns\)\}/);
   });
 
   it("is not asked through the router, whose failed requests replace the whole app with its error screen", () => {
