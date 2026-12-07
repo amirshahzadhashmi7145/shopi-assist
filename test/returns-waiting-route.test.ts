@@ -99,5 +99,7 @@ describe("asking for the count from the page", () => {
     const frame = readFileSync(join(process.cwd(), "app/routes/app.tsx"), "utf8");
     expect(frame).toContain("readWaitingReturns()");
     expect(frame).not.toMatch(/useFetcher/);
+    // And every page is handed the way to have it asked again at once.
+    expect(frame).toContain("<Outlet context={{ waitingReturns, refreshWaitingReturns } satisfies AppFrameContext} />");
   });
 });
