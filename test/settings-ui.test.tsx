@@ -1004,13 +1004,22 @@ describe("what Shopify already answers is not asked, and not reported either", (
     expect(live.field("shippingInfo").hasAttribute("details")).toBe(false);
     // An empty box shows what such a note looks like, in the store's currency; it is never a value.
     expect(live.field("shippingInfo").getAttribute("placeholder")).toMatch(/^Example: We deliver .* business days\./);
+    expect(live.field("shippingInfo").getAttribute("placeholder")).toContain("Shipping is 5 CAD, free on orders over 50 CAD.");
 
     cleanUp();
     const fallback = open({ settings: written });
     expect(fallback.isShown("shippingInfo")).toBe(true);
     expect(fallback.field("shippingInfo").getAttribute("label")).toBe("Your note on shipping");
+    // The example is a placeholder only: nothing of it is a value, so nothing of it is saved.
+    expect(given(fallback.field("shippingInfo")).defaultValue).toBe("We ship to Canada and Mexico too.");
     expect(fallback.field("shippingInfo").hasAttribute("details")).toBe(false);
     expect(fallback.field("returnPolicy").hasAttribute("details")).toBe(false);
+
+    cleanUp();
+    // Where Shopify has not said which currency, the example names none, and never a guessed one.
+    const unknown = open({ facts: { ...FACTS, currencyCode: undefined } });
+    expect(unknown.field("shippingInfo").getAttribute("placeholder")).toContain("Shipping is 5, free on orders over 50.");
+    expect(given(unknown.field("shippingInfo")).defaultValue).toBe("");
 
     // With no note written, it is a button, not a text box.
     cleanUp();
