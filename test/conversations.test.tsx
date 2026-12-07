@@ -183,12 +183,56 @@ describe("finding conversations", () => {
       title: "",
       titleDue: false,
       orders: ["#1005"],
+      returns: [],
       // Not judged yet.
       outcome: null,
       outcomeReason: "",
     });
     // The customer's id itself never leaves the server.
     expect(JSON.stringify(list)).not.toContain("gid://shopify/Customer");
+  });
+
+  it("says on a chat's row that a return request was sent from it, for its own shop only", async () => {
+    const asked = await chat("I want to return order 1005", { hoursAgo: 2, order: "#1005" });
+    const other = await chat("What is your return window?", { hoursAgo: 1 });
+    const sent = (shop: string, conversationId: string | null, number: number) =>
+      db.chatReturn.create({
+        data: {
+          shop,
+          returnId: `gid://shopify/Return/${number}`,
+          returnName: `#1005-R${number}`,
+          orderId: "gid://shopify/Order/100500",
+          orderName: "#1005",
+          conversationId,
+        },
+        select: { id: true },
+      });
+    const first = await sent(SHOP_A, asked, 1);
+    const second = await sent(SHOP_A, asked, 2);
+    // Another shop's request, even one that names this chat, and one whose chat is gone.
+    await sent(SHOP_B, other, 3);
+    await sent(SHOP_A, null, 4);
+
+    const rows = new Map((await findConversations(db, SHOP_A, NO_FILTERS, NOW)).rows.map((row) => [row.id, row.returns]));
+    expect(rows.get(asked)).toEqual(["#1005-R1", "#1005-R2"]);
+    expect(rows.get(other)).toEqual([]);
+    // The open chat gets the app's own row id for each, which the Returns page opens it by: never Shopify's id.
+    const open = (await readConversation(db, SHOP_A, asked))!;
+    expect(open.returns).toEqual([
+      { id: first.id, name: "#1005-R1" },
+      { id: second.id, name: "#1005-R2" },
+    ]);
+    expect(JSON.stringify(open)).not.toContain("gid://shopify/Return");
+    expect((await readConversation(db, SHOP_A, other))!.returns).toEqual([]);
+    await db.chatReturn.deleteMany();
+
+    // A table that cannot be read costs the list its tags, not the list.
+    const broken = new Proxy(db, {
+      get: (target, key) =>
+        key === "chatReturn" ? { findMany: async () => Promise.reject(new Error("no such table")) } : Reflect.get(target, key),
+    });
+    const list = await findConversations(broken, SHOP_A, NO_FILTERS, NOW);
+    expect(list.rows.map((row) => row.returns)).toEqual([[], []]);
   });
 
   it("narrows by rating, by who was asking, by when and by an order having come up", async () => {
@@ -303,6 +347,7 @@ describe("the Conversations page", () => {
     title: "",
     titleDue: false,
     orders: [],
+    returns: [],
     outcome: null,
     outcomeReason: "",
     ...over,
@@ -315,6 +360,7 @@ describe("the Conversations page", () => {
     rating: "up",
     orders: [{ name: "#1005", adminId: "100500" }],
     verdicts: [],
+    returns: [],
     messages: [
       { id: "m1", role: "user", content: "Where is <b>order</b> 1005?", at: "2026-12-04T10:00:00.000Z" },
       { id: "m2", role: "assistant", content: "It is **on its way**. See [tracking](https://track.example/1).", at: "2026-12-04T10:00:20.000Z" },
@@ -567,6 +613,38 @@ describe("the Conversations page", () => {
     // A chat with no verdict has no such line.
     act(() => root!.unmount());
     expect(draw({ open: detail }).host.querySelector("[data-verdict]")).toBeNull();
+  });
+
+  it("tags a chat a return request was sent from, and links the open chat to the request", () => {
+    const page = draw({
+      rows: [row("a", { returns: ["#1005-R1", "#1005-R2"] }), row("b")],
+      open: { ...detail, returns: [{ id: "ret 1", name: "#1005-R1" }] },
+    });
+    const tags = page.host.querySelectorAll('[data-conversation="a"] [data-return]');
+    // One tag, however many were sent.
+    expect(tags).toHaveLength(1);
+    expect(tags[0].textContent).toBe("Return requested");
+    expect(page.host.querySelector('[data-conversation="b"] [data-return]')).toBeNull();
+    // From the open chat to where the request is answered, by the app's own id for it.
+    const link = page.host.querySelector("s-link[data-return]")!;
+    expect(link.textContent).toBe("Return #1005-R1");
+    expect(link.getAttribute("href")).toBe("/app/returns?id=ret%201");
+  });
+
+  it("keeps the list to a narrow column, with a row's tags on a line of their own", () => {
+    const page = draw({ rows: [row("a", { outcome: "resolved", rating: "up", signedIn: true, orders: ["#1005"], returns: ["#1005-R1"] })] });
+    const css = [...page.host.querySelectorAll("style")].map((style) => style.textContent).join("\n");
+    // The list is never wider than 360px: the room goes to the chat that is open.
+    expect(css).toContain("grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);");
+    expect(css).toMatch(/\.shopi-chat-row-when \{\s*flex: 0 0 100%;/);
+    const meta = page.host.querySelector('[data-conversation="a"] .shopi-chat-row-meta')!;
+    expect([...meta.querySelectorAll("s-badge")].map((badge) => badge.textContent)).toEqual([
+      "Resolved",
+      "Return requested",
+      "Thumbs up",
+      "Signed in",
+      "Order #1005",
+    ]);
   });
 
   it("offers a search and five lists to narrow by, none with an empty option", () => {

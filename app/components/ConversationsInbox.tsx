@@ -106,7 +106,7 @@ const INBOX_CSS = `
   .shopi-inbox {
     flex: 1 1 auto;
     min-height: 0;
-    grid-template-columns: minmax(320px, 2fr) minmax(0, 3fr);
+    grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
   }
   .shopi-inbox-pane {
     min-height: 0;
@@ -163,8 +163,9 @@ const INBOX_CSS = `
   font-size: 12px;
   line-height: 16px;
 }
+/* A line of its own: the tags sit under it, so a row reads the same however many it has. */
 .shopi-chat-row-when {
-  margin-inline-end: auto;
+  flex: 0 0 100%;
 }
 .shopi-chat-row-match {
   display: -webkit-box;
@@ -412,6 +413,11 @@ function Row({
           {formatWhen(row.updatedAt)} · {messages(row.messageCount)}
         </span>
         <OutcomeBadge outcome={row.outcome} />
+        {row.returns.length > 0 && (
+          <s-badge tone="warning" data-return>
+            Return requested
+          </s-badge>
+        )}
         <RatingBadge rating={row.rating} />
         {row.signedIn && <s-badge tone="info">Signed in</s-badge>}
         {row.orders.map((order) => (
@@ -525,6 +531,12 @@ function Thread({
           {open.orders.map((order) => (
             <s-link key={order.name} href={`https://${shop}/admin/orders/${order.adminId}`} target="_top">
               Order {order.name}
+            </s-link>
+          ))}
+          {/* Each return request sent from this chat, opened on the Returns page, where it is answered. */}
+          {open.returns.map((sent) => (
+            <s-link key={sent.id} href={`/app/returns?id=${encodeURIComponent(sent.id)}`} data-return={sent.id}>
+              Return {sent.name}
             </s-link>
           ))}
           <s-button variant="tertiary" icon="x" accessibilityLabel="Close conversation" onClick={onClose} />
