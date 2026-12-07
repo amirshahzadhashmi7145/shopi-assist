@@ -463,8 +463,11 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
 // ---------------------------------------------------------------------------
 
 /** What a note on shipping looks like: shown in the empty box, never saved. */
-const shippingNoteExample = (currency?: string | null) =>
-  `Example: We deliver across the country in 3 to 5 business days. Shipping is 5 ${currency || "USD"}, free on orders over 50 ${currency || "USD"}. Orders placed before 2 pm ship the same day.`;
+const shippingNoteExample = (currency?: string | null) => {
+  // In the store's currency, or with none named where Shopify has not said which.
+  const money = (amount: number) => (currency ? `${amount} ${currency}` : String(amount));
+  return `Example: We deliver across the country in 3 to 5 business days. Shipping is ${money(5)}, free on orders over ${money(50)}. Orders placed before 2 pm ship the same day.`;
+};
 
 function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionProps) {
   const { values, ui } = draft.state;
