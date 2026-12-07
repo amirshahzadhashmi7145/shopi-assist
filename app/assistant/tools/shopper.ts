@@ -866,7 +866,15 @@ const getStorePolicy = defineTool({
         output: {
           policy,
           published: false,
-          note: "The store has not published this policy. Say so and suggest contacting the store.",
+          // No page in Shopify is not the same as no policy: the owner's own
+          // picks and note are in the instructions. Told only "not published,
+          // say so", the model said so to a shopper asking how long they had
+          // to return something, on a store that had set 30 days in Settings.
+          note:
+            policy === "shipping"
+              ? // Delivery has a tool of its own, which reads the store's settings: the page is not the only source.
+                "The store has no page for this policy in Shopify. That is not the answer: call get_shipping_info, which reads where the store delivers, what delivery costs and how long it takes, and answer from it."
+              : "The store has no page for this policy in Shopify. The store owner's notes in your instructions may still answer the question (how long returns are taken, their conditions, exchanges, refunds): when they do, answer from them and do not say the policy is unpublished. Only when they say nothing about what was asked, say you do not have that detail and suggest contacting the store.",
         },
       };
     }
