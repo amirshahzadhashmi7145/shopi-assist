@@ -1,4 +1,4 @@
-import { KNOWLEDGE_FILE_MAX_CHARS } from "./knowledge-file";
+import { KNOWLEDGE_FILE_INLINE_CHARS } from "./knowledge-file";
 import type { Audience, CartLine, KnownOrder } from "./types";
 
 export interface PromptInput {
@@ -43,7 +43,11 @@ export interface PromptInput {
     returnPolicy?: string;
     shippingInfo?: string;
     faq?: string;
-    /** The text of a document the merchant uploaded for the assistant to know. */
+    /**
+     * The text of a document the merchant uploaded for the assistant to know,
+     * when it is short enough to be given whole. A longer one is not given
+     * here: the assistant looks things up in it (`search_store_document`).
+     */
     document?: string;
   };
   /** Free-text guidance the merchant wrote in the app settings. */
@@ -218,7 +222,7 @@ function shopperPrompt(input: PromptInput): string {
     ownerBlock(
       "From a document the owner uploaded (where it disagrees with what your tools return or with the owner's other notes, go by those, not by the document)",
       knowledge.document,
-      KNOWLEDGE_FILE_MAX_CHARS,
+      KNOWLEDGE_FILE_INLINE_CHARS,
     ) +
     ownerBlock("Additional guidance", input.merchantInstructions, 2000);
 

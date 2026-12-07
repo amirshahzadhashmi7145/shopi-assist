@@ -78,6 +78,25 @@ describe("the Settings page's action", () => {
     expect(kept).toEqual([]);
   });
 
+  it("takes a file of the full 3 MB and keeps all of its text, however long", async () => {
+    const whole = "Boards run small. ".repeat(Math.floor(KNOWLEDGE_FILE_MAX_BYTES / 18)).trim();
+    const form = new FormData();
+    form.set("intent", "knowledge-file");
+    form.set("file", new File([whole], "handbook.txt", { type: "text/plain" }));
+    expect(await post(form)).toEqual({ ok: true, errors: {}, fileDone: "added" });
+    expect(kept).toHaveLength(1);
+    expect(kept[0].text.length).toBeGreaterThan(3_000_000);
+    expect(kept[0].text).toBe(whole);
+
+    // One byte more is refused, and nothing is kept in part.
+    kept.length = 0;
+    const over = new FormData();
+    over.set("intent", "knowledge-file");
+    over.set("file", new File(["a".repeat(KNOWLEDGE_FILE_MAX_BYTES + 1)], "more.txt"));
+    expect(await post(over)).toEqual({ ok: false, errors: {}, fileError: KNOWLEDGE_FILE_ERRORS.tooBig });
+    expect(kept).toEqual([]);
+  });
+
   it("turns away a post larger than any document it takes before reading it", async () => {
     const form = new FormData();
     form.set("intent", "knowledge-file");

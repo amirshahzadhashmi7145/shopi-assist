@@ -135,6 +135,7 @@ export async function syncStoreFacts(
     where: { shop },
     create: { shop, storeFacts: serialised },
     update: { storeFacts: serialised },
+    select: { shop: true },
   });
   return { facts, reached };
 }
