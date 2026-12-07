@@ -770,43 +770,120 @@ describe("a text box appears only for Custom, or when asked for", () => {
     const boxes = [...page.host.querySelectorAll('s-checkbox[name="returnConditions"]')];
     expect(boxes.map((box) => [box.getAttribute("value"), given(box).defaultChecked === true])).toEqual([
       // What an item must be to come back...
-      ["unused", false],
-      ["unwashed", false],
       ["packaging", false],
       ["tags", true],
       ["complete", false],
       ["receipt", false],
       // ...what never comes back...
       ["no_sale", false],
-      ["no_custom", false],
       ["no_gift_cards", false],
       ["no_hygiene", false],
-      ["no_perishable", false],
       ["no_digital", false],
       // ...and what always can.
       ["faulty_ok", false],
     ]);
-    page.tick("returnConditions", "unused", true);
+    page.tick("returnConditions", "packaging", true);
     page.tick("returnConditions", "tags", false);
-    expect(page.draft().returnConditions).toEqual(["unused"]);
+    expect(page.draft().returnConditions).toEqual(["packaging"]);
     // Saved in the list's own order, whatever order they were ticked in.
     page.tick("returnConditions", "faulty_ok", true);
     page.tick("returnConditions", "no_gift_cards", true);
-    expect(page.draft().returnConditions).toEqual(["unused", "no_gift_cards", "faulty_ok"]);
+    expect(page.draft().returnConditions).toEqual(["packaging", "no_gift_cards", "faulty_ok"]);
+  });
+
+  it("lets a store add return conditions of its own to either list, a box only once it is asked for", () => {
+    const page = open();
+    const own = () => [...page.host.querySelectorAll('s-text-field[name^="ui.ownCondition."]')];
+    const sent = () => JSON.parse(page.saved("returnConditionsOwn")) as string[];
+    // Nothing to type until the merchant asks: one button under each list.
+    expect(own()).toHaveLength(0);
+    expect(sent()).toEqual([]);
+    const lists = () =>
+      [...page.find('[data-section="policies"]')!.querySelectorAll("s-stack")].filter((stack) =>
+        ["Returned items must be", "Can't be returned"].includes(stack.querySelector(":scope > s-text")?.textContent ?? ""),
+      );
+    expect(lists().map((list) => [...list.querySelectorAll("s-button")].map((b) => b.textContent?.trim()))).toEqual([
+      ["Add your own"],
+      ["Add your own"],
+    ]);
+    const add = (list: number) =>
+      act(() => {
+        [...lists()[list].querySelectorAll("s-button")]
+          .find((button) => button.textContent?.trim() === "Add your own")!
+          .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+
+    add(1);
+    expect(own()).toHaveLength(1);
+    // The box is in the list it was added to, after its tick boxes, with an example and a way to take it away.
+    expect(lists()[1].contains(own()[0])).toBe(true);
+    expect(own()[0].getAttribute("placeholder")).toBe("e.g. Clearance items");
+    // No counter in so narrow a box: one that runs long is told so at once.
+    expect(own()[0].hasAttribute("maxLength")).toBe(false);
+    page.type(own()[0].getAttribute("name")!, "x".repeat(81));
+    expect(own()[0].getAttribute("error")).toBe("Keep it under 80 characters.");
+    page.type(own()[0].getAttribute("name")!, "");
+    expect(own()[0].hasAttribute("error")).toBe(false);
+    // An empty box changes nothing.
+    expect(page.dirty()).toBe(false);
+    expect(sent()).toEqual([]);
+
+    page.type(own()[0].getAttribute("name")!, "Opened software, games and films");
+    expect(sent()).toEqual(["never:Opened software, games and films"]);
+    expect(page.draft().returnConditions).toEqual(["never:Opened software, games and films"]);
+    expect(page.dirty()).toBe(true);
+
+    add(0);
+    const must = own().find((box) => lists()[0].contains(box))!;
+    expect(must.getAttribute("placeholder")).toBe("e.g. In resaleable condition");
+    page.type(must.getAttribute("name")!, "In a resaleable state");
+    page.tick("returnConditions", "tags", true);
+    expect(page.draft().returnConditions).toEqual([
+      "tags",
+      "must:In a resaleable state",
+      "never:Opened software, games and films",
+    ]);
+
+    // Its own button takes a condition away again.
+    act(() => {
+      lists()[1]
+        .querySelector('s-button[accessibilityLabel="Remove this condition"]')!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(page.draft().returnConditions).toEqual(["tags", "must:In a resaleable state"]);
+    expect(own()).toHaveLength(1);
+  });
+
+  it("opens a store's own return conditions in their lists, and offers no sixth", () => {
+    const five = ["1", "2", "3", "4", "5"].map((n) => `never:Thing ${n}`);
+    const page = open({ settings: { ...DEFAULTS, returnConditions: ["tags", "must:In a resaleable state", ...five] } });
+    const lists = [...page.find('[data-section="policies"]')!.querySelectorAll("s-stack")].filter((stack) =>
+      ["Returned items must be", "Can't be returned"].includes(stack.querySelector(":scope > s-text")?.textContent ?? ""),
+    );
+    const boxes = (list: Element) =>
+      [...list.querySelectorAll('s-text-field[name^="ui.ownCondition."]')].map((box) => given(box).defaultValue);
+    expect(boxes(lists[0])).toEqual(["In a resaleable state"]);
+    expect(boxes(lists[1])).toEqual(["Thing 1", "Thing 2", "Thing 3", "Thing 4", "Thing 5"]);
+    expect(JSON.parse(page.saved("returnConditionsOwn"))).toEqual(["must:In a resaleable state", ...five]);
+    expect(page.dirty()).toBe(false);
+    // A full list has no button for another.
+    const adds = (list: Element) =>
+      [...list.querySelectorAll("s-button")].filter((button) => button.textContent?.trim() === "Add your own");
+    expect(adds(lists[0])).toHaveLength(1);
+    expect(adds(lists[1])).toHaveLength(0);
   });
 
   it("has a tick box for what return notes usually say, each told to the assistant in a sentence", () => {
     const page = open();
     const boxes = [...page.host.querySelectorAll('s-checkbox[name="returnConditions"]')];
-    expect(boxes).toHaveLength(13);
+    expect(boxes).toHaveLength(9);
     // Read out in words that stand on their own...
     const spoken = boxes.map((box) => box.getAttribute("accessibilityLabel"));
     for (const label of [
-      "Unwashed and unaltered",
+      "Tags still attached",
       "All parts and accessories included",
       "Gift cards can't be returned",
       "Opened hygiene items can't be returned",
-      "Perishable items can't be returned",
       "Digital products can't be returned",
       "Faulty items can always be returned",
     ]) {
@@ -821,15 +898,8 @@ describe("a text box appears only for Custom, or when asked for", () => {
     expect(
       lists.map((list) => [...list.querySelectorAll("s-checkbox")].map((box) => box.getAttribute("label"))),
     ).toEqual([
-      [
-        "Unused and unworn",
-        "Unwashed and unaltered",
-        "In original packaging",
-        "With tags attached",
-        "Complete, with all parts",
-        "With proof of purchase",
-      ],
-      ["Sale items", "Personalised items", "Gift cards", "Opened hygiene items", "Perishable items", "Digital products"],
+      ["In original packaging", "With tags attached", "Complete, with all parts", "With proof of purchase"],
+      ["Sale items", "Gift cards", "Opened hygiene items", "Digital products"],
     ]);
     // The one that overrides the rest stands under both, in full.
     expect(boxes.at(-1)!.getAttribute("label")).toBe("Faulty items can always be returned");

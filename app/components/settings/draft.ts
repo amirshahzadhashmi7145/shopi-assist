@@ -12,13 +12,18 @@
 import {
   CUSTOM_PREFIX,
   GREETING_PRESETS,
+  MAX_OWN_CONDITIONS,
   ORDER_FORM_CHOICES,
   POLICY_CHOICES,
   RETURN_CONDITIONS,
   TOPICS,
+  cleanReturnConditions,
   isReturnDays,
+  ownCondition,
   readDeliveryDays,
+  readOwnCondition,
   readTopicAnswer,
+  type OwnConditionGroup,
   type TopicAnswers,
 } from "../../assistant/setting-options";
 import type { AssistantSettings } from "../../assistant/settings.server";
@@ -29,6 +34,14 @@ import { isAccent, presetFor } from "../../assistant/widget-look";
  * their own words, and the address form's options, which few stores change.
  */
 export type OpenKey = "returnPolicy" | "shippingInfo" | "faq" | "instructions" | "addressForm";
+
+/** A return condition in the merchant's own words, as its text box last reported it. */
+export interface OwnCondition {
+  /** Its own for as long as the page is open, so taking one away leaves the others' boxes alone. */
+  id: string;
+  group: OwnConditionGroup;
+  text: string;
+}
 
 export interface DraftUi {
   /** Which welcome message: a preset's position as text, or "custom". */
@@ -47,6 +60,8 @@ export interface DraftUi {
   /** The merchant's own shortest and longest number of days, as the number fields last reported them. */
   deliveryFrom: string;
   deliveryTo: string;
+  /** The return conditions the store added itself, in the order they are shown. */
+  ownConditions: OwnCondition[];
   /** Per topic: "" for not set, a listed answer's value, or "custom". */
   topicPick: Record<string, string>;
   topicText: Record<string, string>;
@@ -116,6 +131,10 @@ export function initialDraft(settings: AssistantSettings): DraftState {
       deliveryTimeMode: listedDelivery ? settings.deliveryTime : CUSTOM,
       deliveryFrom: String(delivery.from),
       deliveryTo: String(delivery.to),
+      ownConditions: settings.returnConditions.flatMap((entry, index) => {
+        const own = readOwnCondition(entry);
+        return own ? [{ id: `saved${index}`, ...own }] : [];
+      }),
       topicPick,
       topicText,
       // Shown from the start only where the merchant already wrote something.
@@ -148,6 +167,15 @@ export function applyInput(state: DraftState, control: ControlInput): DraftState
     const [, key, topic] = name.split(".");
     if ((UI_TEXT as readonly string[]).includes(key) || (UI_MODE as readonly string[]).includes(key)) {
       return { ...state, ui: { ...state.ui, [key]: single } };
+    }
+    if (key === "ownCondition" && topic) {
+      return {
+        ...state,
+        ui: {
+          ...state.ui,
+          ownConditions: state.ui.ownConditions.map((own) => (own.id === topic ? { ...own, text: single } : own)),
+        },
+      };
     }
     if (key === "topic" && topic) {
       return { ...state, ui: { ...state.ui, topicPick: { ...state.ui.topicPick, [topic]: single } } };
@@ -183,6 +211,20 @@ export function applyInput(state: DraftState, control: ControlInput): DraftState
 
 export function openBox(state: DraftState, key: OpenKey): DraftState {
   return { ...state, ui: { ...state.ui, open: { ...state.ui.open, [key]: true } } };
+}
+
+/** An empty box for one more condition of the store's own, while its list has room for one. */
+export function addOwnCondition(state: DraftState, group: OwnConditionGroup): DraftState {
+  const own = state.ui.ownConditions;
+  if (own.filter((entry) => entry.group === group).length >= MAX_OWN_CONDITIONS) return state;
+  const taken = new Set(own.map((entry) => entry.id));
+  let number = own.length;
+  while (taken.has(`added${number}`)) number += 1;
+  return { ...state, ui: { ...state.ui, ownConditions: [...own, { id: `added${number}`, group, text: "" }] } };
+}
+
+export function removeOwnCondition(state: DraftState, id: string): DraftState {
+  return { ...state, ui: { ...state.ui, ownConditions: state.ui.ownConditions.filter((own) => own.id !== id) } };
 }
 
 function topicAnswers(ui: DraftUi): TopicAnswers {
@@ -249,10 +291,12 @@ export function resolveDraft(state: DraftState): AssistantSettings {
   return {
     ...values,
     // In the list's own order, however the boxes were ticked: ticking one off
-    // and on again is not a change.
-    returnConditions: RETURN_CONDITIONS.filter((condition) =>
-      values.returnConditions.includes(condition),
-    ),
+    // and on again is not a change. Then the store's own, as its boxes stand:
+    // an empty one is no condition.
+    returnConditions: cleanReturnConditions([
+      ...RETURN_CONDITIONS.filter((condition) => values.returnConditions.includes(condition)),
+      ...ui.ownConditions.map((own) => ownCondition(own.group, own.text)),
+    ]),
     greeting: fromMode(ui.greetingMode, ui.greetingText, GREETING_PRESETS),
     accentColor: accentOf(ui),
     returnWindow: returnWindowOf(ui),

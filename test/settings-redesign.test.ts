@@ -56,9 +56,11 @@ import {
   syncStoreFactsForPage,
 } from "../app/assistant/store-facts.server";
 import {
+  addOwnCondition,
   applyInput,
   initialDraft,
   openBox,
+  removeOwnCondition,
   resolveDraft,
   sameDraft,
   type ControlInput,
@@ -321,7 +323,7 @@ describe("store policies as picks", () => {
       {
         returnWindow: "30",
         // Out of order, twice: stored once each, in the list's own order.
-        returnConditions: ["tags", "unused", "tags"],
+        returnConditions: ["tags", "packaging", "tags"],
         exchanges: "yes",
         refundMethod: "credit",
         shippingFee: "free_over",
@@ -332,7 +334,7 @@ describe("store policies as picks", () => {
     expect(result.ok).toBe(true);
     expect(await getSettings(SHOP_A, db)).toMatchObject({
       returnWindow: "30",
-      returnConditions: ["unused", "tags"],
+      returnConditions: ["packaging", "tags"],
       exchanges: "yes",
       refundMethod: "credit",
       shippingFee: "free_over",
@@ -340,7 +342,7 @@ describe("store policies as picks", () => {
     });
     // Stored as plain text, and only for this shop.
     expect((await db.shopSettings.findUnique({ where: { shop: SHOP_A } }))!.returnConditions).toBe(
-      "unused,tags",
+      '["packaging","tags"]',
     );
     expect(await getSettings(SHOP_B, db)).toEqual(DEFAULT_SETTINGS);
   });
@@ -352,7 +354,7 @@ describe("store policies as picks", () => {
         exchanges: "maybe",
         refundMethod: "cash",
         shippingFee: "pigeon",
-        returnConditions: ["unused", "sniffed"],
+        returnConditions: ["packaging", "sniffed"],
       },
       db,
     );
@@ -395,7 +397,7 @@ describe("store policies as picks", () => {
     await db.shopSettings.create({
       data: {
         shop: SHOP_A,
-        returnConditions: "unused,sniffed,tags",
+        returnConditions: "packaging,sniffed,unused,no_custom,tags",
         exchanges: "maybe",
         shippingAmount: "lots",
         aboutStore: "telepathy",
@@ -403,7 +405,7 @@ describe("store policies as picks", () => {
       },
     });
     expect(await getSettings(SHOP_A, db)).toMatchObject({
-      returnConditions: ["unused", "tags"],
+      returnConditions: ["packaging", "tags"],
       exchanges: "",
       shippingAmount: "",
       aboutStore: "shopify",
@@ -420,23 +422,109 @@ describe("store policies as picks", () => {
     expect(RETURN_CONDITION_GROUPS.flatMap((group) => [...group.conditions])).toEqual([...RETURN_CONDITIONS]);
     expect(Object.keys(RETURN_CONDITION_SHORT)).toEqual([...RETURN_CONDITIONS]);
     expect(
-      describeReturnConditions(["faulty_ok", "no_gift_cards", "unwashed", "no_hygiene", "complete"]),
+      describeReturnConditions(["faulty_ok", "no_gift_cards", "packaging", "no_hygiene", "complete"]),
     ).toBe(
-      "Return conditions: Items must be unwashed and unaltered. " +
+      "Return conditions: Items must be in their original packaging. " +
         "Items must come back with all their parts, accessories and any free gift. " +
         "Gift cards cannot be returned. " +
         "For hygiene reasons, items such as underwear, swimwear, earrings and cosmetics cannot be returned once opened or worn. " +
         "An item that arrives faulty, damaged or not as ordered can always be returned, whatever the other conditions say.",
     );
-    expect(describeReturnConditions(["no_perishable", "no_digital"])).toBe(
-      "Return conditions: Perishable items such as food and flowers cannot be returned. Digital products and downloads cannot be returned.",
+    expect(describeReturnConditions(["no_sale", "no_digital"])).toBe(
+      "Return conditions: Sale items cannot be returned. Digital products and downloads cannot be returned.",
     );
+    // What is no longer offered says nothing.
+    expect(describeReturnConditions(["unwashed", "no_perishable"])).toBe("");
+  });
+
+  it("takes return conditions in the store's own words, for either list", async () => {
+    const saved = await saveSettings(
+      SHOP_A,
+      {
+        returnConditions: [
+          "never:Clearance items",
+          "tags",
+          // Tidied: spaces, an empty one, and the same words twice.
+          "must:  In a   resaleable state ",
+          "must:",
+          "must:in a resaleable state",
+          "never:Opened software, games and films",
+          "packaging",
+        ],
+      },
+      db,
+    );
+    expect(saved.ok).toBe(true);
+    const kept = [
+      "packaging",
+      "tags",
+      "must:In a resaleable state",
+      "never:Clearance items",
+      "never:Opened software, games and films",
+    ];
+    expect((await getSettings(SHOP_A, db)).returnConditions).toEqual(kept);
+    // Kept as a list, so words with a comma in them stay whole; and only for this shop.
+    expect(JSON.parse((await db.shopSettings.findUnique({ where: { shop: SHOP_A } }))!.returnConditions)).toEqual(kept);
+    expect((await getSettings(SHOP_B, db)).returnConditions).toEqual([]);
+
+    // Told to the assistant with the listed ones, each in its own list, without a full stop of the merchant's.
+    expect(describeReturnConditions([...kept, "never:Final sale items.", "faulty_ok"])).toBe(
+      "Return conditions: Items must be in their original packaging. Tags must still be attached. " +
+        "Returned items must also be: In a resaleable state. " +
+        "These cannot be returned either: Clearance items; Opened software, games and films; Final sale items. " +
+        "An item that arrives faulty, damaged or not as ordered can always be returned, whatever the other conditions say.",
+    );
+    expect(describeReturnConditions(["never:Clearance items"])).toBe(
+      "Return conditions: These cannot be returned either: Clearance items.",
+    );
+
+    // Refused by name: too long, too many in one list, and a list that does not exist.
+    const refuse = async (returnConditions: unknown[]) => {
+      const result = await saveSettings(SHOP_A, { returnConditions }, db);
+      return result.ok ? "" : result.errors.returnConditions;
+    };
+    expect(await refuse([`must:${"x".repeat(81)}`])).toBe("Keep each of your own conditions under 80 characters.");
+    expect(await refuse([`must:${"x".repeat(80)}`])).toBe("");
+    expect(await refuse(["1", "2", "3", "4", "5", "6"].map((n) => `never:Thing ${n}`))).toBe(
+      "Add up to 5 of your own to each list.",
+    );
+    expect(await refuse(["1", "2", "3", "4", "5"].flatMap((n) => [`never:Thing ${n}`, `must:Thing ${n}`]))).toBe("");
+    expect(await refuse(["sometimes:Clearance items"])).toBe("Choose from the listed conditions.");
+    expect(await refuse([null])).toBe("Choose from the listed conditions.");
+
+    // The page sends them beside the ticks, as JSON: a comma in one is not a separator.
+    const form = new FormData();
+    form.append("returnConditions", "tags");
+    form.append("returnConditions", "packaging");
+    form.set("returnConditionsOwn", JSON.stringify(["never:Opened software, games and films"]));
+    expect(settingsFromForm(form, ["returnConditions"])).toEqual({
+      returnConditions: ["tags", "packaging", "never:Opened software, games and films"],
+    });
+    form.set("returnConditionsOwn", "{not json");
+    expect(await refuse(settingsFromForm(form, ["returnConditions"]).returnConditions as unknown[])).toBe(
+      "Choose from the listed conditions.",
+    );
+
+    // A row holding more than is allowed is cut to fit when read, never a reason to fail.
+    await db.shopSettings.update({
+      where: { shop: SHOP_A },
+      data: {
+        returnConditions: JSON.stringify([
+          "tags",
+          `must:${"y".repeat(120)}`,
+          ...["1", "2", "3", "4", "5", "6", "7"].map((n) => `never:Thing ${n}`),
+          42,
+        ]),
+      },
+    });
+    const read = (await getSettings(SHOP_A, db)).returnConditions;
+    expect(read).toEqual(["tags", `must:${"y".repeat(80)}`, ...["1", "2", "3", "4", "5"].map((n) => `never:Thing ${n}`)]);
   });
 
   it("saves every return condition, and refuses one that is not on the list", async () => {
     expect((await saveSettings(SHOP_A, { returnConditions: [...RETURN_CONDITIONS] }, db)).ok).toBe(true);
     expect((await getSettings(SHOP_A, db)).returnConditions).toEqual([...RETURN_CONDITIONS]);
-    const odd = await saveSettings(SHOP_A, { returnConditions: ["unused", "whenever"] }, db);
+    const odd = await saveSettings(SHOP_A, { returnConditions: ["packaging", "whenever"] }, db);
     expect(odd.ok).toBe(false);
   });
 
@@ -444,7 +532,7 @@ describe("store policies as picks", () => {
     const settings: AssistantSettings = {
       ...DEFAULT_SETTINGS,
       returnWindow: "30",
-      returnConditions: ["unused", "tags", "no_sale"],
+      returnConditions: ["packaging", "tags", "no_sale"],
       returnShipping: "customer",
       exchanges: "yes",
       refundMethod: "either",
@@ -453,7 +541,7 @@ describe("store policies as picks", () => {
     };
     expect(describeQuickPolicies(settings).split("\n")).toEqual([
       "Returns: accepted within 30 days of delivery.",
-      "Return conditions: Items must be unused and unworn. Tags must still be attached. Sale items cannot be returned.",
+      "Return conditions: Items must be in their original packaging. Tags must still be attached. Sale items cannot be returned.",
       "Return shipping: paid by the customer.",
       "Refunds: the customer chooses between the original payment method and store credit, once the store approves the return.",
       "Exchanges: the store exchanges items. The shopper contacts the store to arrange one.",
@@ -492,7 +580,7 @@ describe("store policies as picks", () => {
     const noReturns = describeQuickPolicies({
       ...DEFAULT_SETTINGS,
       returnWindow: "none",
-      returnConditions: ["unused"],
+      returnConditions: ["packaging"],
       returnShipping: "free",
       refundMethod: "original",
       exchanges: "no",
@@ -545,7 +633,7 @@ describe("store policies as picks", () => {
   it("reads tick boxes, structured answers and switches out of a submitted form", () => {
     const form = new FormData();
     // One tick box per value under one name, or one field with commas: both arrive.
-    form.append("returnConditions", "unused");
+    form.append("returnConditions", "packaging");
     form.append("returnConditions", "tags,receipt");
     form.set("topics", JSON.stringify({ warranty: "1y" }));
     form.set("allowReturns", "on");
@@ -554,7 +642,7 @@ describe("store policies as picks", () => {
     expect(
       settingsFromForm(form, ["returnConditions", "topics", "allowReturns", "allowOrderEdit", "shippingAmount"]),
     ).toEqual({
-      returnConditions: ["unused", "tags", "receipt"],
+      returnConditions: ["packaging", "tags", "receipt"],
       topics: { warranty: "1y" },
       allowReturns: true,
       allowOrderEdit: false,
@@ -697,7 +785,7 @@ describe("store policies as picks", () => {
 
   it("counts the new picks as progress in setup", () => {
     expect(setupProgress(DEFAULT_SETTINGS)).toEqual({ policies: false, details: false });
-    expect(setupProgress({ ...DEFAULT_SETTINGS, returnConditions: ["unused"] }).policies).toBe(true);
+    expect(setupProgress({ ...DEFAULT_SETTINGS, returnConditions: ["packaging"] }).policies).toBe(true);
     expect(setupProgress({ ...DEFAULT_SETTINGS, exchanges: "yes" }).policies).toBe(true);
     expect(setupProgress({ ...DEFAULT_SETTINGS, topics: { warranty: "1y" } }).details).toBe(true);
     // Words left behind after switching back to Shopify's description are not in use.
@@ -1204,6 +1292,8 @@ describe("the settings pages on the server", () => {
           dirty: false,
           handleInput: () => {},
           open: () => {},
+          addCondition: () => {},
+          removeCondition: () => {},
           reset: () => {},
         },
       }),
@@ -1369,6 +1459,39 @@ describe("the merchant's unsaved picks", () => {
     expect(isReturnDays("366")).toBe(false);
   });
 
+  it("keep the store's own return conditions as their boxes stand", () => {
+    let state = initialDraft({
+      ...DEFAULT_SETTINGS,
+      returnConditions: ["tags", "must:In a resaleable state", "never:Clearance items"],
+    });
+    const saved = () => resolveDraft(state).returnConditions;
+    const boxes = () => state.ui.ownConditions.map((own) => `${own.group}:${own.text}`);
+    // Opening the page changes nothing.
+    expect(saved()).toEqual(["tags", "must:In a resaleable state", "never:Clearance items"]);
+
+    // A new box is empty, and an empty box is no condition.
+    state = addOwnCondition(state, "never");
+    expect(boxes()).toEqual(["must:In a resaleable state", "never:Clearance items", "never:"]);
+    expect(saved()).toEqual(["tags", "must:In a resaleable state", "never:Clearance items"]);
+    const added = state.ui.ownConditions.at(-1)!.id;
+    state = applyInput(state, control(`ui.ownCondition.${added}`, "s-text-field", { value: " Final sale items " }));
+    expect(saved()).toEqual(["tags", "must:In a resaleable state", "never:Clearance items", "never:Final sale items"]);
+
+    // Taking one away leaves the others as they are, each still its own box.
+    const first = state.ui.ownConditions.find((own) => own.text === "Clearance items")!.id;
+    state = removeOwnCondition(state, first);
+    expect(saved()).toEqual(["tags", "must:In a resaleable state", "never:Final sale items"]);
+    expect(state.ui.ownConditions.map((own) => own.id)).toContain(added);
+    // Ticking a listed one off and on does not touch them.
+    state = applyInput(state, control("returnConditions", "s-checkbox", { checked: false, value: "tags" }));
+    expect(saved()).toEqual(["must:In a resaleable state", "never:Final sale items"]);
+
+    // No more boxes than a list may hold, and never two with one id.
+    for (let i = 0; i < 10; i += 1) state = addOwnCondition(state, "must");
+    expect(state.ui.ownConditions.filter((own) => own.group === "must")).toHaveLength(5);
+    expect(new Set(state.ui.ownConditions.map((own) => own.id)).size).toBe(state.ui.ownConditions.length);
+  });
+
   it("work out the delivery time from the list, or from the merchant's own two numbers of days", () => {
     const from = (settings: AssistantSettings) => {
       let state = initialDraft(settings);
@@ -1426,7 +1549,7 @@ describe("the merchant's unsaved picks", () => {
     apply(control("assistantName", "s-text-field", { value: "Mia" }));
     // Tick boxes share a name: each adds or removes its own value.
     apply(control("returnConditions", "s-checkbox", { checked: true, value: "tags" }));
-    apply(control("returnConditions", "s-checkbox", { checked: true, value: "unused" }));
+    apply(control("returnConditions", "s-checkbox", { checked: true, value: "packaging" }));
     apply(control("returnConditions", "s-checkbox", { checked: false, value: "tags" }));
 
     expect(resolveDraft(state)).toMatchObject({
@@ -1435,15 +1558,15 @@ describe("the merchant's unsaved picks", () => {
       retentionDays: 90,
       aboutStore: "none",
       assistantName: "Mia",
-      returnConditions: ["unused"],
+      returnConditions: ["packaging"],
     });
     expect(sameDraft(resolveDraft(state), DEFAULT_SETTINGS)).toBe(false);
 
     // Ticking a box off and on again is not a change, whatever order that leaves them in.
-    let ticks = initialDraft({ ...DEFAULT_SETTINGS, returnConditions: ["unused", "tags"] });
-    ticks = applyInput(ticks, control("returnConditions", "s-checkbox", { checked: false, value: "unused" }));
-    ticks = applyInput(ticks, control("returnConditions", "s-checkbox", { checked: true, value: "unused" }));
-    expect(resolveDraft(ticks).returnConditions).toEqual(["unused", "tags"]);
+    let ticks = initialDraft({ ...DEFAULT_SETTINGS, returnConditions: ["packaging", "tags"] });
+    ticks = applyInput(ticks, control("returnConditions", "s-checkbox", { checked: false, value: "packaging" }));
+    ticks = applyInput(ticks, control("returnConditions", "s-checkbox", { checked: true, value: "packaging" }));
+    expect(resolveDraft(ticks).returnConditions).toEqual(["packaging", "tags"]);
 
     // A control the page does not know changes nothing.
     const before = state;

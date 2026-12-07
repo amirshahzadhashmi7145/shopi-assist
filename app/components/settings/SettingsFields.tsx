@@ -38,6 +38,8 @@ import {
   ADDRESS_CHANGE_LABELS,
   ADDRESS_CHANGE_MODES,
   MAX_DELIVERY_DAYS,
+  MAX_OWN_CONDITION,
+  MAX_OWN_CONDITIONS,
   MAX_RETURN_DAYS,
   POLICY_CHOICES,
   POLICY_LABELS,
@@ -45,10 +47,12 @@ import {
   RETURN_CONDITION_GROUPS,
   RETURN_CONDITION_LABELS,
   RETURN_CONDITION_SHORT,
+  type OwnConditionGroup,
   type ReturnCondition,
   SECTIONS,
   SHIPPING_FEES_WITH_AMOUNT,
   TOPICS,
+  readOwnCondition,
   retentionLabel,
   sectionsWithErrors,
   type OrderFormField,
@@ -462,6 +466,18 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
 // Policies
 // ---------------------------------------------------------------------------
 
+/** The two lists of return conditions a store can add its own to. */
+const CONDITION_LISTS = RETURN_CONDITION_GROUPS.filter(
+  (group): group is Extract<(typeof RETURN_CONDITION_GROUPS)[number], { key: OwnConditionGroup }> =>
+    group.key !== "always",
+);
+
+/** What one of the store's own return conditions looks like: shown in the empty box, never saved. */
+const OWN_CONDITION_EXAMPLE: Record<OwnConditionGroup, string> = {
+  must: "e.g. In resaleable condition",
+  never: "e.g. Clearance items",
+};
+
 /** What a note on shipping looks like: shown in the empty box, never saved. */
 const shippingNoteExample = (currency?: string | null) =>
   `Example: We deliver across the country in 3 to 5 business days. Shipping is 5 ${currency || "USD"}, free on orders over 50 ${currency || "USD"}. Orders placed before 2 pm ship the same day.`;
@@ -556,16 +572,61 @@ function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionPr
                       note usually says can be ticked without making the
                       part longer than a screen. */}
                   <Columns>
-                    {RETURN_CONDITION_GROUPS.filter((group) => group.label).map((group) => (
+                    {CONDITION_LISTS.map((group) => (
                       <s-stack key={group.key} direction="block" gap="small-400">
                         <s-text>{group.label}</s-text>
                         {group.conditions.map(returnCondition)}
+                        {/* The store's own, in its words: a box only once it is asked for. */}
+                        {ui.ownConditions
+                          .filter((own) => own.group === group.key)
+                          .map((own) => (
+                            <s-grid key={own.id} gridTemplateColumns="1fr auto" gap="small-300" alignItems="center">
+                              <s-text-field
+                                name={`ui.ownCondition.${own.id}`}
+                                label={`${group.label}: your own`}
+                                labelAccessibilityVisibility="exclusive"
+                                placeholder={OWN_CONDITION_EXAMPLE[group.key]}
+                                defaultValue={own.text}
+                                // Said here and at once, not by a counter: in half a
+                                // card a counter takes the room the words need.
+                                {...errorProp(
+                                  own.text.trim().length > MAX_OWN_CONDITION
+                                    ? `Keep it under ${MAX_OWN_CONDITION} characters.`
+                                    : undefined,
+                                )}
+                              />
+                              <s-button
+                                variant="tertiary"
+                                icon="x"
+                                accessibilityLabel="Remove this condition"
+                                onClick={() => draft.removeCondition(own.id)}
+                              />
+                            </s-grid>
+                          ))}
+                        {ui.ownConditions.filter((own) => own.group === group.key).length <
+                          MAX_OWN_CONDITIONS && (
+                          <s-stack direction="inline">
+                            <s-button
+                              variant="tertiary"
+                              icon="plus"
+                              onClick={() => draft.addCondition(group.key)}
+                            >
+                              Add your own
+                            </s-button>
+                          </s-stack>
+                        )}
                       </s-stack>
                     ))}
                   </Columns>
                   {RETURN_CONDITION_GROUPS.filter((group) => !group.label).flatMap((group) =>
                     group.conditions.map(returnCondition),
                   )}
+                  {/* What the merchant wrote can hold a comma, so it is sent apart from the ticks. */}
+                  <input
+                    type="hidden"
+                    name="returnConditionsOwn"
+                    value={JSON.stringify(draft.draft.returnConditions.filter((entry) => readOwnCondition(entry)))}
+                  />
                   {errors.returnConditions && (
                     <s-text tone="critical">{errors.returnConditions}</s-text>
                   )}

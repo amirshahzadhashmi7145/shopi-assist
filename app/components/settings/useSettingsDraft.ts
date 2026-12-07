@@ -1,11 +1,14 @@
 import { useState } from "react";
 
 import { unsetToEmpty } from "../../assistant/setting-options";
+import type { OwnConditionGroup } from "../../assistant/setting-options";
 import type { AssistantSettings } from "../../assistant/settings.server";
 import {
+  addOwnCondition,
   applyInput,
   initialDraft,
   openBox,
+  removeOwnCondition,
   resolveDraft,
   sameDraft,
   type ControlInput,
@@ -41,6 +44,9 @@ export interface SettingsDraft {
   handleInput: (event: { target: EventTarget | null }) => void;
   /** Shows a text box the merchant asked for. */
   open: (key: OpenKey) => void;
+  /** Adds an empty box for a return condition of the store's own, and takes one away. */
+  addCondition: (group: OwnConditionGroup) => void;
+  removeCondition: (id: string) => void;
   /** For the form's `onReset`: back to the saved settings, as the controls go. */
   reset: () => void;
 }
@@ -58,9 +64,11 @@ export function useSettingsDraft(settings: AssistantSettings): SettingsDraft {
     if (control) setState((current) => applyInput(current, control));
   };
   const open = (key: OpenKey) => setState((current) => openBox(current, key));
+  const addCondition = (group: OwnConditionGroup) => setState((current) => addOwnCondition(current, group));
+  const removeCondition = (id: string) => setState((current) => removeOwnCondition(current, id));
   const reset = () => setState(initialDraft(settings));
 
   const draft = resolveDraft(state);
   const dirty = !sameDraft(draft, resolveDraft(initialDraft(settings)));
-  return { state, draft, dirty, handleInput, open, reset };
+  return { state, draft, dirty, handleInput, open, addCondition, removeCondition, reset };
 }
