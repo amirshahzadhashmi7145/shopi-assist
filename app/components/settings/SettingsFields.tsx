@@ -37,6 +37,7 @@ import {
   ORDER_FORM_LABELS,
   ADDRESS_CHANGE_LABELS,
   ADDRESS_CHANGE_MODES,
+  MAX_DELIVERY_DAYS,
   MAX_RETURN_DAYS,
   POLICY_CHOICES,
   POLICY_LABELS,
@@ -461,6 +462,10 @@ function OrdersSection({ settings, errors, draft }: SectionProps) {
 // Policies
 // ---------------------------------------------------------------------------
 
+/** What a note on shipping looks like: shown in the empty box, never saved. */
+const shippingNoteExample = (currency?: string | null) =>
+  `Example: We deliver across the country in 3 to 5 business days. Shipping is 5 ${currency || "USD"}, free on orders over 50 ${currency || "USD"}. Orders placed before 2 pm ship the same day.`;
+
 function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionProps) {
   const { values, ui } = draft.state;
   const start = initialDraft(settings).ui;
@@ -477,6 +482,7 @@ function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionPr
     />
   );
   const ownWindow = ui.returnWindowMode === CUSTOM;
+  const ownDelivery = ui.deliveryTimeMode === CUSTOM;
   const takesAmount = SHIPPING_FEES_WITH_AMOUNT.includes(values.shippingFee);
 
   // Shopify's own answers are not shown here, and a question it answers is
@@ -609,13 +615,45 @@ function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionPr
               </Reveal>
               {/* Asked only where the store's rates in Shopify do not all say it themselves. */}
               <Reveal open={!(liveRates && shipping.deliveryTimes)}>
-                <Pick
-                  name="deliveryTime"
-                  label="Delivery time"
-                  value={settings.deliveryTime}
-                  options={policyOptions("deliveryTime")}
-                  error={errors.deliveryTime}
-                />
+                <s-stack direction="block" gap="small">
+                  <Pick
+                    name="ui.deliveryTimeMode"
+                    label="Delivery time"
+                    value={start.deliveryTimeMode}
+                    options={[...policyOptions("deliveryTime"), [CUSTOM, "Custom"]]}
+                    error={ownDelivery ? undefined : errors.deliveryTime}
+                  />
+                  {/* A range of the merchant's own: asked for only after "Custom". */}
+                  <Reveal open={ownDelivery}>
+                    {/* One under the other: side by side they are wider than half a card. */}
+                    <s-stack direction="block" gap="small">
+                      <s-number-field
+                        name="ui.deliveryFrom"
+                        label="Shortest delivery time, in business days"
+                        labelAccessibilityVisibility="exclusive"
+                        min={1}
+                        max={MAX_DELIVERY_DAYS}
+                        step={1}
+                        prefix="From"
+                        suffix="days"
+                        defaultValue={start.deliveryFrom}
+                        {...errorProp(ownDelivery ? errors.deliveryTime : undefined)}
+                      />
+                      <s-number-field
+                        name="ui.deliveryTo"
+                        label="Longest delivery time, in business days"
+                        labelAccessibilityVisibility="exclusive"
+                        min={1}
+                        max={MAX_DELIVERY_DAYS}
+                        step={1}
+                        prefix="To"
+                        suffix="days"
+                        defaultValue={start.deliveryTo}
+                      />
+                    </s-stack>
+                  </Reveal>
+                  <input type="hidden" name="deliveryTime" value={draft.draft.deliveryTime} />
+                </s-stack>
               </Reveal>
               {/* Asked only while Shopify's own rates cannot be read. */}
               <Reveal open={!liveRates}>
@@ -652,6 +690,7 @@ function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionPr
                 label={liveRates ? "Your note on shipping (backup only)" : "Your note on shipping"}
                 rows={3}
                 maxLength={1500}
+                placeholder={shippingNoteExample(facts.currencyCode)}
                 defaultValue={settings.shippingInfo}
                 {...errorProp(errors.shippingInfo)}
               />
