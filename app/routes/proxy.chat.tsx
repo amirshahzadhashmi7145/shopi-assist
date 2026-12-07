@@ -20,19 +20,27 @@ import {
 } from "../assistant/proxy-request.server";
 import { getSettings } from "../assistant/settings.server";
 import { isDevelopmentStore, toGraphqlFn } from "../assistant/shopify-clients.server";
+import { NO_FACTS } from "../assistant/store-facts";
+import { getStoredFacts } from "../assistant/store-facts.server";
+import { positionFor } from "../assistant/widget-look";
 import { authenticate } from "../shopify.server";
 
 /**
  * GET: the widget's configuration, all of it set in the app: the name and
- * welcome message, the colour and the corner of the page, and whether the
- * chat is paused, in which case the widget hides itself.
+ * welcome message, the colour, and whether the chat is paused, in which case
+ * the widget hides itself.
  */
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.public.appProxy(request);
   if (!session) {
     return errorJson("not_installed", "Chat is not available for this store.", 404);
   }
-  const settings = await getSettings(session.shop);
+  const [settings, facts] = await Promise.all([
+    getSettings(session.shop),
+    // Only for the corner an older widget is told (see `position` below), so
+    // never a reason to refuse the widget its settings.
+    getStoredFacts(session.shop).catch(() => NO_FACTS),
+  ]);
   return Response.json(
     {
       ok: true,
@@ -40,9 +48,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       ready: getLlmStatus().ready,
       title: settings.assistantName,
       greeting: settings.greeting,
-      // How the widget looks: its colour and the corner of the page it sits in.
+      // The widget's colour.
       accent: settings.accentColor,
-      position: settings.widgetPosition,
+      // For a widget from when the corner of the page was told by the app: a
+      // page still running one sits where the store's own language puts it.
+      // The current widget does not read this: it goes by the language of the
+      // page the shopper is reading.
+      position: positionFor(facts.language),
       // Whether shoppers can give the chat a thumbs-up or thumbs-down.
       ratings: settings.chatRatings,
       // For a widget from when "Buy now" on product cards was a setting: a

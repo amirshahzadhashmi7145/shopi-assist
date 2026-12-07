@@ -79,10 +79,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     // Shipping zones and rates are never kept: read now, shown as they are.
     loadShippingRates(toGraphqlFn(admin, "Admin")),
   ]);
-  // Read once the facts are in: the corner the chat sits in follows the
-  // store's language until the merchant picks one, and on a first visit that
-  // language has only just been learned. Saved before it was, the form would
-  // keep the wrong corner for good.
   const [settings, knowledgeFile] = await Promise.all([
     getSettings(shop),
     // The page never fails for want of the document: it is shown as none.
@@ -295,6 +291,7 @@ function Workspace({
         <s-section heading="Preview">
           <LivePreview
             settings={draft.draft}
+            language={facts.language}
             unsaved={draft.dirty}
             ready={llmReady}
             fetcherKey="settings-preview"

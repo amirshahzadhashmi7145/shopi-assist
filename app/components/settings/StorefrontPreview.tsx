@@ -2,8 +2,8 @@
  * The storefront chat as shoppers will see it, inside the admin.
  *
  * Its look follows what the merchant picks before they save: the name, the
- * welcome message, the colour and the corner of the page the chat bubble
- * sits in. Under it are questions to try, which change with what
+ * welcome message and the colour. The chat bubble sits in the corner the
+ * store's own language puts it in. Under it are questions to try, which change with what
  * is switched on (an order question once order status is on, a return once
  * returns are). They are for the merchant: the questions suggested to
  * shoppers are a theme setting. Messages sent here are answered by the real
@@ -21,6 +21,7 @@ import type { AssistantSettings } from "../../assistant/settings.server";
 import {
   DEFAULT_ACCENT,
   isAccent,
+  positionFor,
   readableOn,
   type WidgetPosition,
 } from "../../assistant/widget-look";
@@ -396,11 +397,18 @@ export function TryAsking({
  */
 export function LivePreview({
   settings,
+  language,
   unsaved,
   ready,
   fetcherKey,
 }: {
   settings: AssistantSettings;
+  /**
+   * The store's own language, as Shopify names it. On the storefront the chat
+   * sits where the language of the shopper's page puts it; the preview has no
+   * such page, and goes by this.
+   */
+  language: string | undefined;
   unsaved: boolean;
   /** The assistant can answer at all. */
   ready: boolean;
@@ -423,7 +431,7 @@ export function LivePreview({
         ratings={settings.chatRatings}
         blocked={blocked}
         accent={settings.accentColor}
-        position={settings.widgetPosition}
+        position={positionFor(language)}
         onSend={thread.send}
         onReset={thread.startOver}
       />

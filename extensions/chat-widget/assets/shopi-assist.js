@@ -143,6 +143,39 @@
     return null;
   }
 
+  // Languages written from right to left, for a browser that cannot say which
+  // way a language runs. The app keeps the same list (widget-look.ts).
+  var RIGHT_TO_LEFT = ["ar", "ckb", "dv", "fa", "he", "ks", "ps", "sd", "ug", "ur", "yi"];
+
+  /**
+   * Whether a language ("ar", "pt-BR") is written from right to left. Anything
+   * that is not a language counts as left to right.
+   */
+  function isRightToLeft(language) {
+    var tag = String(language || "")
+      .trim()
+      .replace(/_/g, "-");
+    if (!/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(tag)) return false;
+    try {
+      var locale = new Intl.Locale(tag);
+      var info = typeof locale.getTextInfo === "function" ? locale.getTextInfo() : locale.textInfo;
+      var direction = info && info.direction;
+      if (direction === "rtl" || direction === "ltr") return direction === "rtl";
+    } catch (error) {
+      // Not a language the browser knows: the list above decides.
+    }
+    return RIGHT_TO_LEFT.indexOf(tag.split("-")[0].toLowerCase()) !== -1;
+  }
+
+  /**
+   * The corner of the page the chat sits in: bottom left where the page's
+   * language is written from right to left, bottom right otherwise. The app
+   * has the same rule (`positionFor` in widget-look.ts).
+   */
+  function positionFor(language) {
+    return isRightToLeft(language) ? "left" : "right";
+  }
+
   /** Picks black or white text for the merchant's accent color. */
   function readableOn(hex) {
     var match = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
@@ -393,10 +426,13 @@
       // name and welcome message the merchant set there.
       title: data.title || "Ava",
       greeting: data.greeting || "Hi there! 👋 Welcome! How can I help you today?",
-      // The colour and the corner of the page are the merchant's picks in the
-      // app as well, and arrive with the name and welcome message.
+      // The colour is the merchant's pick in the app as well, and arrives
+      // with the name and welcome message.
       accent: DEFAULT_ACCENT,
-      position: "right",
+      // The corner of the page is nobody's pick: it follows the language of
+      // the page the shopper is reading, as Shopify names it on the block, so
+      // it is known at once and moves when the shopper switches language.
+      position: positionFor(data.locale || document.documentElement.lang),
       suggestions: [data.suggestion1, data.suggestion2, data.suggestion3].filter(function (s) {
         return s && s.trim();
       }),
@@ -449,8 +485,8 @@
     this.lastFailedMessage = null;
     // False only while the stylesheet is still loading.
     this.stylesReady = !this.config.stylesheet;
-    // False until the app has said which colour and corner the merchant
-    // picked, or could not be asked. See reveal.
+    // False until the app has said which colour the merchant picked, or
+    // could not be asked. See reveal.
     this.lookKnown = false;
     // True when the merchant has paused chat in the app.
     this.pausedByShop = false;
@@ -495,7 +531,8 @@
 
     var wrapper = el("div", "sa");
     this.wrapper = wrapper;
-    this.applyLook(config.accent, config.position);
+    wrapper.setAttribute("data-position", config.position);
+    this.applyLook(config.accent);
     // Held back until nothing is left that would change how it looks: see reveal.
     wrapper.hidden = true;
 
@@ -684,23 +721,21 @@
   };
 
   /**
-   * Draws the widget in a colour and a corner of the page. A value that is
-   * not a colour, or not a corner, changes nothing: the one in use stays.
+   * Draws the widget in a colour. A value that is not a colour changes
+   * nothing: the one in use stays.
    */
-  Widget.prototype.applyLook = function (accent, position) {
+  Widget.prototype.applyLook = function (accent) {
     if (typeof accent === "string" && /^#[0-9a-f]{6}$/i.test(accent)) this.config.accent = accent;
-    if (position === "left" || position === "right") this.config.position = position;
-    this.wrapper.setAttribute("data-position", this.config.position);
     this.wrapper.style.setProperty("--sa-accent", this.config.accent);
     this.wrapper.style.setProperty("--sa-on-accent", readableOn(this.config.accent));
   };
 
   /**
    * Shows the widget once nothing is left that would change how it looks:
-   * its stylesheet has loaded, and the app has said which colour and corner
-   * the merchant picked (or could not be asked). Shown sooner, the bubble
-   * would appear in one colour and corner and then jump to another. A chat
-   * the merchant has paused stays hidden.
+   * its stylesheet has loaded, and the app has said which colour the
+   * merchant picked (or could not be asked). Shown sooner, the bubble would
+   * appear in one colour and then change to another. A chat the merchant has
+   * paused stays hidden.
    */
   Widget.prototype.reveal = function () {
     this.wrapper.hidden = !this.stylesReady || !this.lookKnown || this.pausedByShop;
@@ -708,15 +743,15 @@
 
   /**
    * Applies what the merchant set in the app: the assistant's name and
-   * welcome message, the colour and the corner of the page, and whether chat
-   * is paused. Values are plain text and only ever used as text; the colour
-   * is used only if it is six hex digits.
+   * welcome message, the colour, and whether chat is paused. Values are plain
+   * text and only ever used as text; the colour is used only if it is six hex
+   * digits. The corner of the page is not the app's to say: see `positionFor`.
    */
   Widget.prototype.applyRemoteConfig = function (remote) {
     if (!remote || remote.ok !== true) return;
 
     this.pausedByShop = remote.enabled === false;
-    this.applyLook(remote.accent, remote.position);
+    this.applyLook(remote.accent);
     this.lookKnown = true;
     this.reveal();
     if (this.pausedByShop) return;

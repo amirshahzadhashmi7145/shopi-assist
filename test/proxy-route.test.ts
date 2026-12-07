@@ -20,11 +20,17 @@ const settings = {
   assistantName: "Ava",
   greeting: "Hi there!",
   accentColor: "#2563EB",
-  widgetPosition: "left",
   allowAddressChange: false,
 };
 vi.mock("../app/assistant/settings.server", () => ({
   getSettings: async () => settings,
+}));
+// What is kept of the store, as last read from Shopify: here, its language.
+const storedFacts = vi.fn(async (): Promise<{ syncedAt: string | null; language?: string }> => ({
+  syncedAt: null,
+}));
+vi.mock("../app/assistant/store-facts.server", () => ({
+  getStoredFacts: () => storedFacts(),
 }));
 
 const { action, loader } = await import("../app/routes/proxy.chat");
@@ -235,14 +241,36 @@ describe("GET /proxy/chat", () => {
       enabled: true,
       title: "Ava",
       greeting: "Hi there!",
-      // The color and corner picked in the app's Settings: the widget is told
-      // them here, and nowhere else.
+      // The color picked in the app's Settings: the widget is told it here,
+      // and nowhere else.
       accent: "#2563EB",
-      position: "left",
       // No store can switch "Buy now" off. A page still running a widget from
       // when one could shows the button only when told to, so it is told.
       buyNow: true,
     });
+  });
+
+  it("tells an older widget a corner by the store's own language, and never fails for want of it", async () => {
+    const position = async () => {
+      const response = (await loader({
+        request: new Request(`https://app.example/proxy/chat?shop=${SHOP}`),
+        params: {},
+        context: {},
+      } as unknown as Parameters<typeof loader>[0])) as Response;
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { position: string }).position;
+    };
+    // The current widget goes by the language of the shopper's page and does
+    // not read this. A page still running one from before is told here.
+    expect(await position()).toBe("right");
+    storedFacts.mockResolvedValue({ syncedAt: "2026-12-07T10:00:00.000Z", language: "AR" });
+    expect(await position()).toBe("left");
+    storedFacts.mockResolvedValue({ syncedAt: "2026-12-07T10:00:00.000Z", language: "EN" });
+    expect(await position()).toBe("right");
+    // What is kept of the store could not be read: the widget still gets its settings.
+    storedFacts.mockRejectedValue(new Error("database is locked"));
+    expect(await position()).toBe("right");
+    storedFacts.mockResolvedValue({ syncedAt: null });
   });
 
   it("offers test conveniences only on a development store with an address form to fill in", async () => {

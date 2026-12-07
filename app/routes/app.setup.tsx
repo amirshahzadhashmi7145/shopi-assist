@@ -76,7 +76,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     ),
     loadShippingRates(toGraphqlFn(admin, "Admin")),
   ]);
-  // After the facts: the preview's chat bubble sits where the store's language puts it.
   const settings = await getSettings(shop);
 
   return {
@@ -353,6 +352,7 @@ export default function Setup() {
                   <s-box maxInlineSize="420px">
                     <LivePreview
                       settings={settings}
+                      language={facts.language}
                       unsaved={false}
                       ready={llmReady}
                       fetcherKey="setup-preview"
