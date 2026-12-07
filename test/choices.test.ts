@@ -316,6 +316,7 @@ describe("a reply that only asks about a return", () => {
       "Which of #1012, #1008 or #1007 do you mean? Would you like to return all of it?",
       "Sure, I can help with a return. Which order is it: #1012 or #1008?",
       "Your recent orders are #1012 and #1008. Which one would you like to send back?",
+      "Which of #1012 and #1008 would you like sent back?",
     ]) {
       expect(onlyAsksAboutReturn(reply), reply).toBe(true);
     }
@@ -333,6 +334,9 @@ describe("a reply that only asks about a return", () => {
       // A verdict inside a question is still a verdict.
       "Would you like to return order #1012, which is no longer eligible?",
       "Order #1008 is fine, but can't #1012 only be returned in store?",
+      // And so is something stated as already done.
+      "Would you like to return order #1012, which has already been requested?",
+      "I've sent your return request for #1012, would you like anything else?",
     ]) {
       expect(onlyAsksAboutReturn(reply), reply).toBe(false);
     }

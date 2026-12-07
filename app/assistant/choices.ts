@@ -308,7 +308,8 @@ export function onlyAsksAboutReturn(reply: string): boolean {
     sentence.endsWith("?")
       ? // A question can carry a verdict too: "Would you like to return
         // order #1012, which is no longer eligible?".
-        !RULES_ON_RETURN.test(sentence)
+        // Or something as already done: "…which has already been requested?".
+        !RULES_ON_RETURN.test(sentence) && !STATES_AS_DONE.test(sentence)
       : !NAMES_AN_ORDER.test(sentence) && !RETURN_VERDICT.test(sentence),
   );
 }
@@ -318,6 +319,9 @@ const RETURN_TALK =
 /** A ruling in so many words, wherever it stands in a sentence. */
 const RULES_ON_RETURN =
   /\b(?:returnable|(?:in)?eligib\w*|qualif\w*|too (?:late|old)|no longer|expired|cannot|can(?:['\u2019]t| not| only| still)|could ?n(?:o|['\u2019])t)\b/i;
+/** What a question can still state as done: "already requested", "I've sent your request, anything else?". */
+const STATES_AS_DONE =
+  /\b(?:already|requested|submitted|closed|sent(?! (?:(?:it|them|this|that|something) )?back\b))\b/i;
 /** What a sentence about a return says when it rules on one without naming the order. */
 const RETURN_VERDICT =
   /\b(?:returnable|(?:in)?eligib\w*|qualif\w*|too (?:late|old)|no longer|expired|closed|already|both|neither|none|sent|submitted|requested)\b/i;
