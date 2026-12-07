@@ -122,7 +122,7 @@ function given(element: Element): Record<string, unknown> {
 const TYPED = "s-text-field, s-text-area, s-number-field, s-color-field";
 /**
  * The text boxes a new store sees, both already filled in: the assistant's
- * name, and the code of the chat's color (beside the button that picks one).
+ * name, and the chat's color (Shopify's color field, whose swatch opens a picker).
  */
 const FILLED_IN = ["assistantName", "ui.accentText"];
 
@@ -564,8 +564,6 @@ describe("a feature's own options appear only once it is on", () => {
 });
 
 describe("how the chat looks is picked in the app", () => {
-  const colourButton = (page: ReturnType<typeof open>) =>
-    page.host.querySelector<HTMLInputElement>('input[type="color"][name="ui.accentText"]')!;
   const codeField = (page: ReturnType<typeof open>) =>
     page.host.querySelector<HTMLElement & { value?: string }>('s-color-field[name="ui.accentText"]')!;
   const report = (element: Element, value: string) =>
@@ -574,13 +572,10 @@ describe("how the chat looks is picked in the app", () => {
       element.dispatchEvent(new Event("input", { bubbles: true }));
     });
 
-  it("takes the color from a round button or as a code, with no list of colors over them", () => {
+  it("takes the color in Shopify's color field alone: no list of colors, and no button of the app's own", () => {
     const page = open();
-    // The browser's own color field: pressing it opens the picker, with every color in it.
-    expect(colourButton(page).getAttribute("aria-label")).toBe("Pick a color");
-    // It starts from the color in use, in the small letters such a field takes.
-    expect(colourButton(page).defaultValue).toBe(DEFAULT_ACCENT.toLowerCase());
-    // The field for a color code is there as it was, always, starting from the same color.
+    // The field for a color code, always there, starting from the color in use.
+    // Its own swatch opens a picker, so nothing has to be typed.
     expect(codeField(page).getAttribute("label")).toBe("Your color");
     expect(given(codeField(page)).defaultValue).toBe(DEFAULT_ACCENT);
     expect(page.shown(codeField(page))).toBe(true);
@@ -588,43 +583,34 @@ describe("how the chat looks is picked in the app", () => {
     expect(page.dirty()).toBe(false);
 
     const look = page.find('[data-section="assistant"]')!;
-    // No row of ready-made colors, and no words over one.
+    // No row of ready-made colors, no words over one, and no round button beside the field.
     expect(look.querySelectorAll('input[type="radio"]')).toHaveLength(0);
+    expect(look.querySelectorAll('input[type="color"]')).toHaveLength(0);
     expect(look.textContent).not.toContain("Chat color");
     expect(look.textContent).not.toContain("Custom color");
 
-    // Picked with the button: saved at once in capitals, and the code field is shown it.
-    report(colourButton(page), "#ab12cd");
+    // Picked or typed: saved at once, in capitals.
+    report(codeField(page), "#ab12cd");
     expect(page.saved("accentColor")).toBe("#AB12CD");
     expect(page.draft().accentColor).toBe("#AB12CD");
     expect(page.dirty()).toBe(true);
-    expect(codeField(page).value).toBe("#ab12cd");
-
-    // Typed as a code: the same setting, and the button is shown it.
-    report(codeField(page), "#2563EB");
-    expect(page.saved("accentColor")).toBe("#2563EB");
-    expect(colourButton(page).value).toBe("#2563eb");
-    // Half typed is no color yet: passed on as it stands for the server to
-    // refuse, and the button keeps the last color that was one.
+    // Half typed is no color yet: passed on as it stands for the server to refuse.
     report(codeField(page), "#25");
     expect(page.saved("accentColor")).toBe("#25");
-    expect(colourButton(page).value).toBe("#2563eb");
-    expect(codeField(page).value).toBe("#25");
 
     // Back on the saved color is no change.
-    report(colourButton(page), DEFAULT_ACCENT.toLowerCase());
+    report(codeField(page), DEFAULT_ACCENT.toLowerCase());
     expect(page.dirty()).toBe(false);
   });
 
-  it("a store with a color of its own sees both in that color", () => {
+  it("a store with a color of its own sees the field in that color", () => {
     const page = open({ settings: { ...DEFAULTS, accentColor: "#AB12CD" } });
-    expect(colourButton(page).defaultValue).toBe("#ab12cd");
     expect(given(codeField(page)).defaultValue).toBe("#AB12CD");
     expect(page.saved("accentColor")).toBe("#AB12CD");
     expect(page.dirty()).toBe(false);
   });
 
-  it("says so on the code field when a color is refused", () => {
+  it("says so on the color field when a color is refused", () => {
     const refused = { accentColor: "Pick a colour, or enter one like #1F3D2F." };
     const page = open({ errors: refused });
     expect(codeField(page).getAttribute("error")).toBe(refused.accentColor);

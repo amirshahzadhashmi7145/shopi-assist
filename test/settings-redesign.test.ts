@@ -1377,8 +1377,8 @@ describe("the merchant's unsaved picks", () => {
     expect(openBox(initialDraft(DEFAULT_SETTINGS), "addressForm").ui.open.addressForm).toBe(true);
   });
 
-  it("take the color as the color button or the code field reports it", () => {
-    // The button starts from the color in use, whatever its letters' case.
+  it("take the color as the color field reports it", () => {
+    // The field starts from the color in use, whatever its letters' case.
     expect(initialDraft(DEFAULT_SETTINGS).ui.accentText).toBe(DEFAULT_ACCENT);
     const own = initialDraft({ ...DEFAULT_SETTINGS, accentColor: "#AB12CD" });
     expect(own.ui.accentText).toBe("#AB12CD");
@@ -1388,14 +1388,14 @@ describe("the merchant's unsaved picks", () => {
     const apply = (input: ControlInput) => {
       state = applyInput(state, input);
     };
-    // A browser's color field reports small letters: stored in capitals, so
-    // picking the color already in use is no change.
-    apply(control("ui.accentText", "input", { value: DEFAULT_ACCENT.toLowerCase() }));
+    // Small letters or capitals: stored in capitals, so the color already in
+    // use is no change.
+    apply(control("ui.accentText", "s-color-field", { value: DEFAULT_ACCENT.toLowerCase() }));
     expect(resolveDraft(state).accentColor).toBe(DEFAULT_ACCENT);
     expect(sameDraft(resolveDraft(state), resolveDraft(initialDraft(DEFAULT_SETTINGS)))).toBe(true);
-    apply(control("ui.accentText", "input", { value: "#0a0b0c" }));
+    apply(control("ui.accentText", "s-color-field", { value: "#0a0b0c" }));
     expect(resolveDraft(state).accentColor).toBe("#0A0B0C");
-    // A code typed in the field counts the same, spaces and all.
+    // Spaces round a code are no part of it.
     apply(control("ui.accentText", "s-color-field", { value: " #ab12cd " }));
     expect(resolveDraft(state).accentColor).toBe("#AB12CD");
     // Half typed: handed on as it stands, never quietly swapped for another.

@@ -73,7 +73,6 @@ import {
   Columns,
   Pick,
   Reveal,
-  ColourPick,
   SyncedLine,
   Toggle,
   errorProp,
@@ -271,13 +270,12 @@ function AssistantSection({ settings, errors, draft }: SectionProps) {
       <CardColumn>
         <s-section heading="Appearance">
           <s-stack direction="block" gap="base">
-            <ColourPick
+            {/* Shopify's colour field: a code to type, and its own swatch that opens a picker. */}
+            <s-color-field
               name="ui.accentText"
-              buttonLabel="Pick a color"
-              fieldLabel="Your color"
-              value={start.accentText}
-              picked={ui.accentText}
-              error={errors.accentColor}
+              label="Your color"
+              defaultValue={start.accentText}
+              {...errorProp(errors.accentColor)}
             />
             <input type="hidden" name="accentColor" value={draft.draft.accentColor} />
             <s-choice-list
