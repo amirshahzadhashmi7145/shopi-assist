@@ -27,7 +27,7 @@ import {
   type TopicAnswers,
 } from "../../assistant/setting-options";
 import type { AssistantSettings } from "../../assistant/settings.server";
-import { isAccent, presetFor } from "../../assistant/widget-look";
+import { isAccent } from "../../assistant/widget-look";
 
 /**
  * Parts that stay away until the merchant asks for them: the text boxes for
@@ -47,9 +47,7 @@ export interface DraftUi {
   /** Which welcome message: a preset's position as text, or "custom". */
   greetingMode: string;
   greetingText: string;
-  /** Which colour: one of the swatches' own, or "custom". */
-  accentMode: string;
-  /** The merchant's own colour, as the colour field last reported it. */
+  /** The chat's colour, as the colour button last reported it. */
   accentText: string;
   /** How long returns are taken: "" for not set, a listed length, or "custom". */
   returnWindowMode: string;
@@ -121,8 +119,6 @@ export function initialDraft(settings: AssistantSettings): DraftState {
       // A store always has a welcome message, so there is no "none" here.
       greetingMode: greeting.mode || "0",
       greetingText: greeting.text,
-      accentMode: presetFor(settings.accentColor)?.value ?? CUSTOM,
-      // "Custom" starts from the colour in use, so picking it changes nothing by itself.
       accentText: settings.accentColor,
       returnWindowMode: listedWindow ? settings.returnWindow : CUSTOM,
       // "Custom" starts from the length in use, so picking it changes nothing
@@ -155,7 +151,7 @@ export function initialDraft(settings: AssistantSettings): DraftState {
 }
 
 const UI_TEXT = ["greetingText", "accentText", "returnWindowDays", "deliveryFrom", "deliveryTo"] as const;
-const UI_MODE = ["greetingMode", "accentMode", "returnWindowMode", "deliveryTimeMode"] as const;
+const UI_MODE = ["greetingMode", "returnWindowMode", "deliveryTimeMode"] as const;
 
 /** The state after one control reported a change. Unknown controls change nothing. */
 export function applyInput(state: DraftState, control: ControlInput): DraftState {
@@ -242,12 +238,11 @@ function topicAnswers(ui: DraftUi): TopicAnswers {
 }
 
 /**
- * The colour picked: a swatch's own, or the merchant's. One of their own
- * that is not a colour (the field cleared, or half typed) is passed on as it
- * stands, for the server to refuse by name instead of quietly saving another.
+ * The colour picked, in capitals as it is stored. Anything that is not a
+ * colour is passed on as it stands, for the server to refuse by name instead
+ * of quietly saving another.
  */
 function accentOf(ui: DraftUi): string {
-  if (ui.accentMode !== CUSTOM) return ui.accentMode;
   const own = ui.accentText.trim();
   return isAccent(own) ? own.toUpperCase() : own;
 }

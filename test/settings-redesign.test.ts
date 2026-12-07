@@ -67,7 +67,6 @@ import {
 } from "../app/components/settings/draft";
 import { NO_SHIPPING_RATES, shippingForPage } from "../app/assistant/shipping";
 import {
-  ACCENT_PRESETS,
   DEFAULT_ACCENT,
   isAccent,
   isRightToLeft,
@@ -266,10 +265,7 @@ describe("how the chat looks", () => {
       accentColor: DEFAULT_ACCENT,
       widgetPosition: "right",
     });
-    // Each swatch is a color the widget takes, and the first is the default.
-    expect(ACCENT_PRESETS[0].value).toBe(DEFAULT_ACCENT);
-    for (const preset of ACCENT_PRESETS) expect(isAccent(preset.value), preset.label).toBe(true);
-    expect(new Set(ACCENT_PRESETS.map((preset) => preset.value)).size).toBe(ACCENT_PRESETS.length);
+    expect(isAccent(DEFAULT_ACCENT)).toBe(true);
   });
 
   it("is saved as picked, for this shop only", async () => {
@@ -297,7 +293,7 @@ describe("how the chat looks", () => {
       const refused = await saveSettings(SHOP_A, { accentColor }, db);
       expect(refused, accentColor).toEqual({
         ok: false,
-        errors: { accentColor: "Pick a colour, or enter one like #1F3D2F." },
+        errors: { accentColor: "Pick a color." },
       });
     }
     const corner = await saveSettings(SHOP_A, { widgetPosition: "top" }, db);
@@ -1381,33 +1377,27 @@ describe("the merchant's unsaved picks", () => {
     expect(openBox(initialDraft(DEFAULT_SETTINGS), "addressForm").ui.open.addressForm).toBe(true);
   });
 
-  it("work the color out from a swatch or the merchant's own", () => {
-    // A swatch's color is shown as that swatch, any other as "custom".
-    expect(initialDraft(DEFAULT_SETTINGS).ui).toMatchObject({
-      accentMode: DEFAULT_ACCENT,
-      accentText: DEFAULT_ACCENT,
-    });
-    // Stored in small letters by something older: still the same swatch.
-    expect(initialDraft({ ...DEFAULT_SETTINGS, accentColor: "#be123c" }).ui.accentMode).toBe("#BE123C");
+  it("take the color as the color button reports it", () => {
+    // The button starts from the color in use, whatever its letters' case.
+    expect(initialDraft(DEFAULT_SETTINGS).ui.accentText).toBe(DEFAULT_ACCENT);
     const own = initialDraft({ ...DEFAULT_SETTINGS, accentColor: "#AB12CD" });
-    expect(own.ui).toMatchObject({ accentMode: "custom", accentText: "#AB12CD" });
+    expect(own.ui.accentText).toBe("#AB12CD");
     expect(resolveDraft(own).accentColor).toBe("#AB12CD");
 
     let state = initialDraft(DEFAULT_SETTINGS);
     const apply = (input: ControlInput) => {
       state = applyInput(state, input);
     };
-    // A swatch is a plain radio button: it reports its own value.
-    apply(control("ui.accentMode", "input", { checked: true, value: "#2563EB" }));
-    expect(resolveDraft(state).accentColor).toBe("#2563EB");
-    // Custom starts from the color the store had, not from the swatch just left.
-    apply(control("ui.accentMode", "input", { checked: true, value: "custom" }));
+    // A browser's color field reports small letters: stored in capitals, so
+    // picking the color already in use is no change.
+    apply(control("ui.accentText", "input", { value: DEFAULT_ACCENT.toLowerCase() }));
     expect(resolveDraft(state).accentColor).toBe(DEFAULT_ACCENT);
-    apply(control("ui.accentText", "s-color-field", { value: " #0a0b0c " }));
+    expect(sameDraft(resolveDraft(state), resolveDraft(initialDraft(DEFAULT_SETTINGS)))).toBe(true);
+    apply(control("ui.accentText", "input", { value: "#0a0b0c" }));
     expect(resolveDraft(state).accentColor).toBe("#0A0B0C");
     // Not a color: handed on as it is, so the save is refused instead of
     // going through with a color nobody picked.
-    apply(control("ui.accentText", "s-color-field", { value: "" }));
+    apply(control("ui.accentText", "input", { value: "" }));
     expect(resolveDraft(state).accentColor).toBe("");
     apply(control("widgetPosition", "s-choice-list", { values: ["left"] }));
     expect(resolveDraft(state).widgetPosition).toBe("left");

@@ -65,7 +65,6 @@ import type { StoreFacts } from "../../assistant/store-facts";
 import { Css } from "../Css";
 import { CardColumn, Cards } from "../PageColumns";
 import {
-  ACCENT_PRESETS,
   WIDGET_POSITIONS,
   WIDGET_POSITION_LABELS,
 } from "../../assistant/widget-look";
@@ -74,7 +73,7 @@ import {
   Columns,
   Pick,
   Reveal,
-  Swatches,
+  ColourButton,
   SyncedLine,
   Toggle,
   errorProp,
@@ -272,26 +271,8 @@ function AssistantSection({ settings, errors, draft }: SectionProps) {
       <CardColumn>
         <s-section heading="Appearance">
           <s-stack direction="block" gap="base">
-            <Swatches
-              name="ui.accentMode"
-              label="Chat color"
-              value={start.accentMode}
-              picked={ui.accentMode}
-              options={ACCENT_PRESETS}
-              other={{ value: CUSTOM, label: "Custom color" }}
-            />
-            <Reveal open={ui.accentMode === CUSTOM}>
-              <s-color-field
-                name="ui.accentText"
-                label="Your color"
-                defaultValue={start.accentText}
-                {...errorProp(errors.accentColor)}
-              />
-            </Reveal>
-            {/* Out of sight, a refused colour is still said. */}
-            {errors.accentColor && ui.accentMode !== CUSTOM && (
-              <s-text tone="critical">{errors.accentColor}</s-text>
-            )}
+            <ColourButton name="ui.accentText" label="Chat color" value={start.accentText} />
+            {errors.accentColor && <s-text tone="critical">{errors.accentColor}</s-text>}
             <input type="hidden" name="accentColor" value={draft.draft.accentColor} />
             <s-choice-list
               name="widgetPosition"

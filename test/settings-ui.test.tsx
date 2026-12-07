@@ -12,7 +12,7 @@ import {
   type ShippingRates,
 } from "../app/assistant/shipping";
 import type { StoreFacts } from "../app/assistant/store-facts";
-import { ACCENT_PRESETS, DEFAULT_ACCENT, readableOn } from "../app/assistant/widget-look";
+import { DEFAULT_ACCENT, readableOn } from "../app/assistant/widget-look";
 import {
   SectionNav,
   SettingsFields,
@@ -556,92 +556,46 @@ describe("a feature's own options appear only once it is on", () => {
 });
 
 describe("how the chat looks is picked in the app", () => {
-  type Opened = ReturnType<typeof open>;
-  const swatches = (page: Opened) => [
-    ...page.host.querySelectorAll<HTMLInputElement>('input[type="radio"][name="ui.accentMode"]'),
-  ];
-  /** What a click on a swatch does: the radio button under it is picked, and says so. */
-  const pickSwatch = (page: Opened, value: string) =>
-    act(() => {
-      const input = swatches(page).find((swatch) => swatch.value === value)!;
-      input.checked = true;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-  /** The swatches drawn with a ring round them: the pick as it stands. */
-  const ringed = (page: Opened) =>
-    swatches(page)
-      .filter((swatch) => !(swatch.nextElementSibling as HTMLElement).style.boxShadow.includes("inset"))
-      .map((swatch) => swatch.value);
-
-  it("offers the color as swatches, one click each, starting from the saved one", () => {
+  it("takes the color from one round button: no list of colors, and no code to type", () => {
     const page = open();
-    expect(swatches(page).map((swatch) => [swatch.value, swatch.getAttribute("aria-label")])).toEqual([
-      ...ACCENT_PRESETS.map((preset) => [preset.value, preset.label]),
-      ["custom", "Custom color"],
-    ]);
-    expect(swatches(page).filter((swatch) => swatch.defaultChecked).map((swatch) => swatch.value)).toEqual([
-      DEFAULT_ACCENT,
-    ]);
-    expect(ringed(page)).toEqual([DEFAULT_ACCENT]);
-    expect(page.saved("accentColor")).toBe(DEFAULT_ACCENT);
-    // Nothing to type: the box for a color of one's own waits for Custom.
-    expect(page.isShown("ui.accentText")).toBe(false);
-
-    pickSwatch(page, "#2563EB");
-    expect(ringed(page)).toEqual(["#2563EB"]);
-    expect(page.saved("accentColor")).toBe("#2563EB");
-    expect(page.draft().accentColor).toBe("#2563EB");
-    expect(page.dirty()).toBe(true);
-    expect(page.isShown("ui.accentText")).toBe(false);
-  });
-
-  it("takes a color of the merchant's own after Custom, starting from the one in use", () => {
-    const page = open();
-    pickSwatch(page, "custom");
-    expect(page.isShown("ui.accentText")).toBe(true);
-    expect(given(page.field("ui.accentText")).defaultValue).toBe(DEFAULT_ACCENT);
-    // Picking Custom changes nothing by itself.
+    const button = page.field("ui.accentText") as HTMLInputElement;
+    // The browser's own color field: pressing it opens the picker, with every color in it.
+    expect(button.tagName.toLowerCase()).toBe("input");
+    expect(button.type).toBe("color");
+    expect(button.getAttribute("aria-label")).toBe("Chat color");
+    // It starts from the color in use, in the small letters such a field takes.
+    expect(button.defaultValue).toBe(DEFAULT_ACCENT.toLowerCase());
     expect(page.saved("accentColor")).toBe(DEFAULT_ACCENT);
     expect(page.dirty()).toBe(false);
 
+    const look = page.find('[data-section="assistant"]')!;
+    // Nothing else to pick the color with, and no words beside the button.
+    expect(look.querySelectorAll('input[type="radio"]')).toHaveLength(0);
+    expect(look.querySelector("s-color-field, s-color-picker")).toBeNull();
+    expect(look.textContent).not.toContain("Chat color");
+    expect(look.textContent).not.toContain("Custom color");
+
+    // What the picker reports is the color, at once: stored in capitals.
     page.type("ui.accentText", "#ab12cd");
     expect(page.saved("accentColor")).toBe("#AB12CD");
+    expect(page.draft().accentColor).toBe("#AB12CD");
     expect(page.dirty()).toBe(true);
-    // Cleared, or not a color yet: passed on as it stands for the server to
-    // refuse, never quietly swapped for another.
-    page.type("ui.accentText", "");
-    expect(page.saved("accentColor")).toBe("");
-    page.type("ui.accentText", "#ab1");
-    expect(page.saved("accentColor")).toBe("#ab1");
-
-    // Back to a swatch: the box goes, what was typed in it no longer counts.
-    pickSwatch(page, "#111111");
-    expect(page.isShown("ui.accentText")).toBe(false);
-    expect(page.saved("accentColor")).toBe("#111111");
+    // Back on the saved color is no change.
+    page.type("ui.accentText", DEFAULT_ACCENT.toLowerCase());
+    expect(page.dirty()).toBe(false);
   });
 
-  it("a store with a color of its own sees Custom picked and its color in the box", () => {
+  it("a store with a color of its own sees the button in that color", () => {
     const page = open({ settings: { ...DEFAULTS, accentColor: "#AB12CD" } });
-    expect(swatches(page).filter((swatch) => swatch.defaultChecked).map((swatch) => swatch.value)).toEqual([
-      "custom",
-    ]);
-    expect(page.isShown("ui.accentText")).toBe(true);
-    expect(given(page.field("ui.accentText")).defaultValue).toBe("#AB12CD");
+    expect((page.field("ui.accentText") as HTMLInputElement).defaultValue).toBe("#ab12cd");
     expect(page.saved("accentColor")).toBe("#AB12CD");
     expect(page.dirty()).toBe(false);
   });
 
-  it("says so when a color is refused, wherever the merchant is looking", () => {
-    const refused = { accentColor: "Pick a colour, or enter one like #1F3D2F." };
-    const custom = open({ settings: { ...DEFAULTS, accentColor: "#AB12CD" }, errors: refused });
-    expect(custom.field("ui.accentText").getAttribute("error")).toBe(refused.accentColor);
-
-    act(() => root?.unmount());
-    document.body.replaceChildren();
-    // With a swatch picked the box is out of sight, so the message is not left in it.
-    const swatch = open({ errors: refused });
-    expect(swatch.isShown("ui.accentText")).toBe(false);
-    expect(swatch.find('[data-section="assistant"]')!.textContent).toContain(refused.accentColor);
+  it("says so when a color is refused", () => {
+    const refused = { accentColor: "Pick a color." };
+    const page = open({ errors: refused });
+    expect(page.find('[data-section="assistant"]')!.textContent).toContain(refused.accentColor);
   });
 
   it("picks the corner of the page from two", () => {

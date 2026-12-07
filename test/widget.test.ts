@@ -4,7 +4,17 @@ import { join } from "node:path";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ACCENT_PRESETS, DEFAULT_ACCENT, readableOn } from "../app/assistant/widget-look";
+import { DEFAULT_ACCENT, readableOn } from "../app/assistant/widget-look";
+
+/** Colours a merchant might pick, dark and light: the app offers every colour, so these stand for them. */
+const ACCENT_PRESETS = [
+  { value: DEFAULT_ACCENT, label: "Forest green" },
+  { value: "#111111", label: "Black" },
+  { value: "#2563EB", label: "Blue" },
+  { value: "#BE123C", label: "Raspberry" },
+  { value: "#FDE047", label: "Yellow" },
+  { value: "#FFFFFF", label: "White" },
+] as const;
 
 // The widget is a classic script: importing it once registers
 // `window.ShopiAssist.mount`, which each test then calls on a fresh mount point.

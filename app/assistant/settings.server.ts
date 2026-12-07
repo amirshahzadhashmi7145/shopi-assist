@@ -92,7 +92,7 @@ export const settingsSchema = z.object({
   accentColor: z
     .string()
     .trim()
-    .refine(isAccent, "Pick a colour, or enter one like #1F3D2F.")
+    .refine(isAccent, "Pick a color.")
     .transform((colour) => colour.toUpperCase()),
   widgetPosition: choice(WIDGET_POSITIONS),
   // What the assistant may do with an order that already exists.

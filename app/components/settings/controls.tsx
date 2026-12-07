@@ -98,94 +98,73 @@ export function Reveal({
   );
 }
 
-/** A colour not in the row of swatches: any at all, so it is drawn as every colour. */
+/** Every colour, round the button: it takes any of them. */
 const ANY_COLOUR =
   "conic-gradient(#ef4444, #f59e0b, #eab308, #22c55e, #06b6d4, #3b82f6, #a855f7, #ec4899, #ef4444)";
 
 /**
- * The radio button under each swatch is kept, clear of the eye, so the row
- * works as any group of radio buttons does: arrow keys, the form's reset,
- * the unsaved-changes bar. Only the keyboard's place in it needs drawing.
+ * The browser's own colour field, drawn as a circle of the colour picked.
+ * What a browser puts round its swatch (a box, a border) is taken off, and
+ * the keyboard's place on it is drawn, since the outline went with the box.
  */
-const SWATCH_CSS = `
-.shopi-swatch-input:focus-visible + .shopi-swatch {
+const COLOUR_CSS = `
+.shopi-colour {
+  appearance: none;
+  -webkit-appearance: none;
+  display: block;
+  inline-size: 36px;
+  block-size: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+.shopi-colour::-webkit-color-swatch-wrapper { padding: 0; }
+.shopi-colour::-webkit-color-swatch { border: 0; border-radius: 50%; }
+.shopi-colour::-moz-color-swatch { border: 0; border-radius: 50%; }
+.shopi-colour:focus-visible {
   outline: 2px solid #005bd3;
-  outline-offset: 3px;
+  outline-offset: 7px;
 }`;
 
 /**
- * A colour picked by eye from a row of swatches, with one more for a colour
- * of the merchant's own. Plain radio buttons drawn as circles: Shopify's own
- * list of choices shows text only.
+ * Any colour at all, from one round button: pressing it opens the browser's
+ * colour picker, and the button shows the colour picked, inside a ring of
+ * every colour. No list of colours to choose from and no code to type: both
+ * were here once, and were taken out for this.
  */
-export function Swatches({
+export function ColourButton({
   name,
   label,
   value,
-  picked,
-  options,
-  other,
 }: {
   name: string;
+  /** Read out, and shown on hover: the button has no words of its own. */
   label: string;
-  /** The saved pick, which the row starts from. */
+  /** The saved colour, which the button starts from: "#" and six hex digits. */
   value: string;
-  /** The pick as it stands now, which gets the ring. */
-  picked: string;
-  options: ReadonlyArray<{ value: string; label: string }>;
-  /** The last swatch: any other colour. */
-  other: { value: string; label: string };
 }) {
-  const swatches = [
-    ...options.map((option) => ({ ...option, fill: option.value })),
-    { ...other, fill: ANY_COLOUR },
-  ];
   return (
-    <s-stack direction="block" gap="small-200">
-      <Css rules={SWATCH_CSS} />
-      <s-text>{label}</s-text>
-      <div role="radiogroup" aria-label={label} style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
-        {swatches.map((swatch) => (
-          <label
-            key={swatch.value}
-            title={swatch.label}
-            style={{ position: "relative", display: "inline-flex", width: 32, height: 32 }}
-          >
-            <input
-              type="radio"
-              className="shopi-swatch-input"
-              name={name}
-              value={swatch.value}
-              aria-label={swatch.label}
-              defaultChecked={swatch.value === value}
-              style={{
-                position: "absolute",
-                inset: 0,
-                width: "100%",
-                height: "100%",
-                margin: 0,
-                opacity: 0,
-                cursor: "pointer",
-              }}
-            />
-            <span
-              className="shopi-swatch"
-              aria-hidden="true"
-              style={{
-                width: "100%",
-                height: "100%",
-                borderRadius: "50%",
-                background: swatch.fill,
-                boxShadow:
-                  swatch.value === picked
-                    ? "0 0 0 2px #ffffff, 0 0 0 4px #303030"
-                    : "inset 0 0 0 1px rgba(0, 0, 0, 0.18)",
-              }}
-            />
-          </label>
-        ))}
-      </div>
-    </s-stack>
+    <div style={{ display: "flex" }}>
+      <Css rules={COLOUR_CSS} />
+      <span
+        title={label}
+        style={{ display: "inline-flex", padding: 3, borderRadius: "50%", background: ANY_COLOUR }}
+      >
+        <span style={{ display: "inline-flex", padding: 2, borderRadius: "50%", background: "#ffffff" }}>
+          <input
+            type="color"
+            className="shopi-colour"
+            name={name}
+            aria-label={label}
+            // A colour field takes small letters only, and shows black for anything else.
+            defaultValue={value.toLowerCase()}
+          />
+        </span>
+      </span>
+    </div>
   );
 }
 
