@@ -707,17 +707,20 @@ function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionPr
                 />
               </Reveal>
             </Columns>
-            {/* Always within reach: a note that has fallen behind must be easy to change or clear. */}
+            {/*
+              Always within reach: a note that has fallen behind must be easy to change or clear.
+              Named for what it is to the merchant, a note of their own that they may leave out.
+              (It once said it was for "when Shopify can't be read", which nobody understood.)
+              When it is used is not the page's to explain: while Shopify answers, never.
+            */}
             <AddOwnWords
               open={ui.open.shippingInfo}
-              label={
-                liveRates ? "Add a note for when Shopify can't be read" : "Add a note in your own words"
-              }
+              label="Add a custom note on shipping (optional)"
               onOpen={() => draft.open("shippingInfo")}
             >
               <s-text-area
                 name="shippingInfo"
-                label={liveRates ? "Your note on shipping (backup only)" : "Your note on shipping"}
+                label="Custom note on shipping (optional)"
                 rows={3}
                 maxLength={1500}
                 placeholder={shippingNoteExample(facts.currencyCode)}
