@@ -155,6 +155,7 @@ model Conversation {
   messages   Message[]
   orders     ConversationOrder[]
   title      ConversationTitle?
+  resolutions ResolutionEntry[]
 
   @@index([shop, audience, updatedAt])
   @@index([shop, customerId])
@@ -177,6 +178,37 @@ model ConversationTitle {
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@index([shop])
+}
+
+// The resolution ledger: whether the assistant resolved what a customer came
+// for, as the model judged it once the chat had gone quiet. A line is added
+// for each verdict and its words are never changed: when a chat goes on and
+// is judged again, a new line is added and the earlier one is only marked as
+// replaced. Written by the server alone, for customer chats (never the
+// merchant's test chats or the store assistant's), and deleted with its chat.
+model ResolutionEntry {
+  id             String       @id @default(cuid())
+  shop           String
+  conversationId String
+  // "resolved", "unresolved", or "none" (the customer asked for nothing).
+  outcome        String
+  // Why, in a few of the model's words: one plain line, with no link, email
+  // address or phone number in it. Empty where its words were not fit to keep.
+  reason         String       @default("")
+  // What the verdict was read from: how long the chat was, how the customer
+  // had rated it, whether a return request had been sent from it, and which
+  // model judged.
+  messageCount   Int
+  rating         String?
+  returnSent     Boolean      @default(false)
+  model          String       @default("")
+  judgedAt       DateTime     @default(now())
+  // True once a later line has replaced this one. The one thing ever changed on a line.
+  superseded     Boolean      @default(false)
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([shop, superseded, outcome])
+  @@index([conversationId, superseded])
 }
 
 model Message {

@@ -53,6 +53,7 @@ describe("the filters in the page's address", () => {
       customer: "guest",
       when: "week",
       order: "with_order",
+      outcome: "all",
       // Rounded up to a whole step, and never past the most that is listed.
       show: 150,
     });
@@ -182,6 +183,9 @@ describe("finding conversations", () => {
       title: "",
       titleDue: false,
       orders: ["#1005"],
+      // Not judged yet.
+      outcome: null,
+      outcomeReason: "",
     });
     // The customer's id itself never leaves the server.
     expect(JSON.stringify(list)).not.toContain("gid://shopify/Customer");
@@ -299,6 +303,8 @@ describe("the Conversations page", () => {
     title: "",
     titleDue: false,
     orders: [],
+    outcome: null,
+    outcomeReason: "",
     ...over,
   });
   const detail: ConversationDetail = {
@@ -308,6 +314,7 @@ describe("the Conversations page", () => {
     signedIn: true,
     rating: "up",
     orders: [{ name: "#1005", adminId: "100500" }],
+    verdicts: [],
     messages: [
       { id: "m1", role: "user", content: "Where is <b>order</b> 1005?", at: "2026-12-04T10:00:00.000Z" },
       { id: "m2", role: "assistant", content: "It is **on its way**. See [tracking](https://track.example/1).", at: "2026-12-04T10:00:20.000Z" },
@@ -523,12 +530,57 @@ describe("the Conversations page", () => {
     expect(said).toContain("Ratings are switched off, so customers are not asked.");
   });
 
-  it("offers a search and four lists to narrow by, none with an empty option", () => {
+  it("says how a chat came out, as the model judged it, on its row and where it is open", () => {
+    const page = draw({
+      rows: [
+        row("a", { outcome: "resolved", outcomeReason: "Explained the return window" }),
+        row("b", { outcome: "unresolved" }),
+        row("c", { outcome: "none" }),
+        row("d"),
+      ],
+      open: {
+        ...detail,
+        verdicts: [
+          { outcome: "resolved", reason: "Gave the <b>order</b> status", judgedAt: "2026-12-04T11:00:00.000Z", messageCount: 4, superseded: false },
+          { outcome: "unresolved", reason: "Order not found", judgedAt: "2026-12-04T10:40:00.000Z", messageCount: 2, superseded: true },
+        ],
+      },
+    });
+    const badge = (id: string) => page.host.querySelector(`[data-conversation="${id}"] [data-outcome]`);
+    expect(badge("a")!.textContent).toBe("Resolved");
+    expect(badge("a")!.getAttribute("tone")).toBe("success");
+    expect(badge("b")!.textContent).toBe("Not resolved");
+    expect(badge("b")!.getAttribute("tone")).toBe("critical");
+    expect(badge("c")!.textContent).toBe("Nothing asked");
+    // A chat not judged yet says nothing.
+    expect(badge("d")).toBeNull();
+
+    // Where the chat is open: the verdict that stands, why, whose it is, and how it was judged before.
+    const verdict = page.host.querySelector("[data-verdict]")!;
+    expect(verdict.getAttribute("data-verdict")).toBe("resolved");
+    expect(verdict.querySelector("s-badge")!.textContent).toBe("Resolved");
+    expect(verdict.textContent).toContain("Gave the <b>order</b> status. Judged by AI, ");
+    expect(verdict.textContent).toContain("Before the chat went on: not resolved");
+    // The model's words are text, never markup.
+    expect(verdict.querySelector("b")).toBeNull();
+
+    // A chat with no verdict has no such line.
+    act(() => root!.unmount());
+    expect(draw({ open: detail }).host.querySelector("[data-verdict]")).toBeNull();
+  });
+
+  it("offers a search and five lists to narrow by, none with an empty option", () => {
     const page = draw();
     const bar = page.host.querySelector("[data-filters]")!;
     expect(bar.querySelector("s-search-field")!.getAttribute("name")).toBe("q");
     const picks = [...bar.querySelectorAll("s-select")];
-    expect(picks.map((pick) => pick.getAttribute("name"))).toEqual(["when", "rating", "customer", "order"]);
+    expect(picks.map((pick) => pick.getAttribute("name"))).toEqual(["when", "rating", "customer", "order", "outcome"]);
+    expect([...picks[4].querySelectorAll("s-option")].map((option) => [option.getAttribute("value"), option.textContent])).toEqual([
+      ["all", "Any outcome"],
+      ["resolved", "Resolved"],
+      ["unresolved", "Not resolved"],
+      ["unjudged", "Not judged yet"],
+    ]);
     expect([...picks[1].querySelectorAll("s-option")].map((option) => [option.getAttribute("value"), option.textContent])).toEqual([
       ["all", "Any rating"],
       ["up", "Thumbs up"],

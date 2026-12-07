@@ -15,6 +15,8 @@ import {
   LIST_MAX,
   ORDER_FILTER_LABELS,
   ORDER_FILTERS,
+  OUTCOME_FILTER_LABELS,
+  OUTCOME_FILTERS,
   RATING_FILTER_LABELS,
   RATING_FILTERS,
   SEARCH_MAX,
@@ -23,13 +25,14 @@ import {
   type ConversationFilters,
 } from "../assistant/conversation-filters";
 import type { ConversationDetail, ConversationSummary } from "../assistant/conversation-list.server";
+import { OUTCOME_LABELS, type Outcome } from "../assistant/resolution-ledger";
 import { countMatches, searchPattern, splitByMatches } from "../assistant/text-search";
 import { Css } from "./Css";
 import { RichText } from "./RichText";
 
 /** The names of the filters a control can change. */
-export type FilterName = "q" | "rating" | "customer" | "when" | "order";
-const FILTER_NAMES: readonly string[] = ["q", "rating", "customer", "when", "order"];
+export type FilterName = "q" | "rating" | "customer" | "when" | "order" | "outcome";
+const FILTER_NAMES: readonly string[] = ["q", "rating", "customer", "when", "order", "outcome"];
 
 export interface ConversationsInboxProps {
   /** The shop's domain, for links to its orders in the Shopify admin. */
@@ -173,6 +176,18 @@ const INBOX_CSS = `
   line-height: 18px;
   overflow-wrap: anywhere;
 }
+.shopi-verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  color: #616161;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "San Francisco", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
 .shopi-mark {
   padding: 0 1px;
   border-radius: 3px;
@@ -254,6 +269,22 @@ function RatingBadge({ rating }: { rating: "up" | "down" | null }) {
   return null;
 }
 
+const OUTCOME_TONES: Record<Outcome, "success" | "critical" | "neutral"> = {
+  resolved: "success",
+  unresolved: "critical",
+  none: "neutral",
+};
+
+/** How the chat came out, as the model judged it. Nothing while it has not been judged. */
+function OutcomeBadge({ outcome }: { outcome: Outcome | null }) {
+  if (!outcome) return null;
+  return (
+    <s-badge tone={OUTCOME_TONES[outcome]} data-outcome={outcome}>
+      {OUTCOME_LABELS[outcome]}
+    </s-badge>
+  );
+}
+
 /** One list to pick from, named for what it narrows. */
 function FilterPick<T extends string>({
   name,
@@ -300,7 +331,7 @@ export function ConversationFiltersBar({
     <s-section accessibilityLabel="Narrow the conversations">
       <div onInput={changed} data-filters>
         <s-grid
-          gridTemplateColumns="repeat(auto-fit, minmax(150px, 1fr))"
+          gridTemplateColumns="repeat(auto-fit, minmax(140px, 1fr))"
           gap="small-200"
           alignItems="end"
         >
@@ -319,6 +350,7 @@ export function ConversationFiltersBar({
           <FilterPick name="rating" label="Rating" value={filters.rating} options={RATING_FILTERS} labels={RATING_FILTER_LABELS} />
           <FilterPick name="customer" label="Customer" value={filters.customer} options={CUSTOMER_FILTERS} labels={CUSTOMER_FILTER_LABELS} />
           <FilterPick name="order" label="Topic" value={filters.order} options={ORDER_FILTERS} labels={ORDER_FILTER_LABELS} />
+          <FilterPick name="outcome" label="Outcome" value={filters.outcome} options={OUTCOME_FILTERS} labels={OUTCOME_FILTER_LABELS} />
           {isFiltered(filters) && (
             <s-stack direction="inline">
               <s-button variant="tertiary" onClick={onClear}>
@@ -379,6 +411,7 @@ function Row({
         <span className="shopi-chat-row-when">
           {formatWhen(row.updatedAt)} · {messages(row.messageCount)}
         </span>
+        <OutcomeBadge outcome={row.outcome} />
         <RatingBadge rating={row.rating} />
         {row.signedIn && <s-badge tone="info">Signed in</s-badge>}
         {row.orders.map((order) => (
@@ -454,6 +487,10 @@ function Thread({
     thread.current?.querySelector(".shopi-mark")?.scrollIntoView?.({ block: "center" });
   }, [open.id, source]);
 
+  // The verdict that stands for the chat, and how it was judged before it went on.
+  const verdict = open.verdicts.find((line) => !line.superseded) ?? null;
+  const earlier = open.verdicts.filter((line) => line !== verdict);
+
   return (
     <>
       <div className="shopi-inbox-head" data-open={open.id}>
@@ -462,6 +499,20 @@ function Thread({
           <s-text color="subdued">
             Last activity {formatWhen(open.updatedAt)} · {messages(open.messages.length)}
           </s-text>
+          {verdict && (
+            <div className="shopi-verdict" data-verdict={verdict.outcome}>
+              <OutcomeBadge outcome={verdict.outcome} />
+              {/* The model's words, drawn as text. */}
+              <span>
+                {verdict.reason ? `${verdict.reason}. ` : ""}
+                Judged by AI, {formatWhen(verdict.judgedAt)}
+                {earlier.length > 0 &&
+                  `. Before the chat went on: ${earlier
+                    .map((line) => OUTCOME_LABELS[line.outcome].toLowerCase())
+                    .join(", then ")}`}
+              </span>
+            </div>
+          )}
         </s-stack>
         <s-stack direction="inline" gap="small-200" alignItems="center">
           <s-badge tone={open.signedIn ? "info" : "neutral"}>{open.signedIn ? "Signed in" : "Guest"}</s-badge>

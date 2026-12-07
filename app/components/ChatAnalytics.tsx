@@ -5,6 +5,7 @@
  */
 import type { ReactNode } from "react";
 
+import { resolvedShare, type OutcomeCounts } from "../assistant/resolution-ledger";
 import type { ChatAnalytics } from "../assistant/store.server";
 import { formatUsd, formatUsdFine, type UsageCost } from "../assistant/usage";
 
@@ -167,11 +168,17 @@ function costEach(micros: number): string {
 /** How the storefront chat has been used lately, from the chats on record. */
 export function ChatAnalyticsSection({
   analytics,
+  outcomes,
   cost,
   retentionDays,
   notice,
 }: {
   analytics: ChatAnalytics;
+  /**
+   * How the chats of the last 30 days came out, as the model judged them
+   * once they had gone quiet. Left out when it could not be read.
+   */
+  outcomes?: OutcomeCounts | null;
   /** What the assistant's answers have cost this month. Left out when no price is known. */
   cost?: UsageCost | null;
   retentionDays: number;
@@ -182,6 +189,8 @@ export function ChatAnalyticsSection({
   const rated = ratings.up + ratings.down;
   const notRated = Math.max(0, conversations.last30 - rated);
   const guests = Math.max(0, conversations.last30 - signedIn);
+  const judged = outcomes ? outcomes.resolved + outcomes.unresolved + outcomes.none : 0;
+  const notJudged = Math.max(0, conversations.last30 - judged);
   const busiest = Math.max(1, ...perDay.map((day) => day.count));
   const share = (part: number, whole: number) =>
     whole > 0 ? `${Math.round((part / whole) * 100)}%` : "0%";
@@ -235,7 +244,22 @@ export function ChatAnalyticsSection({
           ) : null}
         </s-grid>
 
-        <s-grid gridTemplateColumns="repeat(auto-fit, minmax(210px, 1fr))" gap="base">
+        <s-grid gridTemplateColumns={`repeat(auto-fit, minmax(${outcomes ? 180 : 210}px, 1fr))`} gap="base">
+          {outcomes ? (
+            <Ring
+              title="Resolved, last 30 days"
+              figure={resolvedShare(outcomes) || "0%"}
+              caption="resolved"
+              empty="No chat has been judged yet."
+              // Whose verdict it is, in a line that costs the page no height it does not have.
+              footnote={notJudged > 0 ? `Judged by AI. ${notJudged} not judged yet.` : "Judged by AI."}
+              slices={[
+                { label: "Resolved", value: outcomes.resolved, color: CHART.blue },
+                { label: "Not resolved", value: outcomes.unresolved, color: CHART.orange },
+                { label: "Nothing asked", value: outcomes.none, color: CHART.rest },
+              ]}
+            />
+          ) : null}
           <Ring
             title="Ratings, last 30 days"
             figure={share(ratings.up, rated)}

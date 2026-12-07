@@ -217,11 +217,13 @@ describe("the cost on the home page", () => {
     lengths: { one: 4, few: 6, many: 2 },
     perDay: Array.from({ length: 7 }, (_, index) => ({ date: `2026-12-0${index + 1}`, count: index })),
   };
-  const draw = (cost?: UsageCost | null) => {
+  const draw = (cost?: UsageCost | null, outcomes?: { resolved: number; unresolved: number; none: number } | null) => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
-    act(() => root.render(<ChatAnalyticsSection analytics={ANALYTICS} cost={cost} retentionDays={30} />));
+    act(() =>
+      root.render(<ChatAnalyticsSection analytics={ANALYTICS} cost={cost} outcomes={outcomes} retentionDays={30} />),
+    );
     const words = host.textContent ?? "";
     act(() => root.unmount());
     host.remove();
@@ -256,6 +258,27 @@ describe("the cost on the home page", () => {
     const words = draw({ month: "December", soFarMicros: 0, replies: 0, projectedMicros: 0, lastMonthMicros: null });
     expect(words).toContain("Cost this month (USD)$0.00No replies yet this month");
     expect(words).toContain("Estimated for December (USD)$0.00At this month's pace so far");
+  });
+
+  it("says how many chats were resolved, of those in which something was asked, and whose verdict that is", () => {
+    // 6 of the 8 chats that asked for something; the 2 greetings are left out of the share.
+    const words = draw(null, { resolved: 6, unresolved: 2, none: 2 });
+    expect(words).toContain("Resolved, last 30 days");
+    expect(words).toContain("75%");
+    // 12 chats in the 30 days, 10 judged.
+    expect(words).toContain("Judged by AI. 2 not judged yet.");
+    expect(draw(null, { resolved: 6, unresolved: 4, none: 2 })).toContain("Judged by AI.");
+    expect(draw(null, { resolved: 6, unresolved: 4, none: 2 })).not.toContain("not judged yet");
+    // Nothing judged yet is said so, not drawn as nought.
+    const none = draw(null, { resolved: 0, unresolved: 0, none: 0 });
+    expect(none).toContain("No chat has been judged yet.");
+    // Where the ledger could not be read, the page has no such ring and is none the worse.
+    for (const missing of [null, undefined]) {
+      const without = draw(null, missing);
+      expect(without).not.toContain("Resolved, last 30 days");
+      expect(without).not.toContain("Judged by AI");
+      expect(without).toContain("How the chat is doing");
+    }
   });
 
   it("has room at the end of its heading line for what is waiting on the merchant", () => {
