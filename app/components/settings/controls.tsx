@@ -7,7 +7,7 @@
  * from and never pushed a new one, so nothing the merchant has picked is
  * overwritten while they are still choosing.
  */
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import { UNSET } from "../../assistant/setting-options";
 
@@ -95,6 +95,79 @@ export function Reveal({
       )}
     </div>
   );
+}
+
+/**
+ * The name Shopify's colour field gives the roundness of its swatch. Its ending
+ * changes with Shopify's releases, so it is read from the field, never written here.
+ */
+const SWATCH_RADIUS = /--p-border-radius-preview[\w-]*/;
+
+/**
+ * Makes the swatch in Shopify's colour field a circle, and says whether it
+ * could. The swatch is Shopify's to draw: all that is done is to give the
+ * field another value for the one measure its own style sheet reads for the
+ * swatch's corners. Where that measure is not found (the field not drawn yet,
+ * or drawn another way by a later release) nothing is touched and the swatch
+ * stays square: a look, never something the page depends on.
+ */
+export function roundSwatch(field: HTMLElement): boolean {
+  try {
+    const root = field.shadowRoot;
+    if (!root) return false;
+    const written = [
+      ...Array.from(root.adoptedStyleSheets ?? []).flatMap((sheet) =>
+        Array.from(sheet.cssRules, (rule) => rule.cssText),
+      ),
+      ...Array.from(root.querySelectorAll("style"), (style) => style.textContent ?? ""),
+    ];
+    for (const text of written) {
+      const name = SWATCH_RADIUS.exec(text)?.[0];
+      if (name) {
+        field.style.setProperty(name, "50%");
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/** How often, and for how long, the field is looked at until Shopify has drawn it. */
+const SWATCH_TRIES = 40;
+const SWATCH_WAIT_MS = 50;
+
+/**
+ * The chat's colour: Shopify's colour field, with a code to type and a swatch
+ * that opens a colour picker. The swatch is round here (see `roundSwatch`).
+ */
+export function ColourField({
+  name,
+  label,
+  value,
+  error,
+}: {
+  name: string;
+  label: string;
+  /** The saved colour, which the field starts from. */
+  value: string;
+  error?: string;
+}) {
+  const field = useRef<HTMLElementTagNameMap["s-color-field"]>(null);
+  useEffect(() => {
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = () => {
+      if (field.current && roundSwatch(field.current)) return;
+      tries += 1;
+      if (tries < SWATCH_TRIES) timer = setTimeout(look, SWATCH_WAIT_MS);
+    };
+    look();
+    return () => clearTimeout(timer);
+  }, []);
+
+  return <s-color-field ref={field} name={name} label={label} defaultValue={value} {...errorProp(error)} />;
 }
 
 /** Two columns where there is room, one where there is not. */

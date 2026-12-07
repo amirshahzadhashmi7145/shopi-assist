@@ -70,6 +70,7 @@ import {
 } from "../../assistant/widget-look";
 import {
   AddOwnWords,
+  ColourField,
   Columns,
   Pick,
   Reveal,
@@ -270,12 +271,11 @@ function AssistantSection({ settings, errors, draft }: SectionProps) {
       <CardColumn>
         <s-section heading="Appearance">
           <s-stack direction="block" gap="base">
-            {/* Shopify's colour field: a code to type, and its own swatch that opens a picker. */}
-            <s-color-field
+            <ColourField
               name="ui.accentText"
               label="Your color"
-              defaultValue={start.accentText}
-              {...errorProp(errors.accentColor)}
+              value={start.accentText}
+              error={errors.accentColor}
             />
             <input type="hidden" name="accentColor" value={draft.draft.accentColor} />
             <s-choice-list

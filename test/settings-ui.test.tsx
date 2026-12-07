@@ -18,6 +18,7 @@ import {
   SettingsFields,
   type KnowledgeFileControl,
 } from "../app/components/settings/SettingsFields";
+import { roundSwatch } from "../app/components/settings/controls";
 import { PreviewWindow, TryAsking } from "../app/components/settings/StorefrontPreview";
 import { useSettingsDraft } from "../app/components/settings/useSettingsDraft";
 
@@ -601,6 +602,32 @@ describe("how the chat looks is picked in the app", () => {
     // Back on the saved color is no change.
     report(codeField(page), DEFAULT_ACCENT.toLowerCase());
     expect(page.dirty()).toBe(false);
+  });
+
+  it("makes the field's swatch round by the measure the field itself reads, whatever Shopify names it", () => {
+    // Shopify's field as it is really drawn: its own style sheet, out of the
+    // page's reach, reads one measure for the swatch's corners.
+    const drawn = (css: string) => {
+      const field = document.createElement("s-color-field");
+      field.attachShadow({ mode: "open" }).innerHTML = `<style>${css}</style><div class="color-preview"></div>`;
+      return field;
+    };
+    const field = drawn(".color-preview { border-radius: var(--p-border-radius-preview-f4125,.25rem); }");
+    expect(roundSwatch(field)).toBe(true);
+    expect(field.style.getPropertyValue("--p-border-radius-preview-f4125")).toBe("50%");
+
+    // The ending of that name changes with Shopify's releases: read, not written here.
+    const later = drawn(".color-preview { border-radius: var(--p-border-radius-preview-9zz01,.25rem); }");
+    expect(roundSwatch(later)).toBe(true);
+    expect(later.style.getPropertyValue("--p-border-radius-preview-9zz01")).toBe("50%");
+
+    // Drawn another way, or not drawn yet: nothing is touched, and nothing breaks.
+    const other = drawn(".swatch { border-radius: 4px; }");
+    expect(roundSwatch(other)).toBe(false);
+    expect(other.getAttribute("style")).toBeNull();
+    expect(roundSwatch(document.createElement("s-color-field"))).toBe(false);
+    // As in these tests, where Shopify's components are plain elements: the page still stands.
+    expect(codeField(open()).getAttribute("style")).toBeNull();
   });
 
   it("a store with a color of its own sees the field in that color", () => {
