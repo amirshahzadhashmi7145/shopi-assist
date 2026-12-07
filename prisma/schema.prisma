@@ -114,7 +114,11 @@ model ShopSettings {
   processingTime      String  @default("") // "same_day" | "1_2" | "3_5"
   deliveryTime        String  @default("") // business days, shortest_longest: "3_5", or the merchant's own "10_20"
   shipsTo             String  @default("") // "domestic" | "international"
-  // Comma-separated: "unused,packaging,tags,receipt,no_sale,no_custom".
+  // A JSON list: the listed conditions that are ticked ("packaging", "tags"),
+  // then the store's own, each as its list and its words ("must:Not opened",
+  // "never:Clearance items"), with "-off" after the list for one that is
+  // unticked and kept for later ("must-off:Not opened"). Rows from before
+  // the store's own hold the listed ones comma-separated; both are read.
   returnConditions    String  @default("")
   exchanges           String  @default("") // "yes" | "no"
   refundMethod        String  @default("") // "original" | "credit" | "either"

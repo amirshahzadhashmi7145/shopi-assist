@@ -21,7 +21,7 @@
  * Everything sits inside the page's own <form>. Parts and options that are
  * out of sight stay on the page, so what they hold is still saved.
  */
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   KNOWLEDGE_FILE_ACCEPT,
   KNOWLEDGE_FILE_ERRORS,
@@ -74,7 +74,7 @@ import {
   Toggle,
   errorProp,
 } from "./controls";
-import { initialDraft } from "./draft";
+import { initialDraft, type OwnCondition } from "./draft";
 import type { SettingsDraft } from "./useSettingsDraft";
 
 interface SectionProps {
@@ -451,6 +451,59 @@ const shippingNoteExample = (currency?: string | null) => {
   return `Example: We deliver across the country in 3 to 5 business days. Shipping is ${money(5)}, free on orders over ${money(50)}. Orders placed before 2 pm ship the same day.`;
 };
 
+/**
+ * Where one of the store's own return conditions is typed, after "Add your
+ * own": a text box that becomes a tick box, like the listed ones, on Add or
+ * the Enter key. The Enter key is kept from the form, which it would save.
+ * Added with nothing typed, or left with the Escape key, the box goes away:
+ * half a card has no room for a button to say so as well.
+ */
+function OwnConditionBox({
+  own,
+  list,
+  onAdd,
+  onCancel,
+}: {
+  own: OwnCondition;
+  /** The list it is for, as its heading says it. */
+  list: string;
+  onAdd: () => void;
+  onCancel: () => void;
+}) {
+  const box = useRef<HTMLElementTagNameMap["s-text-field"]>(null);
+  // Asked for a moment ago: ready to type in, without another press.
+  useEffect(() => {
+    box.current?.focus?.();
+  }, []);
+  const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Enter") onAdd();
+    else onCancel();
+  };
+  return (
+    <div onKeyDownCapture={onKey}>
+      <s-grid gridTemplateColumns="1fr auto" gap="small-300" alignItems="start">
+        <s-text-field
+          ref={box}
+          name={`ui.ownCondition.${own.id}`}
+          label={`${list}: your own`}
+          labelAccessibilityVisibility="exclusive"
+          placeholder={OWN_CONDITION_EXAMPLE[own.group]}
+          defaultValue={own.text}
+          // Said here and at once, not by a counter: in half a
+          // card a counter takes the room the words need.
+          {...errorProp(
+            own.text.trim().length > MAX_OWN_CONDITION ? `Keep it under ${MAX_OWN_CONDITION} characters.` : undefined,
+          )}
+        />
+        <s-button onClick={onAdd}>Add</s-button>
+      </s-grid>
+    </div>
+  );
+}
+
 function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionProps) {
   const { values, ui } = draft.state;
   const start = initialDraft(settings).ui;
@@ -545,45 +598,48 @@ function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionPr
                       <s-stack key={group.key} direction="block" gap="small-400">
                         <s-text>{group.label}</s-text>
                         {group.conditions.map(returnCondition)}
-                        {/* The store's own, in its words: a box only once it is asked for. */}
+                        {/* The store's own: tick boxes like the ones above, in its words. */}
                         {ui.ownConditions
                           .filter((own) => own.group === group.key)
-                          .map((own) => (
-                            <s-grid key={own.id} gridTemplateColumns="1fr auto" gap="small-300" alignItems="center">
-                              <s-text-field
-                                name={`ui.ownCondition.${own.id}`}
-                                label={`${group.label}: your own`}
-                                labelAccessibilityVisibility="exclusive"
-                                placeholder={OWN_CONDITION_EXAMPLE[group.key]}
-                                defaultValue={own.text}
-                                // Said here and at once, not by a counter: in half a
-                                // card a counter takes the room the words need.
-                                {...errorProp(
-                                  own.text.trim().length > MAX_OWN_CONDITION
-                                    ? `Keep it under ${MAX_OWN_CONDITION} characters.`
-                                    : undefined,
-                                )}
+                          .map((own) =>
+                            own.typing ? (
+                              <OwnConditionBox
+                                key={own.id}
+                                own={own}
+                                list={group.label}
+                                onAdd={() => draft.commitCondition(own.id)}
+                                onCancel={() => draft.removeCondition(own.id)}
                               />
+                            ) : (
+                              <s-grid key={own.id} gridTemplateColumns="1fr auto" gap="small-300" alignItems="center">
+                                <s-checkbox
+                                  name={`ui.ownConditionOn.${own.id}`}
+                                  label={own.text}
+                                  accessibilityLabel={`${group.label}: ${own.text}`}
+                                  {...(own.on ? { defaultChecked: true } : {})}
+                                />
+                                <s-button
+                                  variant="tertiary"
+                                  icon="x"
+                                  accessibilityLabel={`Remove: ${own.text}`}
+                                  onClick={() => draft.removeCondition(own.id)}
+                                />
+                              </s-grid>
+                            ),
+                          )}
+                        {/* One at a time, and only while the list has room for another. */}
+                        {ui.ownConditions.filter((own) => own.group === group.key).length < MAX_OWN_CONDITIONS &&
+                          !ui.ownConditions.some((own) => own.group === group.key && own.typing) && (
+                            <s-stack direction="inline">
                               <s-button
                                 variant="tertiary"
-                                icon="x"
-                                accessibilityLabel="Remove this condition"
-                                onClick={() => draft.removeCondition(own.id)}
-                              />
-                            </s-grid>
-                          ))}
-                        {ui.ownConditions.filter((own) => own.group === group.key).length <
-                          MAX_OWN_CONDITIONS && (
-                          <s-stack direction="inline">
-                            <s-button
-                              variant="tertiary"
-                              icon="plus"
-                              onClick={() => draft.addCondition(group.key)}
-                            >
-                              Add your own
-                            </s-button>
-                          </s-stack>
-                        )}
+                                icon="plus"
+                                onClick={() => draft.addCondition(group.key)}
+                              >
+                                Add your own
+                              </s-button>
+                            </s-stack>
+                          )}
                       </s-stack>
                     ))}
                   </Columns>

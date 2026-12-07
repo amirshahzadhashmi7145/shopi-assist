@@ -15,6 +15,7 @@ import {
   MAX_OWN_CONDITIONS,
   SHIPPING_FEES_WITH_AMOUNT,
   cleanReturnConditions,
+  conditionsInForce,
   cleanTopicAnswers,
   describeReturnConditions,
   isDeliveryTime,
@@ -208,7 +209,9 @@ function storedConditions(value: unknown): string[] {
     const own = readOwnCondition(entry);
     if (!own) return [entry];
     count[own.group] = (count[own.group] ?? 0) + 1;
-    return count[own.group] > MAX_OWN_CONDITIONS ? [] : [ownCondition(own.group, own.text.slice(0, MAX_OWN_CONDITION).trim())];
+    return count[own.group] > MAX_OWN_CONDITIONS
+      ? []
+      : [ownCondition(own.group, own.text.slice(0, MAX_OWN_CONDITION).trim(), own.on)];
   });
 }
 
@@ -459,7 +462,8 @@ export function setupProgress(settings: AssistantSettings) {
         settings.shippingFee,
         settings.returnPolicy,
         settings.shippingInfo,
-      ].some((value) => value.length > 0) || settings.returnConditions.length > 0,
+        // One of the store's own that is unticked is kept, and is nothing to tell.
+      ].some((value) => value.length > 0) || conditionsInForce(settings.returnConditions).length > 0,
     details:
       (settings.aboutStore === "custom" && settings.businessDescription.length > 0) ||
       Object.keys(settings.topics).length > 0 ||
