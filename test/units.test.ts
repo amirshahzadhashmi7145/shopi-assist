@@ -757,6 +757,22 @@ describe("system prompts", () => {
     // A paid order's cancellation is spoken of only where orders can be cancelled.
     const addressOnly = buildSystemPrompt({ ...input, audience: "shopper", abilities: { ...base, changeAddress: true } });
     expect(addressOnly).not.toMatch(/cancellation request/);
+    // And only what is on is said to happen on a card: the rest is said to be off.
+    expect(addressOnly).toMatch(/Here a shopper can change its delivery address, and it happens only when they press the button/);
+    expect(addressOnly).toMatch(/You cannot cancel an order or change its items: for that, tell the shopper to contact the store/);
+    expect(addressOnly).not.toMatch(/Cancelling an order or changing it/);
+    const noItems = buildSystemPrompt({
+      ...input,
+      audience: "shopper",
+      abilities: { ...base, cancelOrder: true, changeAddress: true },
+    });
+    expect(noItems).toMatch(/Here a shopper can cancel an order or change its delivery address, and it happens only when they press/);
+    expect(noItems).toMatch(/call it a request\. You cannot change its items: for that, tell the shopper to contact the store/);
+
+    // Order status off does not take the other order tools with it.
+    const statusOff = buildSystemPrompt({ ...input, audience: "shopper", abilities: base });
+    expect(statusOff).toMatch(/You cannot give an order's status or tracking.*Your other order tools still work/);
+    expect(statusOff).not.toMatch(/You cannot look up orders/);
   });
 
   it("tells the assistant when the shopper is signed in", () => {
@@ -770,6 +786,37 @@ describe("system prompts", () => {
     });
     expect(signedIn).toMatch(/This shopper is signed in to their account\. Their own recent orders need no proof: never ask them for an email address or phone number for one of those/);
     expect(signedIn).toContain("#1007 (on their account: they are signed in) is an order already proved to be theirs");
+
+    // With several, the newest is marked: "where is my latest order?" was
+    // answered with "which order?" and three buttons.
+    const several = buildSystemPrompt({
+      ...input,
+      audience: "shopper",
+      orderLookupEnabled: true,
+      signedIn: true,
+      knownOrders: [
+        { id: "gid://shopify/Order/12", name: "#1012", source: "customer", latest: true },
+        { id: "gid://shopify/Order/8", name: "#1008", source: "customer" },
+      ],
+      latestMessage: "where is my latest order?",
+    });
+    expect(several).toContain("#1012 (on their account: they are signed in; the latest order on their account), #1008 (on their account: they are signed in) are orders");
+    expect(several).toMatch(/their latest when they ask for their latest, last or most recent order, or ask which when that is unclear/);
+    expect(signedIn).not.toMatch(/latest order on their account/);
+    // Their latest stays on the list however many orders the chat proved before it.
+    const long = buildSystemPrompt({
+      ...input,
+      audience: "shopper",
+      orderLookupEnabled: true,
+      signedIn: true,
+      knownOrders: [
+        ...[1001, 1002, 1003, 1004, 1005].map((n) => ({ id: `gid://shopify/Order/${n}`, name: `#${n}`, source: "verified" as const })),
+        { id: "gid://shopify/Order/12", name: "#1012", source: "customer" as const, latest: true },
+      ],
+      latestMessage: "where is my latest order?",
+    });
+    expect(long).toContain("#1012 (on their account: they are signed in; the latest order on their account), #1001");
+    expect(long).not.toContain("#1005");
 
     const noOrders = buildSystemPrompt({
       ...input,

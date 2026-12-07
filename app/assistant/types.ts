@@ -79,6 +79,8 @@ export interface KnownOrder {
   id: string;
   /** "#1005" */
   name: string;
+  /** True for the newest order on a signed-in shopper's account. */
+  latest?: boolean;
   /**
    * "verified" by number plus email or phone, or the shopper's own because
    * they are signed in ("customer"). "placed" is from when the chat took

@@ -33,9 +33,15 @@ export default function App() {
   const [waitingReturns, setWaitingReturns] = useState<number | null>(null);
   useEffect(() => {
     let current = true;
+    let asked = 0;
     const ask = () => {
+      asked += 1;
+      const mine = asked;
       void readWaitingReturns().then((waiting) => {
-        if (current && waiting !== undefined) setWaitingReturns(waiting);
+        // Only a number, and only the answer to the latest question: a
+        // slow earlier answer does not put an old count back, and a count
+        // Shopify could not give leaves the last one standing.
+        if (current && mine === asked && typeof waiting === "number") setWaitingReturns(waiting);
       });
     };
     ask();

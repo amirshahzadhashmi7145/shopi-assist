@@ -240,6 +240,18 @@ describe("the cost on the home page", () => {
     expect(words).toContain("Estimated for December (USD)$15.50Last month: $4.00");
   });
 
+  it("says a reply costs under a tenth of a cent in plain words", () => {
+    const words = draw({
+      month: "December",
+      soFarMicros: 21_000,
+      replies: 111,
+      projectedMicros: 100_000,
+      lastMonthMicros: 0,
+    });
+    expect(words).toContain("111 replies, under $0.001 each");
+    expect(words).not.toContain("about under");
+  });
+
   it("says so when there is nothing yet, and when there was no last month", () => {
     const words = draw({ month: "December", soFarMicros: 0, replies: 0, projectedMicros: 0, lastMonthMicros: null });
     expect(words).toContain("Cost this month (USD)$0.00No replies yet this month");

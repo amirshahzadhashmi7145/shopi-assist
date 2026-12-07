@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { readWaitingReturns } from "../app/components/waiting-returns";
 
@@ -23,6 +23,12 @@ vi.mock("../app/assistant/chat-returns.server", () => ({
     return count;
   },
 }));
+
+// Each test starts from the same answer, whatever ran before it.
+beforeEach(() => {
+  count = 3;
+  asked.length = 0;
+});
 
 const { loader } = await import("../app/routes/app.returns-waiting");
 const load = async (url: string) => {
