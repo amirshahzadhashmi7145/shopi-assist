@@ -37,7 +37,7 @@ function refusal(order: ActionOrder, reason: Blocker, returnsOn: boolean): strin
   }
   return `Order ${order.name} is already being prepared or has shipped, so it can no longer be cancelled or changed. Tell the shopper plainly.${
     returnsOn
-      ? " Once it arrives they can ask for a return, which you can help with: say that much and no more, since whether anything on it can be returned is not known from this."
+      ? " Once it arrives they can ask for a return, which you can help with: say that much and no more: nothing here tells which of its items that would cover."
       : " Suggest contacting the store."
   }`;
 }
