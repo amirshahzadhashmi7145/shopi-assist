@@ -1604,7 +1604,10 @@ describe("request_return", () => {
       ["gid://shopify/FulfillmentLineItem/3", "Ski Wax", 3],
     );
     const lines = (admin: ReturnType<typeof fakeGraphql>) =>
-      (admin.calls.at(-1)!.variables!.input as { returnLineItems: Array<Record<string, unknown>> }).returnLineItems;
+      // The request itself: the order's tag is added after it.
+      (admin.calls.filter((call) => call.variables?.input).at(-1)!.variables!.input as {
+        returnLineItems: Array<Record<string, unknown>>;
+      }).returnLineItems;
 
     // Everything that can be returned, each in full.
     const allAdmin = fakeGraphql({ orders: { nodes: [order] } }, three, reasons, created);
