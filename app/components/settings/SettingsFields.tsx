@@ -73,7 +73,7 @@ import {
   Columns,
   Pick,
   Reveal,
-  ColourButton,
+  ColourPick,
   SyncedLine,
   Toggle,
   errorProp,
@@ -271,8 +271,14 @@ function AssistantSection({ settings, errors, draft }: SectionProps) {
       <CardColumn>
         <s-section heading="Appearance">
           <s-stack direction="block" gap="base">
-            <ColourButton name="ui.accentText" label="Chat color" value={start.accentText} />
-            {errors.accentColor && <s-text tone="critical">{errors.accentColor}</s-text>}
+            <ColourPick
+              name="ui.accentText"
+              buttonLabel="Pick a color"
+              fieldLabel="Your color"
+              value={start.accentText}
+              picked={ui.accentText}
+              error={errors.accentColor}
+            />
             <input type="hidden" name="accentColor" value={draft.draft.accentColor} />
             <s-choice-list
               name="widgetPosition"

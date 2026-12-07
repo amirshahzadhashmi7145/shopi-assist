@@ -293,7 +293,7 @@ describe("how the chat looks", () => {
       const refused = await saveSettings(SHOP_A, { accentColor }, db);
       expect(refused, accentColor).toEqual({
         ok: false,
-        errors: { accentColor: "Pick a color." },
+        errors: { accentColor: "Pick a colour, or enter one like #1F3D2F." },
       });
     }
     const corner = await saveSettings(SHOP_A, { widgetPosition: "top" }, db);
@@ -1377,7 +1377,7 @@ describe("the merchant's unsaved picks", () => {
     expect(openBox(initialDraft(DEFAULT_SETTINGS), "addressForm").ui.open.addressForm).toBe(true);
   });
 
-  it("take the color as the color button reports it", () => {
+  it("take the color as the color button or the code field reports it", () => {
     // The button starts from the color in use, whatever its letters' case.
     expect(initialDraft(DEFAULT_SETTINGS).ui.accentText).toBe(DEFAULT_ACCENT);
     const own = initialDraft({ ...DEFAULT_SETTINGS, accentColor: "#AB12CD" });
@@ -1395,6 +1395,12 @@ describe("the merchant's unsaved picks", () => {
     expect(sameDraft(resolveDraft(state), resolveDraft(initialDraft(DEFAULT_SETTINGS)))).toBe(true);
     apply(control("ui.accentText", "input", { value: "#0a0b0c" }));
     expect(resolveDraft(state).accentColor).toBe("#0A0B0C");
+    // A code typed in the field counts the same, spaces and all.
+    apply(control("ui.accentText", "s-color-field", { value: " #ab12cd " }));
+    expect(resolveDraft(state).accentColor).toBe("#AB12CD");
+    // Half typed: handed on as it stands, never quietly swapped for another.
+    apply(control("ui.accentText", "s-color-field", { value: "#ab1" }));
+    expect(resolveDraft(state).accentColor).toBe("#ab1");
     // Not a color: handed on as it is, so the save is refused instead of
     // going through with a color nobody picked.
     apply(control("ui.accentText", "input", { value: "" }));

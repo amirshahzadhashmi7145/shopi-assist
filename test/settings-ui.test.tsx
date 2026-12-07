@@ -120,6 +120,11 @@ function given(element: Element): Record<string, unknown> {
   return key ? (element as unknown as Record<string, Record<string, unknown>>)[key] : {};
 }
 const TYPED = "s-text-field, s-text-area, s-number-field, s-color-field";
+/**
+ * The text boxes a new store sees, both already filled in: the assistant's
+ * name, and the code of the chat's color (beside the button that picks one).
+ */
+const FILLED_IN = ["assistantName", "ui.accentText"];
 
 function Page({
   settings,
@@ -231,10 +236,13 @@ describe("the words on the page", () => {
 });
 
 describe("Settings without typing", () => {
-  it("asks a new store to type nothing: the only text box on show is the assistant's name, already filled in", () => {
+  it("asks a new store to type nothing: the only text boxes on show are the assistant's name and the color's code, both already filled in", () => {
     const page = open();
-    expect(page.typedOnShow()).toEqual(["assistantName"]);
+    expect(page.typedOnShow()).toEqual(FILLED_IN);
     expect(given(page.field("assistantName")).defaultValue).toBe("Ava");
+    expect(
+      given(page.host.querySelector('s-color-field[name="ui.accentText"]')!).defaultValue,
+    ).toBe(DEFAULT_ACCENT);
     // Features are switches, policies and answers are lists.
     expect(page.host.querySelectorAll("s-switch[name]").length).toBe(7);
     expect(page.host.querySelectorAll("s-select").length).toBeGreaterThan(10);
@@ -387,13 +395,13 @@ describe("a feature's own options appear only once it is on", () => {
     page.toggle("allowAddressChange", true);
     expect(page.shown(optionsButton()!)).toBe(true);
     for (const name of picks) expect(page.isShown(name)).toBe(false);
-    expect(page.typedOnShow()).toEqual(["assistantName"]);
+    expect(page.typedOnShow()).toEqual(FILLED_IN);
 
     page.press("Address form options");
     for (const name of picks) expect(page.isShown(name)).toBe(true);
     expect(page.shown(optionsButton()!)).toBe(false);
     // Three picks from lists: still nothing to type.
-    expect(page.typedOnShow()).toEqual(["assistantName"]);
+    expect(page.typedOnShow()).toEqual(FILLED_IN);
 
     page.toggle("allowAddressChange", false);
     for (const name of picks) {
@@ -556,46 +564,70 @@ describe("a feature's own options appear only once it is on", () => {
 });
 
 describe("how the chat looks is picked in the app", () => {
-  it("takes the color from one round button: no list of colors, and no code to type", () => {
+  const colourButton = (page: ReturnType<typeof open>) =>
+    page.host.querySelector<HTMLInputElement>('input[type="color"][name="ui.accentText"]')!;
+  const codeField = (page: ReturnType<typeof open>) =>
+    page.host.querySelector<HTMLElement & { value?: string }>('s-color-field[name="ui.accentText"]')!;
+  const report = (element: Element, value: string) =>
+    act(() => {
+      Object.assign(element, { value });
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+  it("takes the color from a round button or as a code, with no list of colors over them", () => {
     const page = open();
-    const button = page.field("ui.accentText") as HTMLInputElement;
     // The browser's own color field: pressing it opens the picker, with every color in it.
-    expect(button.tagName.toLowerCase()).toBe("input");
-    expect(button.type).toBe("color");
-    expect(button.getAttribute("aria-label")).toBe("Chat color");
+    expect(colourButton(page).getAttribute("aria-label")).toBe("Pick a color");
     // It starts from the color in use, in the small letters such a field takes.
-    expect(button.defaultValue).toBe(DEFAULT_ACCENT.toLowerCase());
+    expect(colourButton(page).defaultValue).toBe(DEFAULT_ACCENT.toLowerCase());
+    // The field for a color code is there as it was, always, starting from the same color.
+    expect(codeField(page).getAttribute("label")).toBe("Your color");
+    expect(given(codeField(page)).defaultValue).toBe(DEFAULT_ACCENT);
+    expect(page.shown(codeField(page))).toBe(true);
     expect(page.saved("accentColor")).toBe(DEFAULT_ACCENT);
     expect(page.dirty()).toBe(false);
 
     const look = page.find('[data-section="assistant"]')!;
-    // Nothing else to pick the color with, and no words beside the button.
+    // No row of ready-made colors, and no words over one.
     expect(look.querySelectorAll('input[type="radio"]')).toHaveLength(0);
-    expect(look.querySelector("s-color-field, s-color-picker")).toBeNull();
     expect(look.textContent).not.toContain("Chat color");
     expect(look.textContent).not.toContain("Custom color");
 
-    // What the picker reports is the color, at once: stored in capitals.
-    page.type("ui.accentText", "#ab12cd");
+    // Picked with the button: saved at once in capitals, and the code field is shown it.
+    report(colourButton(page), "#ab12cd");
     expect(page.saved("accentColor")).toBe("#AB12CD");
     expect(page.draft().accentColor).toBe("#AB12CD");
     expect(page.dirty()).toBe(true);
+    expect(codeField(page).value).toBe("#ab12cd");
+
+    // Typed as a code: the same setting, and the button is shown it.
+    report(codeField(page), "#2563EB");
+    expect(page.saved("accentColor")).toBe("#2563EB");
+    expect(colourButton(page).value).toBe("#2563eb");
+    // Half typed is no color yet: passed on as it stands for the server to
+    // refuse, and the button keeps the last color that was one.
+    report(codeField(page), "#25");
+    expect(page.saved("accentColor")).toBe("#25");
+    expect(colourButton(page).value).toBe("#2563eb");
+    expect(codeField(page).value).toBe("#25");
+
     // Back on the saved color is no change.
-    page.type("ui.accentText", DEFAULT_ACCENT.toLowerCase());
+    report(colourButton(page), DEFAULT_ACCENT.toLowerCase());
     expect(page.dirty()).toBe(false);
   });
 
-  it("a store with a color of its own sees the button in that color", () => {
+  it("a store with a color of its own sees both in that color", () => {
     const page = open({ settings: { ...DEFAULTS, accentColor: "#AB12CD" } });
-    expect((page.field("ui.accentText") as HTMLInputElement).defaultValue).toBe("#ab12cd");
+    expect(colourButton(page).defaultValue).toBe("#ab12cd");
+    expect(given(codeField(page)).defaultValue).toBe("#AB12CD");
     expect(page.saved("accentColor")).toBe("#AB12CD");
     expect(page.dirty()).toBe(false);
   });
 
-  it("says so when a color is refused", () => {
-    const refused = { accentColor: "Pick a color." };
+  it("says so on the code field when a color is refused", () => {
+    const refused = { accentColor: "Pick a colour, or enter one like #1F3D2F." };
     const page = open({ errors: refused });
-    expect(page.find('[data-section="assistant"]')!.textContent).toContain(refused.accentColor);
+    expect(codeField(page).getAttribute("error")).toBe(refused.accentColor);
   });
 
   it("picks the corner of the page from two", () => {
@@ -1185,7 +1217,7 @@ describe("the document the assistant reads", () => {
     expect(part(page).closest('[data-section="knowledge"]')).not.toBeNull();
     expect(part(page).textContent).toBe("Upload a PDF or text file");
     // Nothing to type, and no file input left in the settings form to count as a change.
-    expect(page.typedOnShow()).toEqual(["assistantName"]);
+    expect(page.typedOnShow()).toEqual(FILLED_IN);
     expect(page.host.querySelector('input[type="file"]')).toBeNull();
 
     await press(page, "Upload a PDF or text file");

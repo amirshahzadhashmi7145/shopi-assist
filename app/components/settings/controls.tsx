@@ -1,15 +1,17 @@
 /**
  * The few building blocks every part of Settings is made of: a switch, a
- * list to pick from, a row of colours, a place that stays hidden until it is
- * needed, and a line that says something came from Shopify.
+ * list to pick from, a colour, a place that stays hidden until it is needed,
+ * and a line that says something came from Shopify.
  *
  * The controls keep their own state. They are given the saved value to start
  * from and never pushed a new one, so nothing the merchant has picked is
- * overwritten while they are still choosing.
+ * overwritten while they are still choosing. (The colour is two controls for
+ * one value: there, the one not used is shown what the other picked.)
  */
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import { UNSET } from "../../assistant/setting-options";
+import { isAccent } from "../../assistant/widget-look";
 import { Css } from "../Css";
 
 export const errorProp = (message: string | undefined) => (message ? { error: message } : {});
@@ -130,40 +132,81 @@ const COLOUR_CSS = `
 }`;
 
 /**
- * Any colour at all, from one round button: pressing it opens the browser's
- * colour picker, and the button shows the colour picked, inside a ring of
- * every colour. No list of colours to choose from and no code to type: both
- * were here once, and were taken out for this.
+ * The chat's colour, picked two ways that are one: a round button in the
+ * colour picked, inside a ring of every colour, which opens the browser's
+ * colour picker; and beside it Shopify's colour field, for a colour code.
+ * Each shows what the other picked. The row of ready-made colours that was
+ * here, and the words over it, were taken out.
  */
-export function ColourButton({
+export function ColourPick({
   name,
-  label,
+  buttonLabel,
+  fieldLabel,
   value,
+  picked,
+  error,
 }: {
   name: string;
-  /** Read out, and shown on hover: the button has no words of its own. */
-  label: string;
-  /** The saved colour, which the button starts from: "#" and six hex digits. */
+  /** Read out for the round button, and shown on hover: it has no words of its own. */
+  buttonLabel: string;
+  fieldLabel: string;
+  /** The saved colour, which both start from: "#" and six hex digits. */
   value: string;
+  /** The colour as it stands now, as whichever of the two was used last reported it. */
+  picked: string;
+  error?: string;
 }) {
+  const button = useRef<HTMLInputElement>(null);
+  const field = useRef<HTMLElementTagNameMap["s-color-field"]>(null);
+  // Both are left to themselves, like every control here: only the one that
+  // was not used is told. A code half typed is no colour yet, so the button
+  // keeps the last one that was.
+  useEffect(() => {
+    const colour = picked.trim();
+    if (button.current && isAccent(colour) && button.current.value !== colour.toLowerCase()) {
+      button.current.value = colour.toLowerCase();
+    }
+    if (field.current && (field.current.value ?? "").trim().toLowerCase() !== colour.toLowerCase()) {
+      field.current.value = picked;
+    }
+  }, [picked]);
+
   return (
-    <div style={{ display: "flex" }}>
+    <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
       <Css rules={COLOUR_CSS} />
       <span
-        title={label}
-        style={{ display: "inline-flex", padding: 3, borderRadius: "50%", background: ANY_COLOUR }}
+        title={buttonLabel}
+        style={{
+          display: "inline-flex",
+          flex: "none",
+          // Level with the field's box, which stands under its label.
+          marginBlockStart: 20,
+          padding: 3,
+          borderRadius: "50%",
+          background: ANY_COLOUR,
+        }}
       >
         <span style={{ display: "inline-flex", padding: 2, borderRadius: "50%", background: "#ffffff" }}>
           <input
+            ref={button}
             type="color"
             className="shopi-colour"
             name={name}
-            aria-label={label}
+            aria-label={buttonLabel}
             // A colour field takes small letters only, and shows black for anything else.
             defaultValue={value.toLowerCase()}
           />
         </span>
       </span>
+      <div style={{ flex: "1 1 auto", minInlineSize: 0 }}>
+        <s-color-field
+          ref={field}
+          name={name}
+          label={fieldLabel}
+          defaultValue={value}
+          {...errorProp(error)}
+        />
+      </div>
     </div>
   );
 }
