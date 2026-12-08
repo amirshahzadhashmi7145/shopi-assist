@@ -81,6 +81,7 @@ Every place in Shopi Assist where two things can disagree, and which one wins. E
 
 | Conflict | Resolution |
 | --- | --- |
+| The list of products the model wrote in its reply vs. the cards shown under it | The cards. A run of lines that each hold only a shown card's title and its price is taken off the reply that is sent, and the cards follow the order the reply named them. A list that says anything the cards do not, or names a product that has no card, stays as written. The saved transcript always keeps the reply as written. (`dropListedCards` in `card-list.ts`) |
 | An older widget (a tab left open) vs. a newer server | The server sends something new only to a widget that says it can draw it. An older widget gets the answer in words. |
 | A slow read of the cart that arrives after a later change | Left alone: an old number is never put back on the cart icon. |
 | A file larger than 3 MB vs. keeping part of it | Refused. The file's size is the only limit a merchant is told; a document is never kept in part. |
