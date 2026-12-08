@@ -171,7 +171,7 @@ export async function findConversations(
       title: titles.get(row.id)?.title ?? "",
       titleDue:
         canTitle &&
-        needsTitle({ messageCount: row._count.messages, updatedAt: row.updatedAt }, titles.get(row.id), now),
+        needsTitle({ messageCount: row._count.messages }, titles.get(row.id)),
       orders: row.orders.map((order) => order.orderName),
       returns: (returns.get(row.id) ?? []).map((sent) => sent.name),
       outcome: verdicts.get(row.id)?.outcome ?? null,

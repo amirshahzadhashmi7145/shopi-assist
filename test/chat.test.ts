@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import type { PrismaClient } from "@prisma/client";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ChatError,
@@ -1316,6 +1316,55 @@ describe("handleChatTurn", () => {
     );
 
     expect(result.cards[0]).toMatchObject({ title: "Trail Mug", variantId: "101" });
+  });
+
+  it("has a customer chat titled from its first answers, and never waits or fails for it", async () => {
+    const asked: Array<{ shop: string; id: string; saved: number }> = [];
+    const titleChat = (database: PrismaClient, shop: string, id: string) => {
+      // Asked for once the exchange is saved, so the title is written from it.
+      void database.message.count({ where: { conversationId: id } }).then((saved) => asked.push({ shop, id, saved }));
+    };
+    const settle = () => new Promise((done) => setTimeout(done, 20));
+
+    const first = await turn({ visitorId: "visitor-title-0001", message: "do you sell tents?" }, { titleChat });
+    await settle();
+    expect(asked).toEqual([{ shop: SHOP_A, id: first.conversationId, saved: 2 }]);
+
+    // Asked again while the chat is at its start (a greeting is titled from what comes next), then left alone.
+    for (let index = 0; index < 5; index += 1) {
+      await turn(
+        { visitorId: "visitor-title-0001", conversationId: first.conversationId, message: `and ${index}` },
+        { titleChat },
+      );
+    }
+    await settle();
+    expect(asked.map((one) => one.saved)).toEqual([2, 4, 6]);
+
+    // Never the merchant's own test chat or the store assistant's.
+    asked.length = 0;
+    await turn({ visitorId: "visitor-title-0002", preview: true }, { titleChat });
+    await turn({ visitorId: "visitor-title-0003", audience: "merchant" }, { titleChat });
+    await settle();
+    expect(asked).toEqual([]);
+
+    // One that throws costs the customer nothing: the reply is given as it was.
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const answered = await turn(
+      { visitorId: "visitor-title-0004" },
+      {
+        titleChat: () => {
+          throw new Error("no titles today");
+        },
+      },
+    );
+    expect(answered.reply).toBe("Hi! How can I help?");
+    expect(logged.mock.calls.flat().join(" ")).not.toMatch(/no titles today|hello/);
+    logged.mockRestore();
+
+    // A model handed in (a test's, as here) is asked for no titles unless one is asked for.
+    const plain = await turn({ visitorId: "visitor-title-0005" });
+    expect(plain.reply).toBe("Hi! How can I help?");
+    expect(await db.conversationTitle.count()).toBe(0);
   });
 
   it("takes a list of products off the reply when the cards under it say the same, and keeps it in the transcript", async () => {
