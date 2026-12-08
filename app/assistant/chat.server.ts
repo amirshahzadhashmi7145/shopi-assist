@@ -9,7 +9,6 @@ import type { PrismaClient } from "@prisma/client";
 
 import prisma from "../db.server";
 import { dropListedCards } from "./card-list";
-import { TITLE_MESSAGES } from "./conversation-titles";
 import { titleChat } from "./conversation-titles.server";
 import { rememberChatReturn } from "./chat-returns.server";
 import { runAssistantTurn } from "./engine";
@@ -738,10 +737,11 @@ export async function handleChatTurn(
     `[shopi-assist] chat turn shop=${input.shop} audience=${input.audience} steps=${turn.steps} tools=${turn.toolsUsed.join(",") || "-"} tokens=${turn.usage.inputTokens}+${turn.usage.outputTokens} cached=${turn.usage.cachedInputTokens ?? 0} cart=${context.cart ? context.cart.length : "-"} ms=${Date.now() - startedAt}`,
   );
 
-  // A customer chat is titled from how it starts, once its first answers are
-  // given, the way a chat app names a conversation. Asked for after the
-  // reply is made and never waited for: no reply is held up or lost for it.
-  if (input.audience === "shopper" && !input.preview && history.length < TITLE_MESSAGES) {
+  // A customer chat is titled from its first message, once that message is
+  // answered, the way a chat app names a conversation, and not again after.
+  // Asked for after the reply is made and never waited for: no reply is held
+  // up or lost for it.
+  if (input.audience === "shopper" && !input.preview && history.length === 0) {
     try {
       deps.titleChat?.(deps.db, input.shop, conversation.id);
     } catch (error) {
