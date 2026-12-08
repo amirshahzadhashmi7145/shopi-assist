@@ -6,7 +6,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { shipmentLabel, type ChatPeek, type ChatReturnRow, type OrderPeek, type PeekKind } from "../app/assistant/chat-returns";
 import {
@@ -14,7 +14,9 @@ import {
   peekReturnChat,
   peekReturnOrder,
   rememberChatReturn,
+  RETURN_ORDER_CUSTOMER_QUERY,
   RETURN_ORDER_QUERY,
+  RETURN_ORDER_TIMELINE_QUERY,
 } from "../app/assistant/chat-returns.server";
 import { appendExchange, createConversation } from "../app/assistant/store.server";
 import type { ReturnPeek } from "../app/components/return-peek";
@@ -35,46 +37,58 @@ const made = (number: number, order = 1005) => ({
 
 const bag = (amount: string) => ({ shopMoney: { amount, currencyCode: "USD" } });
 
-/** An order as Shopify gives it back to the panel's question. */
+const mug = {
+  title: "Trail Mug",
+  variantTitle: "Default Title",
+  sku: null,
+  quantity: 2,
+  unfulfilledQuantity: 0,
+  image: { url: "http://cdn.example/mug.jpg", altText: "A mug" },
+  discountedUnitPriceSet: bag("12.0"),
+  discountedTotalSet: bag("24.0"),
+};
+const blanket = {
+  title: "Camp Blanket",
+  variantTitle: "Green",
+  sku: " BLANKET-GRN ",
+  quantity: 3,
+  unfulfilledQuantity: 1,
+  image: { url: "https://cdn.shopify.com/s/files/blanket_96x96.jpg", altText: "A green blanket" },
+  discountedUnitPriceSet: bag("40.5"),
+  discountedTotalSet: bag("121.5"),
+};
+
+/** An order as Shopify gives it back to the panel's main question. */
 const orderNode = (over: Record<string, unknown> = {}) => ({
   name: "#1005",
   createdAt: "2026-11-20T14:09:30Z",
   cancelledAt: null,
+  cancelReason: null,
+  closedAt: null,
+  test: false,
+  note: "  Leave it with\nthe neighbour  ",
+  tags: ["vip", "", "chat-order"],
+  customAttributes: [{ key: "Gift wrap", value: " Yes " }, { key: "", value: "nameless" }, null],
   displayFinancialStatus: "PAID",
-  displayFulfillmentStatus: "FULFILLED",
+  displayFulfillmentStatus: "PARTIALLY_FULFILLED",
   paymentGatewayNames: ["  bogus  ", "", "gift_card"],
-  currentSubtotalPriceSet: bag("64.5"),
+  discountCodes: ["WINTER10", ""],
+  currentSubtotalLineItemsQuantity: 5,
+  channelInformation: { channelDefinition: { channelName: "Online Store" } },
+  risk: { assessments: [{ riskLevel: "NONE" }, { riskLevel: "MEDIUM" }, { riskLevel: "LOW" }] },
+  currentSubtotalPriceSet: bag("145.5"),
   totalShippingPriceSet: bag("0.0"),
   currentTotalDiscountsSet: bag("0.0"),
   currentTotalTaxSet: bag("5.16"),
-  currentTotalPriceSet: bag("69.66"),
+  currentTotalPriceSet: bag("150.66"),
+  totalReceivedSet: bag("150.66"),
+  totalOutstandingSet: bag("0.0"),
   totalRefundedSet: bag("0.00"),
   shippingLine: { title: " Standard " },
-  lineItems: {
-    pageInfo: { hasNextPage: false },
-    nodes: [
-      {
-        title: "Trail Mug",
-        variantTitle: "Default Title",
-        sku: null,
-        quantity: 2,
-        image: { url: "http://cdn.example/mug.jpg", altText: "A mug" },
-        discountedUnitPriceSet: bag("12.0"),
-        discountedTotalSet: bag("24.0"),
-      },
-      {
-        title: "Camp Blanket",
-        variantTitle: "Green",
-        sku: " BLANKET-GRN ",
-        quantity: 1,
-        image: { url: "https://cdn.shopify.com/s/files/blanket_96x96.jpg", altText: "A green blanket" },
-        discountedUnitPriceSet: bag("40.5"),
-        discountedTotalSet: bag("40.5"),
-      },
-    ],
-  },
+  lineItems: { pageInfo: { hasNextPage: false }, nodes: [mug, blanket] },
   fulfillments: [
     {
+      name: "#1005-F1",
       displayStatus: "DELIVERED",
       createdAt: "2026-11-21T08:00:00Z",
       deliveredAt: "2026-11-24T09:00:00Z",
@@ -83,12 +97,67 @@ const orderNode = (over: Record<string, unknown> = {}) => ({
         { company: "Other", number: "ABC", url: "javascript:alert(1)" },
         { company: null, number: null, url: null },
       ],
+      fulfillmentLineItems: { nodes: [{ quantity: 2, lineItem: mug }, { quantity: 0, lineItem: blanket }, null] },
     },
     null,
-    { displayStatus: "IN_TRANSIT", createdAt: "2026-11-22T08:00:00Z", deliveredAt: null, trackingInfo: [] },
+    {
+      name: "#1005-F2",
+      displayStatus: "IN_TRANSIT",
+      createdAt: "2026-11-22T08:00:00Z",
+      deliveredAt: null,
+      trackingInfo: [],
+      fulfillmentLineItems: { nodes: [{ quantity: 2, lineItem: blanket }] },
+    },
   ],
+  refunds: [],
+  returns: { nodes: [{ name: "#1005-R1", status: "REQUESTED" }, { name: "", status: "OPEN" }, null] },
   ...over,
 });
+
+/** Who the order is for, and what happened to it, as Shopify answers those two questions. */
+const customerNode = (over: Record<string, unknown> = {}) => ({
+  order: {
+    email: "jane@example.com",
+    phone: null,
+    billingAddressMatchesShippingAddress: false,
+    shippingAddress: {
+      name: "Jane Example",
+      phone: "+1 555 0100",
+      formatted: ["12 Example Street", "Springfield IL 62701", "United States"],
+    },
+    billingAddress: { formatted: ["Jane Example", "9 Office Road", "Springfield IL 62702"] },
+    ...over,
+  },
+});
+const timelineNode = {
+  order: {
+    events: {
+      nodes: [
+        { createdAt: "2026-12-04T15:13:48Z", message: "The customer requested return #1005-R1 through <strong>Shopi Assist</strong>." },
+        null,
+        { createdAt: "not a date", message: "Order was placed<br>&amp; confirmed." },
+        { createdAt: "2026-11-20T14:09:30Z", message: "   " },
+      ],
+    },
+  },
+};
+
+/** Shopify answering each of the panel's three questions with its own answer. */
+const shopify = (answers: { order?: unknown; customer?: unknown; timeline?: unknown }) => {
+  const asked: Array<{ query: string; variables?: Record<string, unknown> }> = [];
+  const fn = (async (query: string, variables?: Record<string, unknown>) => {
+    asked.push({ query, variables });
+    const answer = query.includes("ShopiAssistReturnOrderCustomer")
+      ? answers.customer
+      : query.includes("ShopiAssistReturnOrderTimeline")
+        ? answers.timeline
+        : answers.order;
+    if (answer instanceof Error) throw answer;
+    return answer ?? { order: null };
+  }) as ReturnType<typeof fakeGraphql>;
+  fn.calls = asked;
+  return fn;
+};
 
 describe("what the side panel reads", () => {
   let db: PrismaClient;
@@ -107,99 +176,202 @@ describe("what the side panel reads", () => {
   const rowId = async (shop: string, returnId: string) =>
     (await db.chatReturn.findFirstOrThrow({ where: { shop, returnId } })).id;
 
-  it("asks Shopify for the order the shop's own row names, and for nothing of who it is going to", async () => {
+  it("asks Shopify for the order the shop's own row names, as Shopify's own page of it shows it", async () => {
     await rememberChatReturn(db, { shop: SHOP_A, ...made(1) }, at("10:00"));
-    const admin = fakeGraphql({ order: orderNode() });
+    const admin = shopify({ order: { order: orderNode() }, customer: customerNode(), timeline: timelineNode });
     const order = await peekReturnOrder(db, SHOP_A, admin, await rowId(SHOP_A, made(1).returnId));
 
-    expect(admin.calls).toHaveLength(1);
-    expect(admin.calls[0].query).toBe(RETURN_ORDER_QUERY);
-    // The order is the one on the row: the page named only the row.
-    expect(admin.calls[0].variables).toEqual({ id: "gid://shopify/Order/100500" });
-    expect(RETURN_ORDER_QUERY).not.toMatch(/email|phone|address|customer|note/i);
+    // Three questions, each of the order on the row: the page named only the row.
+    expect(admin.calls.map((call) => call.query).sort()).toEqual(
+      [RETURN_ORDER_QUERY, RETURN_ORDER_CUSTOMER_QUERY, RETURN_ORDER_TIMELINE_QUERY].sort(),
+    );
+    for (const call of admin.calls) expect(call.variables).toEqual({ id: "gid://shopify/Order/100500" });
+    // Who it is for is asked apart, so a shop where that is refused still gets the order.
+    expect(RETURN_ORDER_QUERY).not.toMatch(/email|phone|address/i);
+    // Taken from the order: the app has no access to customers and asks for none.
+    expect(RETURN_ORDER_CUSTOMER_QUERY).not.toMatch(/customer\s*\{/);
 
+    const mugLine = {
+      title: "Trail Mug",
+      variant: "",
+      sku: "",
+      quantity: 2,
+      // Not an https address: not drawn.
+      image: null,
+      unitPrice: { amount: "12.0", currencyCode: "USD" },
+      total: { amount: "24.0", currencyCode: "USD" },
+    };
+    const blanketLine = {
+      title: "Camp Blanket",
+      variant: "Green",
+      sku: "BLANKET-GRN",
+      quantity: 3,
+      image: { url: "https://cdn.shopify.com/s/files/blanket_96x96.jpg", alt: "A green blanket" },
+      unitPrice: { amount: "40.5", currencyCode: "USD" },
+      total: { amount: "121.5", currencyCode: "USD" },
+    };
     expect(order).toEqual({
       name: "#1005",
       placedAt: "2026-11-20T14:09:30.000Z",
       cancelledAt: null,
+      cancelReason: "",
+      closedAt: null,
+      channel: "Online Store",
+      test: false,
       payment: "PAID",
-      fulfillment: "FULFILLED",
-      items: [
-        {
-          title: "Trail Mug",
-          variant: "",
-          sku: "",
-          quantity: 2,
-          // Not an https address: not drawn.
-          image: null,
-          unitPrice: { amount: "12.0", currencyCode: "USD" },
-          total: { amount: "24.0", currencyCode: "USD" },
-        },
-        {
-          title: "Camp Blanket",
-          variant: "Green",
-          sku: "BLANKET-GRN",
-          quantity: 1,
-          image: { url: "https://cdn.shopify.com/s/files/blanket_96x96.jpg", alt: "A green blanket" },
-          unitPrice: { amount: "40.5", currencyCode: "USD" },
-          total: { amount: "40.5", currencyCode: "USD" },
-        },
-      ],
+      fulfillment: "PARTIALLY_FULFILLED",
+      items: [mugLine, blanketLine],
       moreItems: false,
-      subtotal: { amount: "64.5", currencyCode: "USD" },
-      // Free delivery is still said; a discount, a tax or a refund of nought is not.
-      shipping: { amount: "0.0", currencyCode: "USD" },
-      shippingMethod: "Standard",
-      discounts: null,
-      tax: { amount: "5.16", currencyCode: "USD" },
-      total: { amount: "69.66", currencyCode: "USD" },
-      refunded: null,
+      itemCount: 5,
+      // A part of a line is given in its quantity and the price of one: no sum is worked out for it.
+      unfulfilled: [{ ...blanketLine, quantity: 1, total: null }],
       shipments: [
         {
+          name: "#1005-F1",
           status: "DELIVERED",
           sentAt: "2026-11-21T08:00:00.000Z",
           deliveredAt: "2026-11-24T09:00:00.000Z",
+          items: [mugLine],
           tracking: [
             { company: "UPS", number: "1Z999", url: "https://ups.example/track/1Z999" },
             // A link is kept only for an https address; the number still shows.
             { company: "Other", number: "ABC", url: "" },
           ],
         },
-        { status: "IN_TRANSIT", sentAt: "2026-11-22T08:00:00.000Z", deliveredAt: null, tracking: [] },
+        {
+          name: "#1005-F2",
+          status: "IN_TRANSIT",
+          sentAt: "2026-11-22T08:00:00.000Z",
+          deliveredAt: null,
+          items: [{ ...blanketLine, quantity: 2, total: null }],
+          tracking: [],
+        },
       ],
+      subtotal: { amount: "145.5", currencyCode: "USD" },
+      // Free delivery is still said; a discount, a tax, a debt or a refund of nought is not.
+      shipping: { amount: "0.0", currencyCode: "USD" },
+      shippingMethod: "Standard",
+      discounts: null,
+      discountCodes: ["WINTER10"],
+      tax: { amount: "5.16", currencyCode: "USD" },
+      total: { amount: "150.66", currencyCode: "USD" },
+      paid: { amount: "150.66", currencyCode: "USD" },
+      outstanding: null,
+      refunded: null,
       paidWith: ["bogus", "gift_card"],
+      refunds: [],
+      returns: [{ name: "#1005-R1", state: "REQUESTED" }],
+      // Of several assessments, the gravest.
+      risk: "MEDIUM",
+      note: "Leave it with\nthe neighbour",
+      details: [{ key: "Gift wrap", value: "Yes" }],
+      tags: ["vip", "chat-order"],
+      customer: {
+        name: "Jane Example",
+        email: "jane@example.com",
+        phone: "+1 555 0100",
+        address: ["12 Example Street", "Springfield IL 62701", "United States"],
+        billing: ["Jane Example", "9 Office Road", "Springfield IL 62702"],
+        billingIsDelivery: false,
+      },
+      // Shopify's own words, as plain words: its markup is not kept, and an event that says nothing is left out.
+      timeline: [
+        { at: "2026-12-04T15:13:48.000Z", text: "The customer requested return #1005-R1 through Shopi Assist." },
+        { at: null, text: "Order was placed & confirmed." },
+      ],
     } satisfies OrderPeek);
   });
 
-  it("says when the order holds more lines than it lists, and what was refunded or taken off", async () => {
+  it("says when the order holds more lines than it lists, and what was cancelled, refunded or taken off", async () => {
     await rememberChatReturn(db, { shop: SHOP_A, ...made(1) }, at("10:00"));
     const many = Array.from({ length: ORDER_PEEK_LINES + 5 }, (_, index) => ({ title: `Item ${index}`, quantity: 1 }));
     const order = await peekReturnOrder(
       db,
       SHOP_A,
-      fakeGraphql({
-        order: orderNode({
-          cancelledAt: "2026-11-21T10:00:00Z",
-          currentTotalDiscountsSet: bag("5.00"),
-          totalRefundedSet: bag("12.00"),
-          lineItems: { pageInfo: { hasNextPage: true }, nodes: [null, ...many] },
-        }),
+      shopify({
+        order: {
+          order: orderNode({
+            cancelledAt: "2026-11-21T10:00:00Z",
+            cancelReason: "CUSTOMER",
+            closedAt: "2026-11-21T10:00:05Z",
+            test: true,
+            note: null,
+            currentTotalDiscountsSet: bag("5.00"),
+            totalOutstandingSet: bag("3.00"),
+            totalRefundedSet: bag("12.00"),
+            risk: { assessments: [{ riskLevel: "NONE" }, { riskLevel: "PENDING" }] },
+            refunds: [{ createdAt: "2026-11-22T10:00:00Z", note: " Wrong  size ", totalRefundedSet: bag("12.00") }, null],
+            lineItems: { pageInfo: { hasNextPage: true }, nodes: [null, ...many] },
+            fulfillments: [],
+          }),
+        },
+        customer: customerNode({ billingAddressMatchesShippingAddress: true }),
+        timeline: { order: { events: { nodes: [] } } },
       }),
       await rowId(SHOP_A, made(1).returnId),
     );
     expect(order?.items).toHaveLength(ORDER_PEEK_LINES);
     expect(order?.moreItems).toBe(true);
-    expect(order?.cancelledAt).toBe("2026-11-21T10:00:00.000Z");
-    expect(order?.discounts).toEqual({ amount: "5.00", currencyCode: "USD" });
-    expect(order?.refunded).toEqual({ amount: "12.00", currencyCode: "USD" });
+    expect(order).toMatchObject({
+      cancelledAt: "2026-11-21T10:00:00.000Z",
+      cancelReason: "CUSTOMER",
+      closedAt: "2026-11-21T10:00:05.000Z",
+      test: true,
+      note: "",
+      discounts: { amount: "5.00", currencyCode: "USD" },
+      outstanding: { amount: "3.00", currencyCode: "USD" },
+      refunded: { amount: "12.00", currencyCode: "USD" },
+      refunds: [{ at: "2026-11-22T10:00:00.000Z", note: "Wrong size", sum: { amount: "12.00", currencyCode: "USD" } }],
+      // No level worth saying.
+      risk: "",
+      shipments: [],
+      unfulfilled: [],
+      timeline: [],
+    });
+    // The bill goes where the parcel goes: said once.
+    expect(order?.customer).toMatchObject({ billing: [], billingIsDelivery: true });
     // A line with no price is listed without one, never with a made-up sum.
     expect(order?.items[0]).toMatchObject({ title: "Item 0", unitPrice: null, total: null, image: null });
+  });
+
+  it("is still given where Shopify will not say who the order is for or what happened to it, less those cards", async () => {
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((...parts: unknown[]) => void logged.push(parts.join(" ")));
+    await rememberChatReturn(db, { shop: SHOP_A, ...made(1) }, at("10:00"));
+    const id = await rowId(SHOP_A, made(1).returnId);
+    const order = await peekReturnOrder(
+      db,
+      SHOP_A,
+      shopify({
+        order: { order: orderNode() },
+        customer: new Error("Access denied for jane@example.com"),
+        timeline: new TypeError("Throttled on order #1005"),
+      }),
+      id,
+    );
+    spy.mockRestore();
+    expect(order).toMatchObject({ name: "#1005", customer: null, timeline: null });
+    expect(order?.items).toHaveLength(2);
+    // Which shop and what kind of failure: never the order or anything in it.
+    expect(logged).toHaveLength(2);
+    for (const line of logged) {
+      expect(line).toContain(`shop=${SHOP_A}`);
+      expect(line).not.toMatch(/1005|jane|denied|Throttled/);
+    }
+    // An order that names nobody has no customer card either.
+    const nobody = await peekReturnOrder(
+      db,
+      SHOP_A,
+      shopify({ order: { order: orderNode() }, customer: { order: { email: null, shippingAddress: null } }, timeline: timelineNode }),
+      id,
+    );
+    expect(nobody?.customer).toBeNull();
   });
 
   it("reads nothing for a row that is not this shop's, and asks Shopify nothing", async () => {
     await rememberChatReturn(db, { shop: SHOP_B, ...made(1) }, at("10:00"));
     const theirs = await rowId(SHOP_B, made(1).returnId);
-    const admin = fakeGraphql({ order: orderNode() });
+    const admin = shopify({ order: { order: orderNode() }, customer: customerNode(), timeline: timelineNode });
     expect(await peekReturnOrder(db, SHOP_A, admin, theirs)).toBeNull();
     for (const odd of [null, undefined, "", 7, ["x"], "nobody", "x".repeat(65), "gid://shopify/Order/100500"]) {
       expect(await peekReturnOrder(db, SHOP_A, admin, odd), String(odd)).toBeNull();
@@ -212,11 +384,26 @@ describe("what the side panel reads", () => {
   it("gives nothing for an order Shopify no longer has, and leaves a failure to the one who asked", async () => {
     await rememberChatReturn(db, { shop: SHOP_A, ...made(1) }, at("10:00"));
     const id = await rowId(SHOP_A, made(1).returnId);
-    expect(await peekReturnOrder(db, SHOP_A, fakeGraphql({ order: null }), id)).toBeNull();
-    await expect(peekReturnOrder(db, SHOP_A, fakeGraphql(new Error("Throttled")), id)).rejects.toThrow("Throttled");
+    expect(await peekReturnOrder(db, SHOP_A, shopify({}), id)).toBeNull();
+    await expect(
+      peekReturnOrder(db, SHOP_A, shopify({ order: new Error("Throttled"), customer: customerNode(), timeline: timelineNode }), id),
+    ).rejects.toThrow("Throttled");
     // Shopify gave no name: the one noted with the request is used.
-    const bare = await peekReturnOrder(db, SHOP_A, fakeGraphql({ order: { name: null } }), id);
-    expect(bare).toMatchObject({ name: "#1005", items: [], shipments: [], paidWith: [], total: null, placedAt: null });
+    const bare = await peekReturnOrder(db, SHOP_A, shopify({ order: { order: { name: null } } }), id);
+    expect(bare).toMatchObject({
+      name: "#1005",
+      items: [],
+      shipments: [],
+      unfulfilled: [],
+      paidWith: [],
+      tags: [],
+      returns: [],
+      total: null,
+      placedAt: null,
+      itemCount: null,
+      customer: null,
+      timeline: null,
+    });
   });
 
   it("gives the chat a request was sent from, while it is still this shop's own customer chat", async () => {
@@ -343,37 +530,72 @@ describe("the Returns page's side panel", () => {
     conversation: { id: "chat-1", startedAt: "2026-12-04T09:50:00.000Z", messages: 2 },
     ...over,
   });
+  const mug = { title: "Trail Mug", variant: "", sku: "", quantity: 2, image: null, unitPrice: usd("12.00"), total: usd("24.00") };
+  const blanket = { title: "Camp Blanket", variant: "Green", sku: "BLANKET-GRN", quantity: 3, image: null, unitPrice: usd("40.50"), total: usd("121.50") };
   const anOrder = (over: Partial<OrderPeek> = {}): OrderPeek => ({
     name: "#1005",
     placedAt: "2026-11-20T14:09:30.000Z",
     cancelledAt: null,
+    cancelReason: "",
+    closedAt: null,
+    channel: "Online Store",
+    test: false,
     payment: "PAID",
-    fulfillment: "FULFILLED",
-    items: [
-      { title: "Trail Mug", variant: "", sku: "", quantity: 2, image: null, unitPrice: usd("12.00"), total: usd("24.00") },
-      { title: "Camp Blanket", variant: "Green", sku: "BLANKET-GRN", quantity: 1, image: null, unitPrice: usd("40.50"), total: usd("40.50") },
-    ],
+    fulfillment: "PARTIALLY_FULFILLED",
+    items: [mug, blanket],
     moreItems: false,
-    subtotal: usd("64.50"),
-    shipping: usd("0.00"),
-    shippingMethod: "Standard",
-    discounts: null,
-    tax: usd("5.16"),
-    total: usd("69.66"),
-    refunded: null,
+    itemCount: 5,
+    unfulfilled: [{ ...blanket, quantity: 1, total: null }],
     shipments: [
       {
+        name: "#1005-F1",
         status: "DELIVERED",
         sentAt: "2026-11-21T08:00:00.000Z",
         deliveredAt: "2026-11-24T09:00:00.000Z",
+        items: [mug],
         tracking: [
           { company: "UPS", number: "1Z999", url: "https://ups.example/track/1Z999" },
           { company: "Other", number: "ABC", url: "" },
         ],
       },
-      { status: "IN_TRANSIT", sentAt: "2026-11-22T08:00:00.000Z", deliveredAt: null, tracking: [] },
+      {
+        name: "#1005-F2",
+        status: "IN_TRANSIT",
+        sentAt: "2026-11-22T08:00:00.000Z",
+        deliveredAt: null,
+        items: [{ ...blanket, quantity: 2, total: null }],
+        tracking: [],
+      },
     ],
+    subtotal: usd("145.50"),
+    shipping: usd("0.00"),
+    shippingMethod: "Standard",
+    discounts: null,
+    discountCodes: [],
+    tax: usd("5.16"),
+    total: usd("150.66"),
+    paid: usd("150.66"),
+    outstanding: null,
+    refunded: null,
     paidWith: ["bogus"],
+    refunds: [],
+    returns: [{ name: "#1005-R1", state: "REQUESTED" }],
+    risk: "LOW",
+    note: 'Leave it with the neighbour <img src=x onerror="alert(1)">',
+    details: [{ key: "Gift wrap", value: "Yes" }],
+    tags: ["vip", "chat-order"],
+    customer: {
+      name: "Jane Example",
+      email: "jane@example.com",
+      phone: "+1 555 0100",
+      address: ["12 Example Street", "Springfield IL 62701"],
+      billing: [],
+      billingIsDelivery: true,
+    },
+    timeline: [
+      { at: "2026-12-04T15:13:48.000Z", text: "The customer requested return #1005-R1 through Shopi Assist." },
+      { at: null, text: "Jane Example placed this order <b>online</b>." },
+    ],
     ...over,
   });
   const aChat = (over: Partial<ChatPeek> = {}): ChatPeek => ({
@@ -487,73 +709,167 @@ describe("the Returns page's side panel", () => {
     expect(panel.getAttribute("aria-label")).toBe("Order #1005");
     expect(page.state()).toBeNull();
 
-    expect([...page.card("state")!.querySelectorAll("s-badge")].map((badge) => badge.textContent)).toEqual(["Paid", "Fulfilled"]);
-    expect(page.card("state")!.textContent).toContain("Placed");
-    const lines = [...page.card("items")!.querySelectorAll("[data-line]")].map((line) => line.textContent);
-    expect(lines).toHaveLength(2);
-    expect(lines[0]).toContain("Trail Mug");
-    expect(lines[0]).toContain("$12.00 × 2");
-    expect(lines[1]).toContain("Green · SKU: BLANKET-GRN");
-    expect(page.card("items")!.textContent).not.toContain("more items");
-
-    const sums = [...page.card("payment")!.querySelectorAll("dt")].map((term, index) => [
-      term.textContent,
-      page.card("payment")!.querySelectorAll("dd")[index].textContent,
+    // Wide enough for a whole page of the order, two columns of it.
+    expect(panel.className).toContain("shopi-panel-wide");
+    const cards = [...panel.querySelectorAll("[data-peek-card]")].map((card) => card.getAttribute("data-peek-card"));
+    expect(cards).toEqual([
+      "state",
+      "unfulfilled",
+      "parcel",
+      "parcel",
+      "payment",
+      "returns",
+      "timeline",
+      "notes",
+      "customer",
+      "details",
+      "risk",
+      "tags",
     ]);
-    // A discount and a refund of nothing get no line.
-    expect(sums).toEqual([
-      ["Subtotal", "$64.50"],
-      ["Shipping · Standard", "$0.00"],
-      ["Tax", "$5.16"],
-      ["Total", "$69.66"],
-    ]);
-    expect(page.card("payment")!.textContent).toContain("Paid with bogus");
 
-    const parcels = [...page.card("delivery")!.querySelectorAll(".shopi-parcel")];
-    expect(parcels).toHaveLength(2);
-    expect(parcels[0].textContent).toContain(shipmentLabel("DELIVERED"));
+    expect([...page.card("state")!.querySelectorAll("s-badge")].map((badge) => badge.textContent)).toEqual(["Paid", "Partially fulfilled"]);
+    expect(page.card("state")!.textContent).toContain("from Online Store");
+
+    // What is still to go, in the quantity still to go, and no sum worked out for a part of a line.
+    const waiting = page.card("unfulfilled")!;
+    expect(waiting.querySelector("h3")!.textContent).toBe("Unfulfilled1 item");
+    expect([...waiting.querySelectorAll("[data-line]")].map((line) => line.textContent)).toEqual([
+      "Camp BlanketGreen · SKU: BLANKET-GRN$40.50 × 1",
+    ]);
+
+    // Each parcel with what went in it and how to follow it.
+    const parcels = [...panel.querySelectorAll<HTMLElement>('[data-peek-card="parcel"]')];
+    expect(parcels[0].querySelector("h3")!.textContent).toBe(`${shipmentLabel("DELIVERED")}#1005-F1`);
+    expect(parcels[0].textContent).toContain("Delivered ");
+    expect([...parcels[0].querySelectorAll("[data-line]")].map((line) => line.textContent)).toEqual(["Trail Mug$12.00 × 2$24.00"]);
     const tracked = [...parcels[0].querySelectorAll("a")];
     // A link only where Shopify gave an https address; the other number is plain text.
     expect(tracked.map((link) => [link.textContent, link.getAttribute("href"), link.getAttribute("target"), link.getAttribute("rel")])).toEqual([
       ["UPS 1Z999", "https://ups.example/track/1Z999", "_blank", "noopener noreferrer"],
     ]);
     expect(parcels[0].textContent).toContain("Other ABC");
-    expect(parcels[1].textContent).toContain("In transit");
+    expect(parcels[1].querySelector("h3")!.textContent).toBe("In transit#1005-F2");
+    expect(parcels[1].textContent).toContain("Sent ");
     expect(parcels[1].textContent).toContain("No tracking number");
+    // The lines are under their parcels: not listed a second time.
+    expect(page.card("items")).toBeNull();
+    expect(panel.querySelector("[data-peek-more]")).toBeNull();
+
+    const sums = [...page.card("payment")!.querySelectorAll("dt")].map((term, index) => [
+      term.textContent,
+      page.card("payment")!.querySelectorAll("dd")[index].textContent,
+    ]);
+    // A discount, a refund and a debt of nothing get no line.
+    expect(sums).toEqual([
+      ["Subtotal · 5 items", "$145.50"],
+      ["Shipping · Standard", "$0.00"],
+      ["Tax", "$5.16"],
+      ["Total", "$150.66"],
+      ["Paid", "$150.66"],
+    ]);
+    expect(page.card("payment")!.textContent).toContain("Paid with bogus");
+    expect(page.card("refunds")).toBeNull();
+
+    expect([...page.card("returns")!.querySelectorAll("li")].map((one) => one.textContent)).toEqual([
+      "#1005-R1Waiting for your answer",
+    ]);
+    const events = [...page.card("timeline")!.querySelectorAll("li")];
+    expect(events).toHaveLength(2);
+    expect(events[0].querySelector("span")!.textContent).toBe("The customer requested return #1005-R1 through Shopi Assist.");
+    expect(events[0].querySelector("time")!.getAttribute("datetime")).toBe("2026-12-04T15:13:48.000Z");
+    // An event Shopify did not date is listed without a date.
+    expect(events[1].querySelector("time")).toBeNull();
+
+    // What the customer and Shopify wrote is drawn as text, never as markup.
+    expect(page.card("notes")!.querySelector("p")!.textContent).toBe('Leave it with the neighbour <img src=x onerror="alert(1)">');
+    expect(events[1].textContent).toBe("Jane Example placed this order <b>online</b>.");
+    expect(panel.querySelector("img, b")).toBeNull();
+
+    const who = page.card("customer")!;
+    expect([...who.querySelectorAll("dt")].map((term) => term.textContent)).toEqual([
+      "Contact information",
+      "Shipping address",
+      "Billing address",
+    ]);
+    expect([...who.querySelectorAll("dd")].map((line) => line.textContent)).toEqual([
+      "Jane Example",
+      "jane@example.com",
+      "+1 555 0100",
+      "12 Example Street",
+      "Springfield IL 62701",
+      "Same as shipping address",
+    ]);
+    expect(page.card("details")!.textContent).toBe("Gift wrapYes");
+    expect(page.card("risk")!.querySelector("s-badge")!.textContent).toBe("Low");
+    expect([...page.card("tags")!.querySelectorAll("s-badge")].map((tag) => tag.textContent)).toEqual(["vip", "chat-order"]);
 
     // Shopify's own page of the order is one press away, out of the app's frame.
     const full = panel.querySelector<HTMLAnchorElement>("[data-peek-full]")!;
     expect(full.textContent).toBe("Open in Shopify");
     expect(full.getAttribute("href")).toBe("https://alpine.myshopify.com/admin/orders/100500");
     expect(full.getAttribute("target")).toBe("_top");
-    // Nothing of who the order is going to.
-    expect(panel.textContent).not.toMatch(/@|Customer|Address/);
   });
 
-  it("says what the order no longer is, and what was taken off or given back", async () => {
+  it("says what the order no longer is, what was taken off or given back, and leaves out what Shopify did not say", async () => {
     const page = draw({
       order: {
         kind: "order",
         order: anOrder({
           cancelledAt: "2026-11-21T10:00:00.000Z",
+          cancelReason: "CUSTOMER",
+          closedAt: "2026-11-21T10:00:05.000Z",
+          test: true,
+          channel: "",
           payment: "REFUNDED",
           fulfillment: "",
           discounts: usd("5.00"),
-          refunded: usd("69.66"),
+          discountCodes: ["WINTER10", "VIP"],
+          refunded: usd("150.66"),
+          outstanding: usd("3.00"),
+          refunds: [{ at: "2026-11-22T10:00:00.000Z", note: "Wrong size", sum: usd("150.66") }, { at: null, note: "", sum: null }],
           moreItems: true,
+          itemCount: null,
+          unfulfilled: [],
           shipments: [],
           paidWith: [],
+          returns: [],
+          risk: "",
+          note: "",
+          details: [],
+          tags: [],
+          customer: null,
+          timeline: null,
         }),
       },
     });
     await page.press(page.links("order")[0]);
-    expect([...page.card("state")!.querySelectorAll("s-badge")].map((badge) => badge.textContent)).toEqual(["Cancelled", "Refunded"]);
-    expect(page.card("items")!.textContent).toContain("The order holds more items than are listed here.");
+    const panel = page.panel()!;
+    expect([...page.card("state")!.querySelectorAll("s-badge")].map((badge) => badge.textContent)).toEqual([
+      "Cancelled",
+      "Refunded",
+      "Archived",
+      "Test order",
+    ]);
+    expect(page.card("state")!.textContent).toContain("The customer changed or cancelled the order");
+    expect(page.card("state")!.textContent).not.toContain(" from ");
+    // Nothing sent and nothing waiting: the order's lines are listed as they were ordered.
+    expect([...page.card("items")!.querySelectorAll("[data-line]")]).toHaveLength(2);
+    expect(panel.querySelector("[data-peek-more]")!.textContent).toBe("The order holds more items than are listed here.");
     const payment = page.card("payment")!.textContent ?? "";
-    expect(payment).toContain("Discounts−$5.00");
-    expect(payment).toContain("Refunded$69.66");
+    // The items are counted from the lines where Shopify gave no count.
+    expect(payment).toContain("Subtotal · 5 items");
+    expect(payment).toContain("Discounts · WINTER10, VIP−$5.00");
+    expect(payment).toContain("Refunded−$150.66");
+    expect(payment).toContain("Still to pay$3.00");
     expect(payment).not.toContain("Paid with");
-    expect(page.card("delivery")).toBeNull();
+    expect([...page.card("refunds")!.querySelectorAll("li")].map((one) => one.textContent)).toEqual([
+      expect.stringMatching(/\$150\.66Wrong size$/),
+      "Refund",
+    ]);
+    expect(page.card("notes")!.textContent).toContain("No notes from the customer");
+    for (const absent of ["unfulfilled", "parcel", "returns", "timeline", "customer", "details", "risk", "tags"]) {
+      expect(page.card(absent), absent).toBeNull();
+    }
   });
 
   it("opens the chat beside the request, with what the customer wrote drawn as text", async () => {
@@ -602,13 +918,13 @@ describe("the Returns page's side panel", () => {
     expect(page.panel()).toBeNull();
 
     await page.press(top);
-    expect(page.card("items")).not.toBeNull();
+    expect(page.card("payment")).not.toBeNull();
     await page.escape();
     expect(page.panel()).toBeNull();
     // The other link to the same order, and the keyboard arriving at it, use what was read.
     await act(async () => number.focus());
     await page.press(number);
-    expect(page.card("items")).not.toBeNull();
+    expect(page.card("payment")).not.toBeNull();
     expect(page.asked).toEqual([["r1", "order"]]);
 
     await page.escape();
@@ -653,7 +969,7 @@ describe("the Returns page's side panel", () => {
     const page = draw({ order: null, chat: new Error("Failed to fetch") });
     await page.press(page.links("order")[0]);
     expect(page.state()).toBe("failed");
-    expect(page.card("items")).toBeNull();
+    expect(page.card("payment")).toBeNull();
     // The way to Shopify's own page of the order is still there.
     expect(page.panel()!.querySelector("[data-peek-full]")?.getAttribute("href")).toBe(
       "https://alpine.myshopify.com/admin/orders/100500",
@@ -670,7 +986,7 @@ describe("the Returns page's side panel", () => {
       ["r1", "order"],
     ]);
     expect(page.state()).toBeNull();
-    expect(page.card("items")).not.toBeNull();
+    expect(page.card("payment")).not.toBeNull();
 
     // A read that throws is the same to the page as one that gave nothing.
     await page.escape();

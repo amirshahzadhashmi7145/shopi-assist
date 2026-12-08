@@ -16,9 +16,11 @@ import {
   DECLINE_REASON_LABELS,
   DECLINE_REASONS,
   RETURN_STATE_LABELS,
+  cancelReasonLabel,
   formatMoney,
   fulfillmentLabel,
   paymentLabel,
+  returnStateLabel,
   shipmentLabel,
   splitReturns,
   type ChatPeek,
@@ -492,6 +494,76 @@ const RETURNS_CSS = `
   color: #616161;
   overflow-wrap: anywhere;
 }
+.shopi-order {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 12px;
+  align-items: start;
+}
+.shopi-order-column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+@media (max-width: 860px) {
+  .shopi-order {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.shopi-order-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.shopi-order-none {
+  color: #616161;
+  font-size: 13px;
+  line-height: 20px;
+}
+.shopi-order-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 20px;
+}
+.shopi-order-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.shopi-order-list small {
+  flex: 0 0 100%;
+  color: #616161;
+  font-size: inherit;
+  overflow-wrap: anywhere;
+}
+.shopi-parcel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 20px;
+}
+.shopi-parcel-head + .shopi-parcel-more,
+.shopi-parcel-more + .shopi-parcel-more {
+  font-size: 13px;
+  line-height: 20px;
+}
+.shopi-parcel-more + .shopi-lines,
+.shopi-parcel-head + .shopi-lines {
+  margin-top: 10px;
+}
 .shopi-peek-chat {
   border: 1px solid #e3e3e3;
   border-radius: 12px;
@@ -641,16 +713,49 @@ function PeekLink({
   );
 }
 
-/** The order a return is for, as the side panel shows it. */
+const RISK_LABELS: Record<string, { label: string; tone: "success" | "warning" | "critical" }> = {
+  LOW: { label: "Low", tone: "success" },
+  MEDIUM: { label: "Medium", tone: "warning" },
+  HIGH: { label: "High", tone: "critical" },
+};
+
+const SHIPMENT_TONES: Record<string, "success" | "critical" | "warning" | "info"> = {
+  DELIVERED: "success",
+  CANCELED: "critical",
+  FAILURE: "critical",
+  NOT_DELIVERED: "critical",
+  DELAYED: "warning",
+  ATTEMPTED_DELIVERY: "warning",
+  IN_TRANSIT: "info",
+  OUT_FOR_DELIVERY: "info",
+};
+
+/**
+ * The order a return is for, as the side panel shows it: laid out the way
+ * Shopify lays out its own page of an order, which cannot be shown inside an
+ * app. What was sent and what is still to go, the payment, refunds, returns
+ * and timeline on the left; the note, the customer, risk and tags beside
+ * them. Everything a customer or a member of staff wrote is drawn as text.
+ */
 function OrderView({ order }: { order: OrderPeek }) {
+  const lines = order.itemCount ?? order.items.reduce((sum, item) => sum + item.quantity, 0);
   const sums: Array<{ label: string; note?: string; sum: string; total?: boolean }> = [
-    { label: "Subtotal", sum: formatMoney(order.subtotal) },
+    { label: "Subtotal", note: lines > 0 ? items(lines) : "", sum: formatMoney(order.subtotal) },
+    {
+      label: "Discounts",
+      note: order.discountCodes.join(", "),
+      sum: order.discounts ? `−${formatMoney(order.discounts)}` : "",
+    },
     { label: "Shipping", note: order.shippingMethod, sum: formatMoney(order.shipping) },
-    { label: "Discounts", sum: order.discounts ? `−${formatMoney(order.discounts)}` : "" },
     { label: "Tax", sum: formatMoney(order.tax) },
     { label: "Total", sum: formatMoney(order.total), total: true },
-    { label: "Refunded", sum: formatMoney(order.refunded) },
+    { label: "Paid", sum: formatMoney(order.paid) },
+    { label: "Refunded", sum: order.refunded ? `−${formatMoney(order.refunded)}` : "" },
+    { label: "Still to pay", sum: formatMoney(order.outstanding) },
   ].filter((line) => line.sum);
+  const nothingSent = order.shipments.length === 0 && order.unfulfilled.length === 0;
+  const risk = RISK_LABELS[order.risk];
+  const who = order.customer;
   return (
     <>
       <s-section accessibilityLabel="How the order stands" data-peek-card="state">
@@ -664,51 +769,54 @@ function OrderView({ order }: { order: OrderPeek }) {
               {fulfillmentLabel(order.fulfillment)}
             </s-badge>
           )}
+          {order.closedAt && <s-badge tone="neutral">Archived</s-badge>}
+          {order.test && <s-badge tone="warning">Test order</s-badge>}
         </div>
-        {order.placedAt && <div className="shopi-plain">Placed {formatWhen(order.placedAt)}</div>}
-        {order.cancelledAt && <div className="shopi-plain">Cancelled {formatWhen(order.cancelledAt)}</div>}
+        {order.placedAt && (
+          <div className="shopi-plain">
+            Placed {formatWhen(order.placedAt)}
+            {order.channel ? ` from ${order.channel}` : ""}
+          </div>
+        )}
+        {order.cancelledAt && (
+          <div className="shopi-plain">
+            Cancelled {formatWhen(order.cancelledAt)}
+            {order.cancelReason ? ` · ${cancelReasonLabel(order.cancelReason)}` : ""}
+          </div>
+        )}
       </s-section>
 
-      {order.items.length > 0 && (
-        <s-section heading="Items" data-peek-card="items">
-          <div className="shopi-lines">
-            {order.items.map((item, index) => (
-              <Line key={index} item={item} />
-            ))}
-            {order.moreItems && <div className="shopi-lines-total">The order holds more items than are listed here.</div>}
-          </div>
-        </s-section>
-      )}
-
-      {sums.length > 0 && (
-        <s-section heading="Payment" data-peek-card="payment">
-          <dl className="shopi-sums">
-            {sums.map((line) => (
-              <div key={line.label} style={{ display: "contents" }}>
-                <dt className={line.total ? "shopi-sums-total" : undefined}>
-                  {line.label}
-                  {line.note && <small> · {line.note}</small>}
-                </dt>
-                <dd className={line.total ? "shopi-sums-total" : undefined}>{line.sum}</dd>
+      <div className="shopi-order">
+        <div className="shopi-order-column">
+          {order.unfulfilled.length > 0 && (
+            <s-section accessibilityLabel="Not sent yet" data-peek-card="unfulfilled">
+              <h3 className="shopi-parcel-head">
+                <s-badge tone="warning">Unfulfilled</s-badge>
+                {items(order.unfulfilled.reduce((sum, item) => sum + item.quantity, 0))}
+              </h3>
+              <div className="shopi-lines">
+                {order.unfulfilled.map((item, index) => (
+                  <Line key={index} item={item} />
+                ))}
               </div>
-            ))}
-          </dl>
-          {order.paidWith.length > 0 && <div className="shopi-plain">Paid with {order.paidWith.join(", ")}</div>}
-        </s-section>
-      )}
+            </s-section>
+          )}
 
-      {order.shipments.length > 0 && (
-        <s-section heading="Delivery" data-peek-card="delivery">
           {order.shipments.map((parcel, index) => (
-            <div key={index} className="shopi-parcel">
-              <div>
-                {parcel.status ? shipmentLabel(parcel.status) : "Sent"}
-                {parcel.deliveredAt
-                  ? ` · ${formatWhen(parcel.deliveredAt)}`
-                  : parcel.sentAt
-                    ? ` · sent ${formatWhen(parcel.sentAt)}`
-                    : ""}
-              </div>
+            <s-section key={index} accessibilityLabel={`Shipment ${parcel.name || index + 1}`} data-peek-card="parcel">
+              <h3 className="shopi-parcel-head">
+                <s-badge tone={SHIPMENT_TONES[parcel.status] ?? "neutral"}>
+                  {parcel.status ? shipmentLabel(parcel.status) : "Sent"}
+                </s-badge>
+                {parcel.name}
+              </h3>
+              {(parcel.deliveredAt || parcel.sentAt) && (
+                <div className="shopi-parcel-more">
+                  {parcel.deliveredAt
+                    ? `Delivered ${formatWhen(parcel.deliveredAt)}`
+                    : `Sent ${formatWhen(parcel.sentAt as string)}`}
+                </div>
+              )}
               {parcel.tracking.length === 0 && <div className="shopi-parcel-more">No tracking number</div>}
               {parcel.tracking.map((track, at) => {
                 const words = [track.company, track.number].filter(Boolean).join(" ") || "Track the parcel";
@@ -724,10 +832,172 @@ function OrderView({ order }: { order: OrderPeek }) {
                   </div>
                 );
               })}
-            </div>
+              {parcel.items.length > 0 && (
+                <div className="shopi-lines">
+                  {parcel.items.map((item, at) => (
+                    <Line key={at} item={item} />
+                  ))}
+                </div>
+              )}
+            </s-section>
           ))}
-        </s-section>
-      )}
+
+          {/* An order with nothing sent and nothing waiting (cancelled, say) still shows what was ordered. */}
+          {nothingSent && order.items.length > 0 && (
+            <s-section heading="Items" data-peek-card="items">
+              <div className="shopi-lines">
+                {order.items.map((item, index) => (
+                  <Line key={index} item={item} />
+                ))}
+              </div>
+            </s-section>
+          )}
+          {order.moreItems && (
+            <div className="shopi-order-none" data-peek-more>
+              The order holds more items than are listed here.
+            </div>
+          )}
+
+          {sums.length > 0 && (
+            <s-section heading="Payment" data-peek-card="payment">
+              <dl className="shopi-sums">
+                {sums.map((line) => (
+                  <div key={line.label} style={{ display: "contents" }}>
+                    <dt className={line.total ? "shopi-sums-total" : undefined}>
+                      {line.label}
+                      {line.note && <small> · {line.note}</small>}
+                    </dt>
+                    <dd className={line.total ? "shopi-sums-total" : undefined}>{line.sum}</dd>
+                  </div>
+                ))}
+              </dl>
+              {order.paidWith.length > 0 && <div className="shopi-plain">Paid with {order.paidWith.join(", ")}</div>}
+            </s-section>
+          )}
+
+          {order.refunds.length > 0 && (
+            <s-section heading="Refunds" data-peek-card="refunds">
+              <ul className="shopi-order-list">
+                {order.refunds.map((refund, index) => (
+                  <li key={index}>
+                    <span>{refund.at ? formatWhen(refund.at) : "Refund"}</span>
+                    <strong>{formatMoney(refund.sum)}</strong>
+                    {refund.note && <small>{refund.note}</small>}
+                  </li>
+                ))}
+              </ul>
+            </s-section>
+          )}
+
+          {order.returns.length > 0 && (
+            <s-section heading="Returns" data-peek-card="returns">
+              <ul className="shopi-order-list">
+                {order.returns.map((one, index) => (
+                  <li key={index}>
+                    <span>{one.name}</span>
+                    {one.state && (
+                      <s-badge tone={TONES[one.state as ReturnState] ?? "neutral"}>
+                        {returnStateLabel(one.state)}
+                      </s-badge>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </s-section>
+          )}
+
+          {order.timeline && order.timeline.length > 0 && (
+            <s-section heading="Timeline" data-peek-card="timeline">
+              <ol className="shopi-timeline">
+                {order.timeline.map((event, index) => (
+                  <li key={index}>
+                    <span>{event.text}</span>
+                    {event.at && <time dateTime={event.at}>{formatWhen(event.at)}</time>}
+                  </li>
+                ))}
+              </ol>
+            </s-section>
+          )}
+        </div>
+
+        <div className="shopi-order-column">
+          <s-section heading="Notes" data-peek-card="notes">
+            {order.note ? (
+              <p className="shopi-order-note">{order.note}</p>
+            ) : (
+              <div className="shopi-order-none">No notes from the customer</div>
+            )}
+          </s-section>
+
+          {who && (
+            <s-section heading="Customer" data-peek-card="customer">
+              <dl className="shopi-facts">
+                {who.name && (
+                  <div>
+                    <dd>{who.name}</dd>
+                  </div>
+                )}
+                {(who.email || who.phone) && (
+                  <div>
+                    <dt>Contact information</dt>
+                    {who.email && <dd>{who.email}</dd>}
+                    {who.phone && <dd>{who.phone}</dd>}
+                  </div>
+                )}
+                {who.address.length > 0 && (
+                  <div>
+                    <dt>Shipping address</dt>
+                    {who.address.map((line, index) => (
+                      <dd key={index}>{line}</dd>
+                    ))}
+                  </div>
+                )}
+                {(who.billingIsDelivery || who.billing.length > 0) && (
+                  <div>
+                    <dt>Billing address</dt>
+                    {who.billingIsDelivery ? (
+                      <dd>Same as shipping address</dd>
+                    ) : (
+                      who.billing.map((line, index) => <dd key={index}>{line}</dd>)
+                    )}
+                  </div>
+                )}
+              </dl>
+            </s-section>
+          )}
+
+          {order.details.length > 0 && (
+            <s-section heading="Additional details" data-peek-card="details">
+              <dl className="shopi-facts">
+                {order.details.map((pair, index) => (
+                  <div key={index}>
+                    <dt>{pair.key}</dt>
+                    <dd>{pair.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </s-section>
+          )}
+
+          {risk && (
+            <s-section heading="Fraud risk" data-peek-card="risk">
+              <s-badge tone={risk.tone}>{risk.label}</s-badge>
+            </s-section>
+          )}
+
+          {order.tags.length > 0 && (
+            <s-section heading="Tags" data-peek-card="tags">
+              <div className="shopi-facts-badges">
+                {order.tags.map((tag) => (
+                  <s-badge key={tag} tone="neutral">
+                    {tag}
+                  </s-badge>
+                ))}
+              </div>
+            </s-section>
+          )}
+        </div>
+      </div>
     </>
   );
 }
@@ -1171,6 +1441,7 @@ export function ReturnsBoard({
               ? `Order ${peek.data?.kind === "order" ? peek.data.order.name : peeked.orderName}`
               : `Chat for ${peeked.returnName || `order ${peeked.orderName}`}`
           }
+          wide={peek.kind === "order"}
           onClose={closePeek}
           tools={
             // The whole of it is one press away, for what the panel does not do.

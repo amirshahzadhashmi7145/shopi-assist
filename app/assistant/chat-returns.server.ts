@@ -24,6 +24,7 @@ import {
   type ChatPeek,
   type ChatReturnRow,
   type DeclineReason,
+  type OrderCustomer,
   type OrderPeek,
   type OrderShipment,
   type ReturnCustomer,
@@ -100,12 +101,15 @@ export const CHAT_RETURN_CUSTOMERS_QUERY = `#graphql
 
 /** How many lines of an order the side panel lists. */
 export const ORDER_PEEK_LINES = 50;
+/** How many lines of the order's timeline it shows. */
+export const ORDER_PEEK_EVENTS = 30;
 
 /**
  * Admin API. The order a return is for, for the side panel on the Returns
- * page: what was bought and what it came to, how it is paid, and where its
- * parcels are. Nothing of who it is going to: the return's own Customer card
- * holds that, from a query of its own.
+ * page: everything Shopify's own page of the order says about the order
+ * itself. Who it is for and what happened to it are asked apart, in
+ * `RETURN_ORDER_CUSTOMER_QUERY` and `RETURN_ORDER_TIMELINE_QUERY`, so that a
+ * shop where Shopify refuses one of those still gets the rest.
  */
 export const RETURN_ORDER_QUERY = `#graphql
   query ShopiAssistReturnOrder($id: ID!) {
@@ -113,14 +117,26 @@ export const RETURN_ORDER_QUERY = `#graphql
       name
       createdAt
       cancelledAt
+      cancelReason
+      closedAt
+      test
+      note
+      tags
+      customAttributes { key value }
       displayFinancialStatus
       displayFulfillmentStatus
       paymentGatewayNames
+      discountCodes
+      currentSubtotalLineItemsQuantity
+      channelInformation { channelDefinition { channelName } }
+      risk { assessments { riskLevel } }
       currentSubtotalPriceSet { shopMoney { amount currencyCode } }
       totalShippingPriceSet { shopMoney { amount currencyCode } }
       currentTotalDiscountsSet { shopMoney { amount currencyCode } }
       currentTotalTaxSet { shopMoney { amount currencyCode } }
       currentTotalPriceSet { shopMoney { amount currencyCode } }
+      totalReceivedSet { shopMoney { amount currencyCode } }
+      totalOutstandingSet { shopMoney { amount currencyCode } }
       totalRefundedSet { shopMoney { amount currencyCode } }
       shippingLine { title }
       lineItems(first: 50) {
@@ -130,16 +146,67 @@ export const RETURN_ORDER_QUERY = `#graphql
           variantTitle
           sku
           quantity
+          unfulfilledQuantity
           image { url(transform: { maxWidth: 96, maxHeight: 96 }) altText }
           discountedUnitPriceSet { shopMoney { amount currencyCode } }
           discountedTotalSet { shopMoney { amount currencyCode } }
         }
       }
       fulfillments(first: 10) {
+        name
         displayStatus
         createdAt
         deliveredAt
         trackingInfo(first: 5) { company number url }
+        fulfillmentLineItems(first: 50) {
+          nodes {
+            quantity
+            lineItem {
+              title
+              variantTitle
+              sku
+              quantity
+              image { url(transform: { maxWidth: 96, maxHeight: 96 }) altText }
+              discountedUnitPriceSet { shopMoney { amount currencyCode } }
+              discountedTotalSet { shopMoney { amount currencyCode } }
+            }
+          }
+        }
+      }
+      refunds(first: 10) {
+        createdAt
+        note
+        totalRefundedSet { shopMoney { amount currencyCode } }
+      }
+      returns(first: 10) { nodes { name status } }
+    }
+  }
+`;
+
+/**
+ * Admin API. Who the order in the side panel is for: contact details and
+ * addresses, all from the order (the app has no `read_customers` scope and
+ * needs none for this). Apart from the main query, like the Returns page's
+ * own Customer card: where Shopify refuses it, the panel is drawn without.
+ */
+export const RETURN_ORDER_CUSTOMER_QUERY = `#graphql
+  query ShopiAssistReturnOrderCustomer($id: ID!) {
+    order(id: $id) {
+      email
+      phone
+      billingAddressMatchesShippingAddress
+      shippingAddress { name phone formatted }
+      billingAddress { formatted(withName: true) }
+    }
+  }
+`;
+
+/** Admin API. What happened to the order in the side panel, newest first, in Shopify's own words. */
+export const RETURN_ORDER_TIMELINE_QUERY = `#graphql
+  query ShopiAssistReturnOrderTimeline($id: ID!) {
+    order(id: $id) {
+      events(first: 30, sortKey: CREATED_AT, reverse: true) {
+        nodes { createdAt message }
       }
     }
   }
@@ -460,38 +527,67 @@ interface Answered {
 const outcome = (answered: Answered | null | undefined): ReturnAnswer =>
   answered?.return ? { ok: true } : { ok: false, why: "refused", detail: answered?.userErrors[0]?.message };
 
+interface OrderLine {
+  title?: string | null;
+  variantTitle?: string | null;
+  sku?: string | null;
+  quantity?: number | null;
+  unfulfilledQuantity?: number | null;
+  image?: { url?: string | null; altText?: string | null } | null;
+  discountedUnitPriceSet?: MoneyBag | null;
+  discountedTotalSet?: MoneyBag | null;
+}
+
 interface OrderNode {
   name?: string | null;
   createdAt?: string | null;
   cancelledAt?: string | null;
+  cancelReason?: string | null;
+  closedAt?: string | null;
+  test?: boolean | null;
+  note?: string | null;
+  tags?: Array<string | null> | null;
+  customAttributes?: Array<{ key?: string | null; value?: string | null } | null> | null;
   displayFinancialStatus?: string | null;
   displayFulfillmentStatus?: string | null;
   paymentGatewayNames?: Array<string | null> | null;
+  discountCodes?: Array<string | null> | null;
+  currentSubtotalLineItemsQuantity?: number | null;
+  channelInformation?: { channelDefinition?: { channelName?: string | null } | null } | null;
+  risk?: { assessments?: Array<{ riskLevel?: string | null } | null> | null } | null;
   currentSubtotalPriceSet?: MoneyBag | null;
   totalShippingPriceSet?: MoneyBag | null;
   currentTotalDiscountsSet?: MoneyBag | null;
   currentTotalTaxSet?: MoneyBag | null;
   currentTotalPriceSet?: MoneyBag | null;
+  totalReceivedSet?: MoneyBag | null;
+  totalOutstandingSet?: MoneyBag | null;
   totalRefundedSet?: MoneyBag | null;
   shippingLine?: { title?: string | null } | null;
   lineItems?: {
     pageInfo?: { hasNextPage?: boolean | null } | null;
-    nodes?: Array<{
-      title?: string | null;
-      variantTitle?: string | null;
-      sku?: string | null;
-      quantity?: number | null;
-      image?: { url?: string | null; altText?: string | null } | null;
-      discountedUnitPriceSet?: MoneyBag | null;
-      discountedTotalSet?: MoneyBag | null;
-    } | null> | null;
+    nodes?: Array<OrderLine | null> | null;
   } | null;
   fulfillments?: Array<{
+    name?: string | null;
     displayStatus?: string | null;
     createdAt?: string | null;
     deliveredAt?: string | null;
     trackingInfo?: Array<{ company?: string | null; number?: string | null; url?: string | null } | null> | null;
+    fulfillmentLineItems?: {
+      nodes?: Array<{ quantity?: number | null; lineItem?: OrderLine | null } | null> | null;
+    } | null;
   } | null> | null;
+  refunds?: Array<{ createdAt?: string | null; note?: string | null; totalRefundedSet?: MoneyBag | null } | null> | null;
+  returns?: { nodes?: Array<{ name?: string | null; status?: string | null } | null> | null } | null;
+}
+
+interface OrderCustomerNode {
+  email?: string | null;
+  phone?: string | null;
+  billingAddressMatchesShippingAddress?: boolean | null;
+  shippingAddress?: { name?: string | null; phone?: string | null; formatted?: string[] | null } | null;
+  billingAddress?: { formatted?: string[] | null } | null;
 }
 
 /** Nought is not worth a line of its own: a sum is shown only when there is one. */
@@ -500,12 +596,60 @@ const someMoney = (bag: MoneyBag | null | undefined): Money | null => {
   return sum && Number(sum.amount) !== 0 ? sum : null;
 };
 
+/** The levels of risk worth saying, the gravest first: of several assessments the gravest is shown. */
+const RISK_LEVELS = ["HIGH", "MEDIUM", "LOW"];
+
+const count = (value: number | null | undefined) => (Number.isInteger(value) && (value as number) > 0 ? (value as number) : 0);
+
+/**
+ * A line of the order in the quantity given. What it comes to is said only
+ * for the whole line, which is the sum Shopify gave: for a part of it the
+ * price of one and the quantity say enough, and no sum is worked out here.
+ */
+function lineOf(line: OrderLine, quantity: number): ReturnItem {
+  return {
+    title: words(line.title, 255) || "Item",
+    variant: line.variantTitle && line.variantTitle !== "Default Title" ? words(line.variantTitle, 255) : "",
+    sku: words(line.sku, 80),
+    quantity,
+    image: picture(line.image),
+    unitPrice: money(line.discountedUnitPriceSet),
+    total: quantity === line.quantity ? money(line.discountedTotalSet) : null,
+  };
+}
+
+/** Shopify's text for an event, as plain words: its markup, where it has any, is not kept. */
+const eventText = (message: string | null | undefined) =>
+  words(
+    (message ?? "")
+      .replace(/<\/?(?:br|p|div|li)\b[^>]*>/gi, " ")
+      .replace(/<[^>]*>/g, "")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&amp;/g, "&"),
+    300,
+  );
+
+function orderCustomerOf(order: OrderCustomerNode | null | undefined): OrderCustomer | null {
+  const base = customerOf({ id: "", order });
+  const billingIsDelivery = order?.billingAddressMatchesShippingAddress === true;
+  const billing = billingIsDelivery
+    ? []
+    : (Array.isArray(order?.billingAddress?.formatted) ? order.billingAddress.formatted : [])
+        .map((line) => words(line, 200))
+        .filter(Boolean)
+        .slice(0, 9);
+  if (!base && billing.length === 0) return null;
+  return { ...(base ?? { name: "", email: "", phone: "", address: [] }), billing, billingIsDelivery };
+}
+
 /**
  * The order a chat return is for, as it stands in Shopify now, for the side
  * panel on the Returns page. Found by the app's own row id among the shop's
  * own returns: the page never names an order itself. Null when the row is
  * not this shop's or Shopify no longer has the order; a failure to ask
- * Shopify is the caller's to catch.
+ * Shopify for the order is the caller's to catch. Who it is for and its
+ * timeline are asked apart, and one that cannot be had is left out without
+ * harm to the rest.
  */
 export async function peekReturnOrder(
   db: PrismaClient,
@@ -515,31 +659,37 @@ export async function peekReturnOrder(
 ): Promise<OrderPeek | null> {
   const noted = await notedReturn(db, shop, id);
   if (!noted) return null;
-  const data = await admin<{ order: OrderNode | null }>(RETURN_ORDER_QUERY, { id: noted.orderId });
+  // Which shop and what kind of failure: never the order or anything in it.
+  const without = (what: string) => (error: unknown) => {
+    console.error(
+      `[shopi-assist] could not read an order's ${what} shop=${shop} error=${error instanceof Error ? error.name : "unknown"}`,
+    );
+    return null;
+  };
+  const [data, who, happened] = await Promise.all([
+    admin<{ order: OrderNode | null }>(RETURN_ORDER_QUERY, { id: noted.orderId }),
+    admin<{ order: OrderCustomerNode | null }>(RETURN_ORDER_CUSTOMER_QUERY, { id: noted.orderId }).catch(
+      without("customer"),
+    ),
+    admin<{ order: { events?: { nodes?: Array<{ createdAt?: string | null; message?: string | null } | null> | null } | null } | null }>(
+      RETURN_ORDER_TIMELINE_QUERY,
+      { id: noted.orderId },
+    ).catch(without("timeline")),
+  ]);
   const order = data?.order;
   if (!order) return null;
-  const items = (order.lineItems?.nodes ?? []).flatMap((line): ReturnItem[] =>
-    line
-      ? [
-          {
-            title: words(line.title, 255) || "Item",
-            variant: line.variantTitle && line.variantTitle !== "Default Title" ? words(line.variantTitle, 255) : "",
-            sku: words(line.sku, 80),
-            quantity: Number.isInteger(line.quantity) ? (line.quantity as number) : 0,
-            image: picture(line.image),
-            unitPrice: money(line.discountedUnitPriceSet),
-            total: money(line.discountedTotalSet),
-          },
-        ]
-      : [],
-  );
+  const lines = (order.lineItems?.nodes ?? []).flatMap((line) => (line ? [line] : [])).slice(0, ORDER_PEEK_LINES);
   const shipments = (order.fulfillments ?? []).flatMap((parcel): OrderShipment[] =>
     parcel
       ? [
           {
+            name: words(parcel.name, 40),
             status: words(parcel.displayStatus, 40),
             sentAt: isoDate(parcel.createdAt),
             deliveredAt: isoDate(parcel.deliveredAt),
+            items: (parcel.fulfillmentLineItems?.nodes ?? []).flatMap((sent) =>
+              sent?.lineItem && count(sent.quantity) > 0 ? [lineOf(sent.lineItem, count(sent.quantity))] : [],
+            ),
             tracking: (parcel.trackingInfo ?? []).flatMap((info) => {
               const number = words(info?.number, 80);
               const company = words(info?.company, 80);
@@ -551,23 +701,57 @@ export async function peekReturnOrder(
         ]
       : [],
   );
+  const events = happened?.order?.events?.nodes;
   return {
     name: words(order.name, 40) || noted.orderName,
     placedAt: isoDate(order.createdAt),
     cancelledAt: isoDate(order.cancelledAt),
+    cancelReason: order.cancelledAt ? words(order.cancelReason, 40) : "",
+    closedAt: isoDate(order.closedAt),
+    channel: words(order.channelInformation?.channelDefinition?.channelName, 80),
+    test: order.test === true,
     payment: order.displayFinancialStatus ?? "",
     fulfillment: order.displayFulfillmentStatus ?? "",
-    items: items.slice(0, ORDER_PEEK_LINES),
+    items: lines.map((line) => lineOf(line, count(line.quantity))),
     moreItems: Boolean(order.lineItems?.pageInfo?.hasNextPage),
+    itemCount: Number.isInteger(order.currentSubtotalLineItemsQuantity)
+      ? (order.currentSubtotalLineItemsQuantity as number)
+      : null,
+    unfulfilled: lines.flatMap((line) =>
+      count(line.unfulfilledQuantity) > 0 ? [lineOf(line, count(line.unfulfilledQuantity))] : [],
+    ),
+    shipments,
     subtotal: money(order.currentSubtotalPriceSet),
     shipping: money(order.totalShippingPriceSet),
     shippingMethod: words(order.shippingLine?.title, 120),
     discounts: someMoney(order.currentTotalDiscountsSet),
+    discountCodes: (order.discountCodes ?? []).map((code) => words(code, 60)).filter(Boolean).slice(0, 5),
     tax: someMoney(order.currentTotalTaxSet),
     total: money(order.currentTotalPriceSet),
+    paid: money(order.totalReceivedSet),
+    outstanding: someMoney(order.totalOutstandingSet),
     refunded: someMoney(order.totalRefundedSet),
-    shipments,
     paidWith: (order.paymentGatewayNames ?? []).map((name) => words(name, 60)).filter(Boolean).slice(0, 5),
+    refunds: (order.refunds ?? []).flatMap((refund) =>
+      refund
+        ? [{ at: isoDate(refund.createdAt), note: words(refund.note, 300), sum: money(refund.totalRefundedSet) }]
+        : [],
+    ),
+    returns: (order.returns?.nodes ?? []).flatMap((one) =>
+      one && words(one.name, 40) ? [{ name: words(one.name, 40), state: words(one.status, 40) }] : [],
+    ),
+    risk: RISK_LEVELS.find((level) => (order.risk?.assessments ?? []).some((one) => one?.riskLevel === level)) ?? "",
+    note: (order.note ?? "").trim().slice(0, 2000),
+    details: (order.customAttributes ?? [])
+      .flatMap((pair) => (pair && words(pair.key, 80) ? [{ key: words(pair.key, 80), value: words(pair.value, 300) }] : []))
+      .slice(0, 10),
+    tags: (order.tags ?? []).map((tag) => words(tag, 60)).filter(Boolean).slice(0, 30),
+    customer: orderCustomerOf(who?.order),
+    timeline: Array.isArray(events)
+      ? events
+          .flatMap((event) => (event && eventText(event.message) ? [{ at: isoDate(event.createdAt), text: eventText(event.message) }] : []))
+          .slice(0, ORDER_PEEK_EVENTS)
+      : null,
   };
 }
 
