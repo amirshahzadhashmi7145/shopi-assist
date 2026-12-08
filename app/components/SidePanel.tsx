@@ -1,48 +1,35 @@
 /**
- * A panel that slides in from the side of the page, over it: for a look at
- * something without leaving the page one is on. Shopify's components offer a
- * modal in the middle of the screen but no panel at its side, so this one is
- * plain elements: a dimmed page behind it, a heading with a close button,
- * and a body that scrolls on its own.
+ * A panel that takes its place at the side of a page, as one more column of
+ * it: for a look at something without leaving the page one is on. It is part
+ * of the page's own layout and lies over nothing (it was once drawn over the
+ * page, with the page dimmed behind it; the merchant had it put beside the
+ * other columns instead), so the page that places it gives it its column and
+ * everything else stays in reach while it is open.
  *
- * It closes with its button, with Escape, and with a press on the dimmed
- * page. While it is open the keyboard stays in it, and when it closes the
- * keyboard goes back to where it was.
+ * A heading with a close button, and a body that scrolls on its own. It
+ * closes with its button and with Escape. The keyboard moves into it when it
+ * opens and goes back to where it was when it closes; where the page has no
+ * room for one more column and the panel lands under the rest, it is brought
+ * into view.
  */
 import { useEffect, useRef, type ReactNode } from "react";
 
 import { Css } from "./Css";
 
 const PANEL_CSS = `
-.shopi-panel-shade {
-  position: fixed;
-  inset: 0;
-  z-index: 400;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  cursor: default;
-  background: rgba(0, 0, 0, 0.32);
-  animation: shopi-panel-fade 120ms ease-out;
-}
 .shopi-panel {
-  position: fixed;
-  inset-block: 0;
-  inset-inline-end: 0;
-  z-index: 401;
   display: flex;
   flex-direction: column;
-  width: min(560px, 100vw);
-  background: #f1f1f1;
-  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid #e3e3e3;
+  border-radius: 12px;
+  background: #f7f7f7;
+  box-shadow: 0 1px 0 rgba(26, 26, 26, 0.07);
+  overflow: hidden;
   color: #303030;
   font-family: Inter, -apple-system, BlinkMacSystemFont, "San Francisco", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  animation: shopi-panel-in 160ms ease-out;
-}
-.shopi-panel-wide {
-  width: min(960px, 100vw);
+  animation: shopi-panel-in 140ms ease-out;
 }
 .shopi-panel:focus {
   outline: none;
@@ -53,21 +40,21 @@ const PANEL_CSS = `
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
-  border-bottom: 1px solid #e3e3e3;
+  padding: 8px 8px 8px 16px;
+  border-bottom: 1px solid #ebebeb;
   background: #ffffff;
 }
 .shopi-panel-title {
   margin: 0;
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 650;
-  line-height: 24px;
+  line-height: 20px;
   overflow-wrap: anywhere;
 }
 .shopi-panel-tools {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   flex: none;
 }
 .shopi-panel-body {
@@ -75,66 +62,49 @@ const PANEL_CSS = `
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 16px;
+  scrollbar-width: thin;
+  padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  /* What is shown lays itself out by the room the panel has, not the window's. */
+  container-type: inline-size;
 }
 @keyframes shopi-panel-in {
-  from { transform: translateX(24px); opacity: 0; }
-  to { transform: none; opacity: 1; }
-}
-[dir="rtl"] .shopi-panel {
-  box-shadow: 8px 0 24px rgba(0, 0, 0, 0.18);
-}
-@keyframes shopi-panel-fade {
   from { opacity: 0; }
   to { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .shopi-panel, .shopi-panel-shade { animation: none; }
+  .shopi-panel { animation: none; }
 }`;
 
 export function SidePanel({
   title,
   tools,
-  wide,
   onClose,
   children,
 }: {
   title: string;
-  /** Room for a whole page of something, two columns of it. */
-  wide?: boolean;
   /** Something beside the close button: a link to the full page of what is shown. */
   tools?: ReactNode;
   onClose: () => void;
   children: ReactNode;
 }) {
-  const panel = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLElement>(null);
 
   // The keyboard moves into the panel, and back to where it was when the panel goes.
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
-    panel.current?.focus();
-    return () => before?.focus?.();
-  }, []);
-
-  // The page behind is dimmed and out of reach: the keyboard does not wander into it.
-  useEffect(() => {
-    const stay = (event: FocusEvent) => {
-      const here = panel.current;
-      if (here && event.target instanceof Node && !here.contains(event.target)) here.focus();
-    };
-    document.addEventListener("focusin", stay);
-    return () => document.removeEventListener("focusin", stay);
+    panel.current?.focus({ preventScroll: true });
+    // Under the rest of the page on a narrow window: brought to where it can be seen.
+    const top = panel.current?.getBoundingClientRect().top ?? 0;
+    if (top < 0 || top > window.innerHeight / 2) panel.current?.scrollIntoView?.({ block: "start" });
+    return () => before?.focus?.({ preventScroll: true });
   }, []);
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        onClose();
-      }
+      if (event.key === "Escape") onClose();
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
@@ -143,9 +113,7 @@ export function SidePanel({
   return (
     <>
       <Css rules={PANEL_CSS} />
-      {/* The dimmed page: a press on it closes the panel. Not a stop for the keyboard, which has Escape and the button. */}
-      <button type="button" className="shopi-panel-shade" aria-label="Close" tabIndex={-1} data-panel-shade onClick={onClose} />
-      <div ref={panel} className={wide ? "shopi-panel shopi-panel-wide" : "shopi-panel"} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} data-panel>
+      <aside ref={panel} className="shopi-panel" aria-label={title} tabIndex={-1} data-panel>
         <div className="shopi-panel-head">
           <h2 className="shopi-panel-title">{title}</h2>
           <div className="shopi-panel-tools">
@@ -154,7 +122,7 @@ export function SidePanel({
           </div>
         </div>
         <div className="shopi-panel-body">{children}</div>
-      </div>
+      </aside>
     </>
   );
 }

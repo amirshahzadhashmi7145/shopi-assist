@@ -25,6 +25,8 @@ import { SidePanel } from "../app/components/SidePanel";
 import { createTestDb } from "./helpers/db";
 import { fakeGraphql } from "./helpers/fakes";
 
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
 const SHOP_A = "shop-a.myshopify.com";
 const SHOP_B = "shop-b.myshopify.com";
 
@@ -458,7 +460,7 @@ describe("the panel at the side of a page", () => {
     document.body.replaceChildren();
   });
 
-  it("takes the keyboard while it is open, keeps it, and gives it back", () => {
+  it("is a part of the page beside the rest, takes the keyboard as it opens and gives it back", () => {
     const before = document.createElement("button");
     document.body.appendChild(before);
     before.focus();
@@ -474,26 +476,30 @@ describe("the panel at the side of a page", () => {
       ),
     );
     const panel = host.querySelector<HTMLElement>("[data-panel]")!;
-    expect(panel.getAttribute("role")).toBe("dialog");
-    expect(panel.getAttribute("aria-modal")).toBe("true");
+    // One more column of the page, named for what it shows: nothing is laid over the page or dimmed.
+    expect(panel.tagName.toLowerCase()).toBe("aside");
     expect(panel.getAttribute("aria-label")).toBe("Order #1005");
+    expect(panel.hasAttribute("aria-modal")).toBe(false);
+    expect(panel.getAttribute("role")).toBeNull();
+    expect(host.querySelector("[data-panel-shade]")).toBeNull();
+    const rules = host.querySelector("style")?.textContent ?? "";
+    expect(rules).not.toMatch(/position:\s*fixed/);
     expect(panel.querySelector("h2")?.textContent).toBe("Order #1005");
     expect(panel.textContent).toContain("What is shown");
     expect(document.activeElement).toBe(panel);
-    // The page behind is out of reach.
+    // The page beside it stays in reach.
     act(() => before.focus());
-    expect(document.activeElement).toBe(panel);
-    // What is inside it is not.
+    expect(document.activeElement).toBe(before);
     act(() => panel.querySelector("a")!.focus());
     expect(document.activeElement).toBe(panel.querySelector("a"));
 
     act(() => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-    act(() => host.querySelector<HTMLElement>("[data-panel-shade]")!.click());
     act(() => void panel.querySelector(".shopi-panel-tools s-button")!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-    expect(closed).toBe(3);
+    expect(closed).toBe(2);
     act(() => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    expect(closed).toBe(3);
+    expect(closed).toBe(2);
 
+    act(() => panel.focus());
     act(() => root!.unmount());
     root = null;
     expect(document.activeElement).toBe(before);
@@ -709,8 +715,15 @@ describe("the Returns page's side panel", () => {
     expect(panel.getAttribute("aria-label")).toBe("Order #1005");
     expect(page.state()).toBeNull();
 
-    // Wide enough for a whole page of the order, two columns of it.
-    expect(panel.className).toContain("shopi-panel-wide");
+    // The third column of the page, beside the request: inside the page's own grid, which makes room for it.
+    const grid = page.host.querySelector<HTMLElement>(".shopi-returns")!;
+    expect(panel.parentElement).toBe(grid);
+    expect(grid.getAttribute("data-peeking")).toBe("order");
+    expect([...grid.children].filter((child) => child.tagName !== "STYLE").map((child) => child.className)).toEqual([
+      "shopi-returns-list",
+      "shopi-return",
+      "shopi-panel",
+    ]);
     const cards = [...panel.querySelectorAll("[data-peek-card]")].map((card) => card.getAttribute("data-peek-card"));
     expect(cards).toEqual([
       "state",
@@ -935,7 +948,7 @@ describe("the Returns page's side panel", () => {
     ]);
   });
 
-  it("shows that it is being read, and closes by Escape, the dimmed page or its button", async () => {
+  it("shows that it is being read, and closes by Escape or its button, giving its column back", async () => {
     let arrive: (value: ReturnPeek | null) => void = () => {};
     const slow = new Promise<ReturnPeek | null>((resolve) => (arrive = resolve));
     const page = draw({ order: slow, chat: { kind: "chat", chat: aChat() } });
@@ -953,8 +966,9 @@ describe("the Returns page's side panel", () => {
 
     await page.press(page.links("order")[0]);
     expect(page.panel()!.getAttribute("aria-label")).toBe("Order #1005-A");
-    await act(async () => page.host.querySelector<HTMLElement>("[data-panel-shade]")!.click());
+    await page.escape();
     expect(page.panel()).toBeNull();
+    expect(page.host.querySelector(".shopi-returns")!.hasAttribute("data-peeking")).toBe(false);
 
     await page.press(page.links("chat")[0]);
     await act(async () => {
@@ -995,19 +1009,34 @@ describe("the Returns page's side panel", () => {
     expect(page.host.querySelector("[data-return]")).not.toBeNull();
   });
 
-  it("belongs to the request beside it, and is not drawn over another", async () => {
+  it("stays open as another request is picked, and shows the same of that one", async () => {
     const rows = [row("r1"), row("r2", { returnName: "#1006-R1", orderName: "#1006", orderAdminId: "100600", conversation: null })];
-    const page = draw({ order: { kind: "order", order: anOrder() } }, { rows, openId: "r1" });
+    const page = draw({ order: { kind: "order", order: anOrder() }, chat: { kind: "chat", chat: aChat() } }, { rows, openId: "r1" });
     await page.press(page.links("order")[0]);
-    expect(page.panel()).not.toBeNull();
-    page.render({ rows, openId: "r2" });
-    expect(page.panel()).toBeNull();
-    // A request with no chat on record has no chat to open.
-    expect(page.links("chat")).toHaveLength(0);
-    await page.press(page.links("order")[0]);
+    expect(page.panel()!.getAttribute("aria-label")).toBe("Order #1005");
+
+    await act(async () => page.render({ rows, openId: "r2" }));
+    // The panel is where it was, now for the request beside it, read by that request's own row id.
     expect(page.asked).toEqual([
       ["r1", "order"],
       ["r2", "order"],
     ]);
+    expect(page.panel()!.querySelector<HTMLAnchorElement>("[data-peek-full]")!.getAttribute("href")).toBe(
+      "https://alpine.myshopify.com/admin/orders/100600",
+    );
+    expect(page.card("payment")).not.toBeNull();
+
+    // Back at the first: shown at once from what was read, and not asked again so soon.
+    await act(async () => page.render({ rows, openId: "r1" }));
+    expect(page.card("payment")).not.toBeNull();
+    expect(page.asked).toHaveLength(2);
+
+    // The chat of a request that has none on record is not a panel that failed: there is no panel.
+    await page.press(page.links("chat")[0]);
+    expect(page.panel()!.getAttribute("aria-label")).toBe("Chat for #1005-R1");
+    await act(async () => page.render({ rows, openId: "r2" }));
+    expect(page.panel()).toBeNull();
+    expect(page.links("chat")).toHaveLength(0);
+    expect(page.asked).toHaveLength(3);
   });
 });
