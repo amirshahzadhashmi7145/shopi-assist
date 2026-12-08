@@ -770,7 +770,10 @@ async function answerChatTurn(
       const shopperSaid = [...history.filter((entry) => entry.role === "user"), { content: message }]
         .map((entry) => entry.content)
         .join(" ");
-      const unknown = () => statesUnknownTracking(turn.reply, context.turn.tracking ?? [], shopperSaid);
+      // What is part of a product the tools returned (a model number in its
+      // title, its page's address) is the product's, not a parcel's.
+      const unknown = () =>
+        statesUnknownTracking(turn.reply, context.turn.tracking ?? [], shopperSaid, turn.products);
       if (unknown()) {
         const first = turn.usage;
         turn = await run(

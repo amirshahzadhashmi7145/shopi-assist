@@ -30,6 +30,8 @@ export interface AssistantTurnInput {
 export interface AssistantTurnResult {
   reply: string;
   cards: ProductCard[];
+  /** Every product the tools returned in the turn, named in the reply or not. */
+  products: ProductCard[];
   actions: ClientAction[];
   toolsUsed: string[];
   steps: number;
@@ -114,6 +116,7 @@ export async function runAssistantTurn(
   return {
     reply,
     cards: selectCards(reply, seenCards),
+    products: seenCards,
     actions: dedupeActions(actions),
     toolsUsed,
     steps,
