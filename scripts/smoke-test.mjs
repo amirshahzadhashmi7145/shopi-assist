@@ -312,6 +312,45 @@ try {
     `(got ${bad.status} ${JSON.stringify(bad.json)})`,
   );
 
+  console.log("\nA person at the store writes in the chat");
+  const chatId = first.json?.conversationId ?? "";
+  const asking = { visitorId: message.visitorId, conversationId: chatId };
+  const unsignedAsk = await post(new URLSearchParams({ shop: SHOP }).toString(), asking, "messages");
+  check("unsigned request for their messages -> 400", unsignedAsk.status === 400, `(got ${unsignedAsk.status})`);
+  const quiet = await post(signedQuery(proxyParams(SHOP)), asking, "messages");
+  check(
+    "nobody has written yet -> nothing, through the proxy",
+    quiet.status === 200 && quiet.json?.ok === true && quiet.json?.human === false && quiet.json?.messages?.length === 0,
+    `(got ${quiet.status} ${JSON.stringify(quiet.json)})`,
+  );
+  // What the Conversations page's field writes: a message with a role of its own.
+  await db.message.create({ data: { conversationId: chatId, role: "staff", content: "A person from the store here." } });
+  const joined = await post(signedQuery(proxyParams(SHOP)), asking, "messages");
+  check(
+    "their message reaches the shopper's own widget",
+    joined.json?.human === true && joined.json?.messages?.[0]?.text === "A person from the store here.",
+    `(got ${joined.status} ${JSON.stringify(joined.json)})`,
+  );
+  const stranger = await post(signedQuery(proxyParams(SHOP)), { ...asking, visitorId: "smoke-visitor-0002" }, "messages");
+  check(
+    "another visitor asking about that chat -> nothing",
+    stranger.json?.ok === true && stranger.json?.human === false && stranger.json?.messages?.length === 0,
+    `(got ${stranger.status} ${JSON.stringify(stranger.json)})`,
+  );
+  const kept = await post(signedQuery(proxyParams(SHOP)), {
+    ...message,
+    message: "is anyone there?",
+    conversationId: chatId,
+    supports: ["human"],
+  });
+  check(
+    "the shopper's next message there gets no reply from the assistant",
+    kept.status === 200 && kept.json?.reply === "" && kept.json?.human === true && kept.json?.conversationId === chatId,
+    `(got ${kept.status} ${JSON.stringify(kept.json)})`,
+  );
+  const waiting = await db.message.findMany({ where: { conversationId: chatId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1 });
+  check("and is kept for the person to read", waiting[0]?.role === "user" && waiting[0]?.content === "is anyone there?", `(got ${waiting[0]?.role})`);
+
   console.log("\nForms in the admin, posted as a browser behind HTTPS posts them");
   for (const [page, path] of [
     ["Settings", "/app/settings.data"],
@@ -319,6 +358,8 @@ try {
     ["a setup step", "/app/setup.data"],
     // Not a form, but posted the same way: the Conversations page asking for its titles.
     ["the request for conversation titles", "/app/conversation-titles"],
+    // Nor is this one: a message written to a customer from the Conversations page.
+    ["a message to a customer", "/app/conversation-thread"],
   ]) {
     const own = await adminPost(path, `https://${APP_HOST}`);
     check(

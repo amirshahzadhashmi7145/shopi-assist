@@ -5,7 +5,8 @@
  * reads the same in both.
  *
  * What a customer wrote is drawn as a text node and the assistant's links as
- * plain text: never markup built from a message.
+ * plain text: never markup built from a message. What a person at the store
+ * wrote from the Conversations page is drawn the way the assistant's is.
  */
 import type { Ref } from "react";
 
@@ -37,7 +38,8 @@ export const TRANSCRIPT_CSS = `
   align-self: flex-start;
   align-items: flex-start;
 }
-.shopi-turn[data-from="assistant"] {
+.shopi-turn[data-from="assistant"],
+.shopi-turn[data-from="staff"] {
   align-self: flex-end;
   align-items: flex-end;
 }
@@ -64,6 +66,15 @@ export const TRANSCRIPT_CSS = `
 .shopi-turn[data-from="assistant"] .shopi-bubble {
   background: #eaf4ff;
   border-end-end-radius: 4px;
+}
+/* A person at the store, told apart from the assistant at a glance. */
+.shopi-turn[data-from="staff"] .shopi-bubble {
+  background: #dff3e4;
+  border-end-end-radius: 4px;
+}
+.shopi-turn[data-from="staff"] .shopi-turn-who {
+  color: #0c5132;
+  font-weight: 550;
 }`;
 
 function formatWhen(iso: string): string {
@@ -89,11 +100,14 @@ export function Highlighted({ text, pattern }: { text: string; pattern: RegExp |
 
 export interface TranscriptMessage {
   id: string;
-  role: "user" | "assistant";
+  /** "staff": a person at the store, writing from the Conversations page. */
+  role: "user" | "assistant" | "staff";
   content: string;
   /** When it was said, as an ISO date. */
   at: string;
 }
+
+const WHO = { user: "Customer", assistant: "Assistant", staff: "Staff" } as const;
 
 export function Transcript({
   messages,
@@ -110,7 +124,7 @@ export function Transcript({
       {messages.map((message) => (
         <div key={message.id} className="shopi-turn" data-from={message.role}>
           <span className="shopi-turn-who">
-            {message.role === "user" ? "Customer" : "Assistant"} · {formatWhen(message.at)}
+            {WHO[message.role] ?? "Assistant"} · {formatWhen(message.at)}
           </span>
           <div className="shopi-bubble">
             {message.role === "user" ? (

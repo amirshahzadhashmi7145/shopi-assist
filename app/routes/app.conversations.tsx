@@ -29,6 +29,7 @@ import {
   ConversationsInbox,
   type FilterName,
 } from "../components/ConversationsInbox";
+import { readOpenThread, sendStaffReply } from "../components/conversation-thread";
 import { askTitles } from "../components/conversation-titles";
 import { PAGE_WIDTH, PageColumns } from "../components/PageColumns";
 import db from "../db.server";
@@ -174,6 +175,8 @@ export default function Conversations() {
             onClose={() => go(filters, null)}
             onClear={clear}
             onMore={() => go({ ...filters, show: Math.min(LIST_MAX, filters.show + LIST_STEP) }, open?.id)}
+            readThread={readOpenThread}
+            sendReply={sendStaffReply}
           />
         )}
       </PageColumns>

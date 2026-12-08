@@ -6,7 +6,7 @@
  * was found and is told what was picked. Everything a customer or the
  * assistant wrote is drawn as text, never as markup.
  */
-import { useEffect, useRef, type FormEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
 
 import {
   CUSTOMER_FILTER_LABELS,
@@ -26,9 +26,14 @@ import {
 } from "../assistant/conversation-filters";
 import type { ConversationDetail, ConversationSummary } from "../assistant/conversation-list.server";
 import { OUTCOME_LABELS, type Outcome } from "../assistant/resolution-ledger";
+import { STAFF_MESSAGE_MAX, type ThreadMessage } from "../assistant/staff-replies";
 import { countMatches, searchPattern } from "../assistant/text-search";
+import type { SentReply } from "./conversation-thread";
 import { Css } from "./Css";
 import { Highlighted, Transcript, TRANSCRIPT_CSS } from "./Transcript";
+
+/** How often the open chat is read again, to show what the customer wrote meanwhile. */
+export const THREAD_REFRESH_MS = 4000;
 
 /** The names of the filters a control can change. */
 export type FilterName = "q" | "rating" | "customer" | "when" | "order" | "outcome";
@@ -60,6 +65,13 @@ export interface ConversationsInboxProps {
   onClose: () => void;
   onClear: () => void;
   onMore: () => void;
+  /**
+   * Reads the open chat as it stands now; null when it could not be had.
+   * Absent: the chat is shown as it was when the page was drawn.
+   */
+  readThread?: (id: string) => Promise<ThreadMessage[] | null>;
+  /** Sends a message a person at the store wrote into the open chat. Absent: there is no field to write in. */
+  sendReply?: (id: string, text: string) => Promise<SentReply>;
 }
 
 /**
@@ -101,6 +113,22 @@ const INBOX_CSS = `
 }
 .shopi-inbox-note {
   padding: 24px 16px;
+}
+/* Where a person at the store writes to the customer: under the chat, always in reach. */
+.shopi-reply {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid #ebebeb;
+  background: #f7f7f7;
+}
+.shopi-reply-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
 }
 @media (min-width: 1040px) and (min-height: 560px) {
   .shopi-inbox {
@@ -337,7 +365,7 @@ function Row({
       {row.match &&
         !(!title && row.match.from === "user" && row.firstMessage.includes(row.match.text.replace(/…/g, ""))) && (
         <span className="shopi-chat-row-match" data-match>
-          {row.match.from === "user" ? "Customer: " : "Assistant: "}
+          {row.match.from === "user" ? "Customer: " : row.match.from === "staff" ? "Staff: " : "Assistant: "}
           <Highlighted text={row.match.text} pattern={pattern} />
         </span>
       )}
@@ -349,6 +377,11 @@ function Row({
         {row.returns.length > 0 && (
           <s-badge tone="warning" data-return>
             Return requested
+          </s-badge>
+        )}
+        {row.staff && (
+          <s-badge tone="success" data-staff>
+            Staff replied
           </s-badge>
         )}
         <RatingBadge rating={row.rating} />
@@ -404,20 +437,139 @@ function Overview({
   );
 }
 
+/**
+ * Where a person at the store writes to the customer. Sending is a message
+ * in the chat like any other, and the first one takes the chat over: the
+ * assistant no longer replies in it. Enter sends, Shift+Enter starts a line.
+ */
+function Reply({
+  joined,
+  onSend,
+}: {
+  /** A person has already written in this chat. */
+  joined: boolean;
+  onSend: (text: string) => Promise<SentReply>;
+}) {
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const ready = text.trim().length > 0 && !sending;
+
+  const send = async () => {
+    if (!ready) return;
+    setSending(true);
+    setError("");
+    const sent = await onSend(text);
+    setSending(false);
+    // What was typed stays until it is sent.
+    if (sent.ok) setText("");
+    else setError(sent.error);
+  };
+  const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    void send();
+  };
+
+  return (
+    <div className="shopi-reply" data-reply>
+      {/* The field tells of what is typed as the filters' fields do: by the event that reaches the row. */}
+      <div
+        className="shopi-reply-row"
+        onKeyDown={onKey}
+        onInput={(event: FormEvent<HTMLDivElement>) => setText(String((event.target as HTMLTextAreaElement).value ?? ""))}
+        role="presentation"
+      >
+        <s-text-area
+          label="Message to the customer"
+          labelAccessibilityVisibility="exclusive"
+          placeholder="Write to the customer"
+          rows={2}
+          maxLength={STAFF_MESSAGE_MAX}
+          value={text}
+          {...(error ? { error } : {})}
+        />
+        <s-button
+          variant="primary"
+          onClick={() => void send()}
+          {...(sending ? { loading: true } : {})}
+          {...(ready || sending ? {} : { disabled: true })}
+        >
+          Send
+        </s-button>
+      </div>
+      <s-text color="subdued" data-reply-note>
+        {joined
+          ? "The assistant has stopped replying in this chat. What the customer writes waits for you."
+          : "Sending a message takes over this chat: the assistant stops replying in it."}
+      </s-text>
+    </div>
+  );
+}
+
+/** Whether what was just read holds everything already shown: an older read is not put over a newer one. */
+const holdsAll = (read: ThreadMessage[], shown: ThreadMessage[]) => {
+  const ids = new Set(read.map((message) => message.id));
+  return shown.every((message) => ids.has(message.id));
+};
+
 function Thread({
   shop,
   open,
   pattern,
   onClose,
+  readThread,
+  sendReply,
 }: {
   shop: string;
   open: ConversationDetail;
   pattern: RegExp | null;
   onClose: () => void;
+  readThread?: (id: string) => Promise<ThreadMessage[] | null>;
+  sendReply?: (id: string, text: string) => Promise<SentReply>;
 }) {
   const thread = useRef<HTMLDivElement>(null);
+  // The chat as it stands now: as the page was drawn, then as the app says
+  // since (the customer's messages, and the ones sent from here).
+  const [live, setLive] = useState<ThreadMessage[] | null>(null);
+  const shown = live && holdsAll(live, open.messages) ? live : open.messages;
+  const latest = useRef(shown);
+  useEffect(() => {
+    latest.current = shown;
+  });
+  const id = open.id;
+  useEffect(() => {
+    if (!readThread) return undefined;
+    let gone = false;
+    const look = async () => {
+      // A page nobody is looking at asks nothing.
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const read = await readThread(id);
+      if (gone || !read || !holdsAll(read, latest.current)) return;
+      if (read.length !== latest.current.length) setLive(read);
+    };
+    const timer = setInterval(() => void look(), THREAD_REFRESH_MS);
+    return () => {
+      gone = true;
+      clearInterval(timer);
+    };
+  }, [id, readThread]);
+  // What is said while the chat is open is brought into view.
+  const count = shown.length;
+  const drawn = useRef(count);
+  useEffect(() => {
+    if (count > drawn.current) thread.current?.lastElementChild?.scrollIntoView?.({ block: "end" });
+    drawn.current = count;
+  }, [count]);
+  const joined = shown.some((message) => message.role === "staff");
+  const send = async (text: string): Promise<SentReply> => {
+    const sent = await sendReply!(id, text);
+    if (sent.ok) setLive([...latest.current.filter((message) => message.id !== sent.message.id), sent.message]);
+    return sent;
+  };
+
   const hits = pattern
-    ? open.messages.reduce((total, message) => total + countMatches(message.role, message.content, pattern), 0)
+    ? shown.reduce((total, message) => total + countMatches(message.role, message.content, pattern), 0)
     : 0;
   // Opened from a search, a chat is shown where the words first are.
   const source = pattern?.source;
@@ -425,6 +577,11 @@ function Thread({
     if (!source) return;
     thread.current?.querySelector(".shopi-mark")?.scrollIntoView?.({ block: "center" });
   }, [open.id, source]);
+  // A chat a person has joined is opened where it goes on: at its end.
+  const taken = open.messages.some((message) => message.role === "staff");
+  useEffect(() => {
+    if (taken && !source) thread.current?.lastElementChild?.scrollIntoView?.({ block: "end" });
+  }, [id, taken, source]);
 
   // The verdict that stands for the chat, and how it was judged before it went on.
   const verdict = open.verdicts.find((line) => !line.superseded) ?? null;
@@ -436,7 +593,7 @@ function Thread({
         <s-stack direction="block" gap="small-300">
           <s-heading>Started {formatWhen(open.startedAt)}</s-heading>
           <s-text color="subdued">
-            Last activity {formatWhen(open.updatedAt)} · {messages(open.messages.length)}
+            Last activity {formatWhen(shown[shown.length - 1]?.at ?? open.updatedAt)} · {messages(shown.length)}
           </s-text>
           {verdict && (
             <div className="shopi-verdict" data-verdict={verdict.outcome}>
@@ -454,6 +611,11 @@ function Thread({
           )}
         </s-stack>
         <s-stack direction="inline" gap="small-200" alignItems="center">
+          {joined && (
+            <s-badge tone="success" data-staff>
+              Staff replied
+            </s-badge>
+          )}
           <s-badge tone={open.signedIn ? "info" : "neutral"}>{open.signedIn ? "Signed in" : "Guest"}</s-badge>
           {open.rating ? <RatingBadge rating={open.rating} /> : <s-badge>Not rated</s-badge>}
           {pattern && (
@@ -476,8 +638,9 @@ function Thread({
         </s-stack>
       </div>
       <div className="shopi-inbox-scroll">
-        <Transcript messages={open.messages} pattern={pattern} threadRef={thread} />
+        <Transcript messages={shown} pattern={pattern} threadRef={thread} />
       </div>
+      {sendReply && <Reply joined={joined} onSend={send} />}
     </>
   );
 }
@@ -537,7 +700,15 @@ export function ConversationsInbox(props: ConversationsInboxProps) {
 
       <section className="shopi-inbox-pane" aria-label="The open conversation">
         {open ? (
-          <Thread shop={props.shop} open={open} pattern={pattern} onClose={onClose} />
+          <Thread
+            key={open.id}
+            shop={props.shop}
+            open={open}
+            pattern={pattern}
+            onClose={onClose}
+            readThread={props.readThread}
+            sendReply={props.sendReply}
+          />
         ) : (
           <div className="shopi-inbox-scroll">
             <Overview

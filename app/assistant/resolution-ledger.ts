@@ -92,7 +92,9 @@ export function judgeTranscript(
   const line = (message: { role: string; content: string }) => {
     const text = message.content.replace(/\s+/g, " ").trim();
     const cut = text.length > JUDGE_MESSAGE_CHARS ? `${text.slice(0, JUDGE_MESSAGE_CHARS)}…` : text;
-    return `${message.role === "user" ? "Customer" : "Assistant"}: ${cut}`;
+    // A person at the store who joined the chat is said to be one.
+    const who = message.role === "user" ? "Customer" : message.role === "staff" ? "Staff" : "Assistant";
+    return `${who}: ${cut}`;
   };
   // How a chat ended says most about how it came out; how it began says what was wanted.
   const all = messages.map(line);

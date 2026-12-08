@@ -10,6 +10,8 @@ import type { PrismaClient } from "@prisma/client";
 import prisma from "../db.server";
 import { dropListedCards } from "./card-list";
 import { SameSends, readSendId, sendKey } from "./same-send";
+import { HUMAN, HUMAN_JOINED_REPLY } from "./staff-replies";
+import { appendShopperMessage, staffJoined } from "./staff-replies.server";
 import { titleChat } from "./conversation-titles.server";
 import { rememberChatReturn } from "./chat-returns.server";
 import { runAssistantTurn } from "./engine";
@@ -172,6 +174,12 @@ export interface ChatTurnResult {
   reply: string;
   cards: ProductCard[];
   actions: ClientAction[];
+  /**
+   * A person at the store has joined this chat, so the assistant gave no
+   * reply: the message was kept for them. Said only to a widget that can show
+   * a person's messages; `reply` is then empty and nothing is to be drawn.
+   */
+  human?: true;
 }
 
 export interface ChatDeps {
@@ -385,6 +393,35 @@ async function answerChatTurn(
         "You're sending messages quickly. Please wait a moment and try again.",
         Math.ceil(result.retryAfterMs / 1000),
       );
+    }
+  }
+
+  // A chat a person at the store has joined is theirs to answer: what the
+  // shopper writes is kept for them and the assistant says nothing. Looked
+  // at before the day's ceiling on tokens, which such a message does not
+  // touch: no model is asked. The chat is found as below, by shop, audience
+  // and visitor.
+  if (input.audience === "shopper" && !input.preview && conversationId) {
+    const joined = await findConversation(
+      deps.db,
+      { shop: input.shop, audience: input.audience, visitorId, isPreview: false },
+      conversationId,
+    );
+    if (joined && (await staffJoined(deps.db, input.shop, joined.id))) {
+      await appendShopperMessage(deps.db, input.shop, joined.id, maskForStorage(message), {
+        customerId: input.customerId,
+        now,
+      });
+      console.info(`[shopi-assist] chat turn shop=${input.shop} audience=shopper kept for staff: no reply`);
+      // A widget that cannot show a person's messages is told in words, each time.
+      const shows = readSupports(input.supports).includes(HUMAN);
+      return {
+        conversationId: joined.id,
+        reply: shows ? "" : HUMAN_JOINED_REPLY,
+        cards: [],
+        actions: [],
+        ...(shows ? { human: true as const } : {}),
+      };
     }
   }
 

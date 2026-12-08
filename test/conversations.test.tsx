@@ -2,7 +2,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   filterQuery,
@@ -188,6 +188,8 @@ describe("finding conversations", () => {
       // Not judged yet.
       outcome: null,
       outcomeReason: "",
+      // Nobody at the store has written in it.
+      staff: false,
     });
     // The customer's id itself never leaves the server.
     expect(JSON.stringify(list)).not.toContain("gid://shopify/Customer");
@@ -351,6 +353,7 @@ describe("the Conversations page", () => {
     returns: [],
     outcome: null,
     outcomeReason: "",
+    staff: false,
     ...over,
   });
   const detail: ConversationDetail = {
@@ -703,6 +706,179 @@ describe("the Conversations page", () => {
     const none = draw({ filters, rows: [], matching: 0, total: 12 });
     expect(none.host.textContent).toContain("No conversation fits");
     expect(none.host.querySelector(".shopi-inbox-head")!.textContent).toContain("0 of 12 conversations");
+  });
+
+  describe("writing to the customer", () => {
+    const staffLine = { id: "m3", role: "staff" as const, content: "Sam here. See [our page](https://alpine.example/help).", at: "2026-12-04T10:06:00.000Z" };
+    const type = (host: HTMLElement, value: string) =>
+      act(() => {
+        const field = host.querySelector("[data-reply] s-text-area") as HTMLElement & { value: string };
+        field.value = value;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const sendButton = (host: HTMLElement) => host.querySelector("[data-reply] s-button")!;
+    const turns = (host: HTMLElement) =>
+      [...host.querySelectorAll(".shopi-turn")].map((turn) => `${turn.getAttribute("data-from")}: ${turn.querySelector(".shopi-bubble")!.textContent}`);
+
+    it("offers a field under the open chat only, and says what sending does", () => {
+      const closed = draw({ sendReply: async () => ({ ok: false, error: "" }) });
+      expect(closed.host.querySelector("[data-reply]")).toBeNull();
+
+      act(() => root?.unmount());
+      document.body.replaceChildren();
+      const page = draw({ open: detail, sendReply: async () => ({ ok: false, error: "" }) });
+      const reply = page.host.querySelector("[data-reply]")!;
+      expect(reply.querySelector("s-text-area")!.getAttribute("label")).toBe("Message to the customer");
+      expect(reply.querySelector("s-text-area")!.getAttribute("maxlength")).toBe("2000");
+      expect(reply.querySelector("[data-reply-note]")!.textContent).toBe(
+        "Sending a message takes over this chat: the assistant stops replying in it.",
+      );
+      // Nothing to send yet.
+      expect(sendButton(page.host).hasAttribute("disabled")).toBe(true);
+      expect(page.host.querySelector("[data-staff]")).toBeNull();
+
+      // A page that cannot send (the Returns panel draws the same transcript) has no field.
+      act(() => root?.unmount());
+      document.body.replaceChildren();
+      expect(draw({ open: detail }).host.querySelector("[data-reply]")).toBeNull();
+    });
+
+    it("sends what was typed into the open chat, and shows it there as a person's", async () => {
+      const sent: string[][] = [];
+      const page = draw({
+        open: detail,
+        sendReply: async (id, text) => {
+          sent.push([id, text]);
+          return { ok: true, message: { ...staffLine, content: text } };
+        },
+      });
+      type(page.host, "Sam here. It left this morning.");
+      expect(sendButton(page.host).hasAttribute("disabled")).toBe(false);
+      await act(async () => {
+        sendButton(page.host).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+
+      expect(sent).toEqual([["b", "Sam here. It left this morning."]]);
+      expect(turns(page.host).at(-1)).toBe("staff: Sam here. It left this morning.");
+      expect(page.host.querySelectorAll(".shopi-turn")[2].querySelector(".shopi-turn-who")!.textContent).toMatch(/^Staff · /);
+      // The field is empty again, and the chat is the person's from here on.
+      expect((page.host.querySelector("[data-reply] s-text-area") as HTMLElement).getAttribute("value")).toBe("");
+      expect(page.host.querySelector('[data-open="b"] [data-staff]')!.textContent).toBe("Staff replied");
+      expect(page.host.querySelector('[data-open="b"]')!.textContent).toContain("3 messages");
+      expect(page.host.querySelector("[data-reply-note]")!.textContent).toBe(
+        "The assistant has stopped replying in this chat. What the customer writes waits for you.",
+      );
+    });
+
+    it("sends with Enter, starts a line with Shift+Enter, and sends nothing that says nothing", async () => {
+      const sent: string[] = [];
+      const page = draw({
+        open: detail,
+        sendReply: async (_id, text) => {
+          sent.push(text);
+          return { ok: true, message: { ...staffLine, id: `sent-${sent.length}`, content: text } };
+        },
+      });
+      const key = (init: KeyboardEventInit) =>
+        act(async () => {
+          page.host
+            .querySelector("[data-reply] s-text-area")!
+            .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }));
+        });
+      await key({});
+      type(page.host, "   ");
+      await key({});
+      expect(sent).toEqual([]);
+
+      type(page.host, "First line");
+      await key({ shiftKey: true });
+      expect(sent).toEqual([]);
+      await key({});
+      expect(sent).toEqual(["First line"]);
+    });
+
+    it("keeps what was typed when it could not be sent, and says why", async () => {
+      const page = draw({ open: detail, sendReply: async () => ({ ok: false, error: "The message couldn't be sent. Try again." }) });
+      type(page.host, "Hello there");
+      await act(async () => {
+        sendButton(page.host).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      const field = page.host.querySelector("[data-reply] s-text-area")!;
+      expect(field.getAttribute("value")).toBe("Hello there");
+      expect(field.getAttribute("error")).toBe("The message couldn't be sent. Try again.");
+      expect(turns(page.host)).toHaveLength(2);
+      expect(page.host.querySelector("[data-staff]")).toBeNull();
+    });
+
+    it("draws a person's message as theirs: text only, links plain, tagged on its row and found by a search", () => {
+      const page = draw({
+        filters: { ...NO_FILTERS, q: "sam" },
+        rows: [row("a"), row("b", { staff: true, match: { from: "staff", text: "Sam here." } })],
+        open: { ...detail, messages: [...detail.messages, staffLine] },
+      });
+      const turn = page.host.querySelectorAll(".shopi-turn")[2];
+      expect(turn.getAttribute("data-from")).toBe("staff");
+      expect(turn.querySelector(".shopi-bubble")!.textContent).toContain("our page (https://alpine.example/help)");
+      expect(turn.querySelector("a, s-link")).toBeNull();
+      expect(turn.querySelector("mark")!.textContent).toBe("Sam");
+
+      const badges = (id: string) => [...page.rowFor(id).querySelectorAll("s-badge")].map((badge) => badge.textContent);
+      expect(badges("b")).toContain("Staff replied");
+      expect(badges("a")).not.toContain("Staff replied");
+      expect(page.rowFor("b").textContent).toContain("Staff: ");
+    });
+
+    it("shows what the customer writes while the chat is open, and never puts an older read over a newer one", async () => {
+      vi.useFakeTimers();
+      try {
+        const customer = { id: "m4", role: "user" as const, content: "Thanks <i>Sam</i>!", at: "2026-12-04T10:07:00.000Z" };
+        let now = [...detail.messages];
+        const asked: string[] = [];
+        const page = draw({
+          open: detail,
+          readThread: async (id) => {
+            asked.push(id);
+            return now;
+          },
+          sendReply: async () => ({ ok: true, message: staffLine }),
+        });
+        const tick = () =>
+          act(async () => {
+            await vi.advanceTimersByTimeAsync(4000);
+          });
+        // Nothing is asked the moment the chat is drawn: the page has just read it.
+        expect(asked).toEqual([]);
+        await tick();
+        expect(asked).toEqual(["b"]);
+        expect(turns(page.host)).toHaveLength(2);
+
+        now = [...detail.messages, staffLine, customer];
+        await tick();
+        expect(turns(page.host).slice(2)).toEqual([
+          "staff: Sam here. See our page (https://alpine.example/help).",
+          "user: Thanks <i>Sam</i>!",
+        ]);
+        expect(page.host.querySelector(".shopi-turn i")).toBeNull();
+        expect(page.host.querySelector("[data-staff]")).not.toBeNull();
+
+        // A read from before those were said, or one that failed, changes nothing.
+        now = [...detail.messages];
+        await tick();
+        expect(turns(page.host)).toHaveLength(4);
+        now = null as unknown as typeof now;
+        await tick();
+        expect(turns(page.host)).toHaveLength(4);
+
+        // Put away: nothing more is asked.
+        const before = asked.length;
+        act(() => root?.unmount());
+        root = null;
+        await vi.advanceTimersByTimeAsync(12000);
+        expect(asked).toHaveLength(before);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("offers more when more fit than are listed, and not otherwise", () => {
