@@ -297,6 +297,12 @@ describe("the cost on the home page", () => {
     expect(draw()).toContain("How the chat is doing");
   });
 
+  it("says whose messages the messages-per-chat chart counts", () => {
+    // The customer's own, not the assistant's replies: a chart headed "Messages per chat" was read as both.
+    expect(draw()).toContain("Customer messages per chat, 30 days");
+    expect(draw()).not.toContain("Messages per chat, last 30 days");
+  });
+
   it("shows no cost at all when the price of an answer is not known", () => {
     expect(draw(null)).not.toMatch(/Cost|USD/);
     expect(draw()).not.toMatch(/Cost|USD/);
