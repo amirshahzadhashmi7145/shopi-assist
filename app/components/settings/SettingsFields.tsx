@@ -187,6 +187,12 @@ function KnowledgeFile({ control }: { control: KnowledgeFileControl }) {
 }
 
 const CUSTOM = "custom";
+/**
+ * The delivery time's pick and the two numbers of a range of the merchant's
+ * own, in one row where the section is wide enough for three, else one under
+ * the other. The merchant asked for the row.
+ */
+const DELIVERY_ROW = "@container (inline-size > 330px) 0.72fr 1.14fr 1fr, 1fr";
 const selected = (on: boolean) => (on ? { defaultSelected: true } : {});
 const adminUrl = (shop: string, path: string) => `https://${shop}/admin/${path}`;
 
@@ -700,8 +706,14 @@ function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionPr
                 />
               </Reveal>
               {/* Asked only where the store's rates in Shopify do not all say it themselves. */}
-              <Reveal open={!(liveRates && shipping.deliveryTimes)}>
-                <s-stack direction="block" gap="small">
+              {/* With a range of the merchant's own it takes the whole row: the pick and its two numbers side by side. */}
+              <Reveal open={!(liveRates && shipping.deliveryTimes)} wide={ownDelivery}>
+                <s-grid
+                  gap="small-200"
+                  alignItems="end"
+                  gridTemplateColumns={ownDelivery ? DELIVERY_ROW : "1fr"}
+                  data-delivery-time
+                >
                   <Pick
                     name="ui.deliveryTimeMode"
                     label="Delivery time"
@@ -711,35 +723,34 @@ function PoliciesSection({ settings, facts, shipping, errors, draft }: SectionPr
                   />
                   {/* A range of the merchant's own: asked for only after "Custom". */}
                   <Reveal open={ownDelivery}>
-                    {/* One under the other: side by side they are wider than half a card. */}
-                    <s-stack direction="block" gap="small">
-                      <s-number-field
-                        name="ui.deliveryFrom"
-                        label="Shortest delivery time, in business days"
-                        labelAccessibilityVisibility="exclusive"
-                        min={1}
-                        max={MAX_DELIVERY_DAYS}
-                        step={1}
-                        prefix="From"
-                        suffix="days"
-                        defaultValue={start.deliveryFrom}
-                        {...errorProp(ownDelivery ? errors.deliveryTime : undefined)}
-                      />
-                      <s-number-field
-                        name="ui.deliveryTo"
-                        label="Longest delivery time, in business days"
-                        labelAccessibilityVisibility="exclusive"
-                        min={1}
-                        max={MAX_DELIVERY_DAYS}
-                        step={1}
-                        prefix="To"
-                        suffix="days"
-                        defaultValue={start.deliveryTo}
-                      />
-                    </s-stack>
+                    <s-number-field
+                      name="ui.deliveryFrom"
+                      label="Shortest delivery time, in business days"
+                      labelAccessibilityVisibility="exclusive"
+                      min={1}
+                      max={MAX_DELIVERY_DAYS}
+                      step={1}
+                      prefix="From"
+                      suffix="days"
+                      defaultValue={start.deliveryFrom}
+                      {...errorProp(ownDelivery ? errors.deliveryTime : undefined)}
+                    />
                   </Reveal>
-                  <input type="hidden" name="deliveryTime" value={draft.draft.deliveryTime} />
-                </s-stack>
+                  <Reveal open={ownDelivery}>
+                    <s-number-field
+                      name="ui.deliveryTo"
+                      label="Longest delivery time, in business days"
+                      labelAccessibilityVisibility="exclusive"
+                      min={1}
+                      max={MAX_DELIVERY_DAYS}
+                      step={1}
+                      prefix="To"
+                      suffix="days"
+                      defaultValue={start.deliveryTo}
+                    />
+                  </Reveal>
+                </s-grid>
+                <input type="hidden" name="deliveryTime" value={draft.draft.deliveryTime} />
               </Reveal>
               {/* Asked only while Shopify's own rates cannot be read. */}
               <Reveal open={!liveRates}>

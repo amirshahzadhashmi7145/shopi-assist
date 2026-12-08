@@ -73,17 +73,24 @@ export function Pick({
 export function Reveal({
   open,
   nested = false,
+  wide = false,
   children,
 }: {
   open: boolean;
   /** Set apart as belonging to the control above it. */
   nested?: boolean;
+  /** Takes the whole row of the columns it is in, not one of them. */
+  wide?: boolean;
   children: ReactNode;
 }) {
   return (
     // Never wider than the column it is in: as one of two columns, what is
     // inside must not push its neighbour narrow.
-    <div hidden={!open} style={{ minInlineSize: 0 }}>
+    <div
+      hidden={!open}
+      style={{ minInlineSize: 0, ...(wide ? { gridColumn: "1 / -1" } : {}) }}
+      {...(wide ? { "data-wide": "" } : {})}
+    >
       {nested ? (
         <s-box padding="base" background="subdued" borderRadius="base">
           <s-stack direction="block" gap="base">
