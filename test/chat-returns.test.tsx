@@ -776,10 +776,37 @@ describe("the Returns page", () => {
     expect(page.card("conversation")).toBeNull();
   });
 
-  it("approves with one press", () => {
-    const page = draw({ rows: [row("a", "REQUESTED")] });
+  it("asks before it approves: a press on Approve sends nothing until it is confirmed", () => {
+    const page = draw({ rows: [row("a", "REQUESTED"), row("b", "REQUESTED", { orderName: "#1006" })] });
+    const confirm = () => page.open().querySelector('[data-confirm="approve"]');
+    expect(confirm()).toBeNull();
     page.press("Approve");
-    expect(page.calls.approved).toEqual(["a"]);
+    // A slip of the hand approves nothing.
+    expect(page.calls.approved).toEqual([]);
+    expect(confirm()!.getAttribute("heading")).toBe("Approve this return?");
+    // Says which return, and what approving does.
+    expect(confirm()!.querySelector("s-paragraph")!.textContent).toContain(page.open().querySelector(".shopi-return-name")!.textContent);
+    expect(confirm()!.querySelector("s-paragraph")!.textContent).toContain("Shopify emails the customer that their return is approved.");
+    // The two answers are not offered again beside the question.
+    expect(page.button("Approve")).toBeUndefined();
+    expect(page.button("Decline")).toBeUndefined();
+
+    // Stepping back sends nothing and puts the question away.
+    page.press("Back");
+    expect(confirm()).toBeNull();
+    expect(page.calls.approved).toEqual([]);
+    expect(page.button("Approve")).toBeDefined();
+
+    // A question left open does not follow to another request.
+    page.press("Approve");
+    page.pick("b");
+    expect(page.open().getAttribute("data-return")).toBe("b");
+    expect(confirm()).toBeNull();
+    expect(page.calls.approved).toEqual([]);
+
+    page.press("Approve");
+    page.press("Yes, approve");
+    expect(page.calls.approved).toEqual(["b"]);
     expect(page.calls.declined).toEqual([]);
   });
 
@@ -829,7 +856,9 @@ describe("the Returns page", () => {
       const key = Object.keys(element).find((name) => name.startsWith("__reactProps$"))!;
       return (element as unknown as Record<string, Record<string, unknown>>)[key];
     };
-    expect(given(page.button("Approve")!).loading).toBe(true);
+    // The request being answered: neither answer can be pressed again meanwhile.
+    expect(given(page.button("Approve")!).disabled).toBe(true);
+    expect(given(page.button("Decline")!).disabled).toBe(true);
     page.pick("b");
     expect(given(page.button("Approve")!).disabled).toBe(true);
     expect(given(page.button("Decline")!).disabled).toBe(true);

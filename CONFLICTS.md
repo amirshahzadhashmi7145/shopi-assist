@@ -42,7 +42,7 @@ Every place in Shopi Assist where two things can disagree, and which one wins. E
 | Return something | Shipped | A form lists what Shopify says can be returned. The shopper ticks items, sets quantities, picks a reason and sends the request. The store approves or declines it in Shopify. | Shopper (form), merchant |
 | Return an item not on the list, listed twice, or in a greater quantity | Any | The whole request is refused. The list is read from Shopify again when the form is sent. | — |
 | Send a fourth return request for one order in a day | Any | Refused. | — |
-| (Merchant) Approve or decline a return request on the app's Returns page | Waiting for an answer | Done in Shopify with the merchant's own session, and Shopify emails the customer. A decline carries one of Shopify's reasons and, if written, a message. | Merchant (button), app |
+| (Merchant) Approve or decline a return request on the app's Returns page | Waiting for an answer | Done in Shopify with the merchant's own session, and Shopify emails the customer. Neither is sent by one press: Approve asks first, and Decline opens a form. A decline carries one of Shopify's reasons and, if written, a message. | Merchant (button), app |
 | (Merchant) Answer a request that was already answered, here or in Shopify | Approved, declined, closed or cancelled | Shopify refuses, and the page says why. No button is shown for a request that is not waiting. | — |
 | Confirm a card after the order changed in the meantime | Changed since the card was shown | The order is read again on the button press, and the change is refused if it is now too late. | — |
 | Confirm a card more than 15 minutes old | Any | Refused: the grant has expired. The shopper asks again. | — |

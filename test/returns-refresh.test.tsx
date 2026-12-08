@@ -87,6 +87,15 @@ it("has the counter asked for again as soon as a request is answered, and only t
     approve.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
   await settle();
+  // The first press only asks.
+  expect(posted).toEqual([]);
+  const confirm = [...host.querySelectorAll('[data-return="a"] s-button')].find(
+    (button) => button.textContent?.trim() === "Yes, approve",
+  )!;
+  await act(async () => {
+    confirm.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await settle();
 
   expect(posted).toEqual([{ intent: "approve", id: "a" }]);
   expect(toast).toHaveBeenCalledWith("Return approved");
