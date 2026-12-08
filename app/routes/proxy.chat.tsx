@@ -100,6 +100,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       visitorId: body.visitorId,
       conversationId: body.conversationId,
       message: body.message,
+      sendId: body.sendId,
       country: body.country,
       language: body.language,
       cart: body.cart,

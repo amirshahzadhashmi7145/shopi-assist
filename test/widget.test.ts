@@ -358,8 +358,16 @@ describe("chat widget", () => {
       language: "en",
     });
     expect(lastBody(fetchMock).visitorId).toMatch(/^[a-f0-9]{32}$/);
+    // Each message goes under a name of its own, even the same words said again.
+    const first = lastBody(fetchMock).sendId;
+    expect(first).toMatch(/^[a-f0-9]{32}$/);
+    widget.send("Do you have mugs?");
+    await flush();
+    expect(lastBody(fetchMock).sendId).toMatch(/^[a-f0-9]{32}$/);
+    expect(lastBody(fetchMock).sendId).not.toBe(first);
+    expect(lastBody(fetchMock).conversationId).toBe("conv12345678");
 
-    expect(widget.bubbles()).toEqual(["Welcome! Ask me anything.", "Do you have mugs?", "Hello!"]);
+    expect(widget.bubbles().slice(0, 3)).toEqual(["Welcome! Ask me anything.", "Do you have mugs?", "Hello!"]);
     expect(widget.input.value).toBe("");
     expect(widget.all(".sa-chip")).toHaveLength(0);
   });
@@ -3158,6 +3166,9 @@ describe("chat widget", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(lastBody(fetchMock).message).toBe("best sellers?");
+    // Sent again under the same name, so the app can tell it is the same message and answer it once.
+    expect(lastBody(fetchMock, 0).sendId).toMatch(/^[a-f0-9]{32}$/);
+    expect(lastBody(fetchMock).sendId).toBe(lastBody(fetchMock, 0).sendId);
     expect(widget.root.querySelector(".sa-notice-error")).toBeNull();
     expect(widget.bubbles()).toEqual([
       "Welcome! Ask me anything.",

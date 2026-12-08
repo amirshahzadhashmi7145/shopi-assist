@@ -9,6 +9,7 @@ import type { PrismaClient } from "@prisma/client";
 
 import prisma from "../db.server";
 import { dropListedCards } from "./card-list";
+import { SameSends, readSendId, sendKey } from "./same-send";
 import { titleChat } from "./conversation-titles.server";
 import { rememberChatReturn } from "./chat-returns.server";
 import { runAssistantTurn } from "./engine";
@@ -144,6 +145,12 @@ export interface ChatTurnInput {
   /** The storefront cart as the widget read it. Untrusted; see `readCart`. */
   cart?: unknown;
   /**
+   * The widget's own id for this send, the same when it sends the message
+   * again. Untrusted, and only ever used to tell that two requests are one
+   * message: see same-send.ts.
+   */
+  sendId?: unknown;
+  /**
    * What the widget says it can draw beyond text and cards, such as
    * "choices". Untrusted, and only ever used to hold things back from a
    * widget that did not ask for them.
@@ -177,6 +184,8 @@ export interface ChatDeps {
   /** What tokens cost, for the shop's record of its usage. null: not known. */
   tokenRates: TokenRates | null;
   now: () => Date;
+  /** Where a message that arrives twice is answered once. Absent: every request is answered. */
+  sends?: SameSends<ChatTurnResult>;
   /** Has a chat that was just answered titled, without being waited for. Absent: no titles are asked for. */
   titleChat?: (db: PrismaClient, shop: string, conversationId: string) => void;
 }
@@ -232,9 +241,47 @@ const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 
+/** The sends being answered, or just answered, by this server. */
+const sharedSends = new SameSends<ChatTurnResult>();
+
+/**
+ * Answers one message of a chat. A message that reaches the app twice (sent
+ * again on its way, or tried again after its answer was lost) is answered
+ * once: see same-send.ts.
+ */
 export async function handleChatTurn(
   input: ChatTurnInput,
   overrides: Partial<ChatDeps> = {},
+): Promise<ChatTurnResult> {
+  // Only where the app's own model answers, unless a test asks for it.
+  const sends = "sends" in overrides ? overrides.sends : "provider" in overrides ? undefined : sharedSends;
+  // What is not a message from a visitor is refused by the turn itself, each time.
+  if (!sends || typeof input.message !== "string" || typeof input.visitorId !== "string") {
+    return answerChatTurn(input, overrides);
+  }
+  const sendId = readSendId(input.sendId);
+  const key = sendKey({
+    shop: input.shop,
+    audience: input.audience,
+    preview: Boolean(input.preview),
+    visitorId: input.visitorId,
+    customerId: input.customerId ?? null,
+    conversationId: typeof input.conversationId === "string" ? input.conversationId : null,
+    sendId,
+    message: input.message.trim(),
+  });
+  const { value, repeated } = await sends.answer(key, sendId !== null, () => answerChatTurn(input, overrides));
+  if (repeated) {
+    console.info(
+      `[shopi-assist] chat turn repeated shop=${input.shop} audience=${input.audience} named=${sendId !== null}: answered once`,
+    );
+  }
+  return value;
+}
+
+async function answerChatTurn(
+  input: ChatTurnInput,
+  overrides: Partial<ChatDeps>,
 ): Promise<ChatTurnResult> {
   const deps: ChatDeps = {
     db: overrides.db ?? prisma,

@@ -1740,6 +1740,10 @@
 
     this.lastFailedMessage = null;
     this.removeRetry();
+    // This send's own name, the same when it is sent again ("Try again", or
+    // a request repeated on its way): the app answers one send once, so a
+    // message is never two chats or two answers.
+    this.sendId = randomId();
     // Answered, by a button or in their own words: the buttons have done their job.
     this.dropChoices();
     this.input.placeholder = "Ask a question…";
@@ -1767,6 +1771,7 @@
       .then(function (cart) {
         var payload = {
           message: text,
+          sendId: self.sendId,
           visitorId: self.state.visitorId,
           conversationId: self.state.conversationId,
           country: self.config.country,
