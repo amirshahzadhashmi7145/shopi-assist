@@ -21,12 +21,16 @@ import {
   DECLINE_REASON_LABELS,
   isDeclineReason,
   sumMoney,
+  type ChatPeek,
   type ChatReturnRow,
   type DeclineReason,
+  type OrderPeek,
+  type OrderShipment,
   type ReturnCustomer,
   type ReturnItem,
   type ReturnState,
 } from "./chat-returns";
+import { readConversation } from "./conversation-list.server";
 import type { GraphqlFn, Money } from "./types";
 
 /** How many of the latest requests the page shows. */
@@ -89,6 +93,53 @@ export const CHAT_RETURN_CUSTOMERS_QUERY = `#graphql
           phone
           shippingAddress { name phone formatted(withName: false) }
         }
+      }
+    }
+  }
+`;
+
+/** How many lines of an order the side panel lists. */
+export const ORDER_PEEK_LINES = 50;
+
+/**
+ * Admin API. The order a return is for, for the side panel on the Returns
+ * page: what was bought and what it came to, how it is paid, and where its
+ * parcels are. Nothing of who it is going to: the return's own Customer card
+ * holds that, from a query of its own.
+ */
+export const RETURN_ORDER_QUERY = `#graphql
+  query ShopiAssistReturnOrder($id: ID!) {
+    order(id: $id) {
+      name
+      createdAt
+      cancelledAt
+      displayFinancialStatus
+      displayFulfillmentStatus
+      paymentGatewayNames
+      currentSubtotalPriceSet { shopMoney { amount currencyCode } }
+      totalShippingPriceSet { shopMoney { amount currencyCode } }
+      currentTotalDiscountsSet { shopMoney { amount currencyCode } }
+      currentTotalTaxSet { shopMoney { amount currencyCode } }
+      currentTotalPriceSet { shopMoney { amount currencyCode } }
+      totalRefundedSet { shopMoney { amount currencyCode } }
+      shippingLine { title }
+      lineItems(first: 50) {
+        pageInfo { hasNextPage }
+        nodes {
+          title
+          variantTitle
+          sku
+          quantity
+          image { url(transform: { maxWidth: 96, maxHeight: 96 }) altText }
+          discountedUnitPriceSet { shopMoney { amount currencyCode } }
+          discountedTotalSet { shopMoney { amount currencyCode } }
+        }
+      }
+      fulfillments(first: 10) {
+        displayStatus
+        createdAt
+        deliveredAt
+        trackingInfo(first: 5) { company number url }
       }
     }
   }
@@ -408,6 +459,136 @@ interface Answered {
 
 const outcome = (answered: Answered | null | undefined): ReturnAnswer =>
   answered?.return ? { ok: true } : { ok: false, why: "refused", detail: answered?.userErrors[0]?.message };
+
+interface OrderNode {
+  name?: string | null;
+  createdAt?: string | null;
+  cancelledAt?: string | null;
+  displayFinancialStatus?: string | null;
+  displayFulfillmentStatus?: string | null;
+  paymentGatewayNames?: Array<string | null> | null;
+  currentSubtotalPriceSet?: MoneyBag | null;
+  totalShippingPriceSet?: MoneyBag | null;
+  currentTotalDiscountsSet?: MoneyBag | null;
+  currentTotalTaxSet?: MoneyBag | null;
+  currentTotalPriceSet?: MoneyBag | null;
+  totalRefundedSet?: MoneyBag | null;
+  shippingLine?: { title?: string | null } | null;
+  lineItems?: {
+    pageInfo?: { hasNextPage?: boolean | null } | null;
+    nodes?: Array<{
+      title?: string | null;
+      variantTitle?: string | null;
+      sku?: string | null;
+      quantity?: number | null;
+      image?: { url?: string | null; altText?: string | null } | null;
+      discountedUnitPriceSet?: MoneyBag | null;
+      discountedTotalSet?: MoneyBag | null;
+    } | null> | null;
+  } | null;
+  fulfillments?: Array<{
+    displayStatus?: string | null;
+    createdAt?: string | null;
+    deliveredAt?: string | null;
+    trackingInfo?: Array<{ company?: string | null; number?: string | null; url?: string | null } | null> | null;
+  } | null> | null;
+}
+
+/** Nought is not worth a line of its own: a sum is shown only when there is one. */
+const someMoney = (bag: MoneyBag | null | undefined): Money | null => {
+  const sum = money(bag);
+  return sum && Number(sum.amount) !== 0 ? sum : null;
+};
+
+/**
+ * The order a chat return is for, as it stands in Shopify now, for the side
+ * panel on the Returns page. Found by the app's own row id among the shop's
+ * own returns: the page never names an order itself. Null when the row is
+ * not this shop's or Shopify no longer has the order; a failure to ask
+ * Shopify is the caller's to catch.
+ */
+export async function peekReturnOrder(
+  db: PrismaClient,
+  shop: string,
+  admin: GraphqlFn,
+  id: unknown,
+): Promise<OrderPeek | null> {
+  const noted = await notedReturn(db, shop, id);
+  if (!noted) return null;
+  const data = await admin<{ order: OrderNode | null }>(RETURN_ORDER_QUERY, { id: noted.orderId });
+  const order = data?.order;
+  if (!order) return null;
+  const items = (order.lineItems?.nodes ?? []).flatMap((line): ReturnItem[] =>
+    line
+      ? [
+          {
+            title: words(line.title, 255) || "Item",
+            variant: line.variantTitle && line.variantTitle !== "Default Title" ? words(line.variantTitle, 255) : "",
+            sku: words(line.sku, 80),
+            quantity: Number.isInteger(line.quantity) ? (line.quantity as number) : 0,
+            image: picture(line.image),
+            unitPrice: money(line.discountedUnitPriceSet),
+            total: money(line.discountedTotalSet),
+          },
+        ]
+      : [],
+  );
+  const shipments = (order.fulfillments ?? []).flatMap((parcel): OrderShipment[] =>
+    parcel
+      ? [
+          {
+            status: words(parcel.displayStatus, 40),
+            sentAt: isoDate(parcel.createdAt),
+            deliveredAt: isoDate(parcel.deliveredAt),
+            tracking: (parcel.trackingInfo ?? []).flatMap((info) => {
+              const number = words(info?.number, 80);
+              const company = words(info?.company, 80);
+              // A link is drawn only for an https address.
+              const url = info?.url && /^https:\/\//i.test(info.url) ? info.url.slice(0, 500) : "";
+              return number || company || url ? [{ company, number, url }] : [];
+            }),
+          },
+        ]
+      : [],
+  );
+  return {
+    name: words(order.name, 40) || noted.orderName,
+    placedAt: isoDate(order.createdAt),
+    cancelledAt: isoDate(order.cancelledAt),
+    payment: order.displayFinancialStatus ?? "",
+    fulfillment: order.displayFulfillmentStatus ?? "",
+    items: items.slice(0, ORDER_PEEK_LINES),
+    moreItems: Boolean(order.lineItems?.pageInfo?.hasNextPage),
+    subtotal: money(order.currentSubtotalPriceSet),
+    shipping: money(order.totalShippingPriceSet),
+    shippingMethod: words(order.shippingLine?.title, 120),
+    discounts: someMoney(order.currentTotalDiscountsSet),
+    tax: someMoney(order.currentTotalTaxSet),
+    total: money(order.currentTotalPriceSet),
+    refunded: someMoney(order.totalRefundedSet),
+    shipments,
+    paidWith: (order.paymentGatewayNames ?? []).map((name) => words(name, 60)).filter(Boolean).slice(0, 5),
+  };
+}
+
+/**
+ * The chat a return was sent from, for the side panel on the Returns page:
+ * found by the app's own row id among the shop's own returns, and read only
+ * while it is still that shop's own customer chat on record. Null otherwise.
+ */
+export async function peekReturnChat(db: PrismaClient, shop: string, id: unknown): Promise<ChatPeek | null> {
+  const noted = await notedReturn(db, shop, id);
+  if (!noted?.conversationId) return null;
+  const chat = await readConversation(db, shop, noted.conversationId);
+  if (!chat) return null;
+  return {
+    startedAt: chat.startedAt,
+    updatedAt: chat.updatedAt,
+    signedIn: chat.signedIn,
+    rating: chat.rating,
+    messages: chat.messages,
+  };
+}
 
 /** Approves a chat return for the merchant, and has Shopify tell the customer. */
 export async function approveChatReturn(

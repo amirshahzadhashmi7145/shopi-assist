@@ -26,9 +26,9 @@ import {
 } from "../assistant/conversation-filters";
 import type { ConversationDetail, ConversationSummary } from "../assistant/conversation-list.server";
 import { OUTCOME_LABELS, type Outcome } from "../assistant/resolution-ledger";
-import { countMatches, searchPattern, splitByMatches } from "../assistant/text-search";
+import { countMatches, searchPattern } from "../assistant/text-search";
 import { Css } from "./Css";
-import { RichText } from "./RichText";
+import { Highlighted, Transcript, TRANSCRIPT_CSS } from "./Transcript";
 
 /** The names of the filters a control can change. */
 export type FilterName = "q" | "rating" | "customer" | "when" | "order" | "outcome";
@@ -189,80 +189,13 @@ const INBOX_CSS = `
   line-height: 16px;
   overflow-wrap: anywhere;
 }
-.shopi-mark {
-  padding: 0 1px;
-  border-radius: 3px;
-  background: #ffe58a;
-  color: inherit;
-  font: inherit;
-}
-.shopi-thread {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 8px;
-}
-.shopi-turn {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  max-width: 80%;
-}
-.shopi-turn[data-from="user"] {
-  align-self: flex-start;
-  align-items: flex-start;
-}
-.shopi-turn[data-from="assistant"] {
-  align-self: flex-end;
-  align-items: flex-end;
-}
-.shopi-turn-who {
-  color: #616161;
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "San Francisco", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  font-size: 12px;
-  line-height: 16px;
-}
-.shopi-bubble {
-  padding: 10px 14px;
-  border-radius: 14px;
-  color: #303030;
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "San Francisco", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  font-size: 14px;
-  line-height: 20px;
-  overflow-wrap: anywhere;
-}
-.shopi-turn[data-from="user"] .shopi-bubble {
-  background: #f1f1f1;
-  border-end-start-radius: 4px;
-  white-space: pre-wrap;
-}
-.shopi-turn[data-from="assistant"] .shopi-bubble {
-  background: #eaf4ff;
-  border-end-end-radius: 4px;
-}`;
+${TRANSCRIPT_CSS}`;
 
 function formatWhen(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
 const messages = (count: number) => `${count} ${count === 1 ? "message" : "messages"}`;
-
-/** A text with what is being searched for marked in it. Always text, never markup. */
-function Highlighted({ text, pattern }: { text: string; pattern: RegExp | null }) {
-  return (
-    <>
-      {splitByMatches(text, pattern).map((part, index) =>
-        part.hit ? (
-          <mark key={index} className="shopi-mark">
-            {part.text}
-          </mark>
-        ) : (
-          part.text
-        ),
-      )}
-    </>
-  );
-}
 
 function RatingBadge({ rating }: { rating: "up" | "down" | null }) {
   if (rating === "up") return <s-badge tone="success">Thumbs up</s-badge>;
@@ -543,22 +476,7 @@ function Thread({
         </s-stack>
       </div>
       <div className="shopi-inbox-scroll">
-        <div className="shopi-thread" ref={thread}>
-          {open.messages.map((message) => (
-            <div key={message.id} className="shopi-turn" data-from={message.role}>
-              <span className="shopi-turn-who">
-                {message.role === "user" ? "Customer" : "Assistant"} · {formatWhen(message.at)}
-              </span>
-              <div className="shopi-bubble">
-                {message.role === "user" ? (
-                  <Highlighted text={message.content} pattern={pattern} />
-                ) : (
-                  <RichText text={message.content} links="plain" highlight={pattern} />
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
+        <Transcript messages={open.messages} pattern={pattern} threadRef={thread} />
       </div>
     </>
   );
