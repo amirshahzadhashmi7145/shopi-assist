@@ -6,6 +6,8 @@ import {
   KNOWLEDGE_FILE_ERRORS,
   KNOWLEDGE_FILE_INLINE_CHARS,
   KNOWLEDGE_FILE_MAX_BYTES,
+  KNOWLEDGE_FILE_MAX_CHARS,
+  KNOWLEDGE_FILE_MAX_PAGES,
   KNOWLEDGE_FILE_TEXT_CEILING,
   documentPassages,
   searchDocument,
@@ -42,17 +44,23 @@ const upload = (name: string, contents: string | Uint8Array) => {
   };
 };
 
-/** A real, one-page PDF holding these lines of text (or none: a page with nothing on it). */
-function pdf(lines: string[]): Uint8Array {
+/** A real PDF holding these lines of text (or none: a page with nothing on it), on each of so many pages. */
+function pdf(lines: string[], pages = 1): Uint8Array {
   const drawn = lines.length
     ? `BT /F1 12 Tf 72 720 Td ${lines.map((line) => `(${line}) Tj 0 -16 Td`).join(" ")} ET`
     : "";
+  // The pages come last, each drawing the same lines.
+  const kids = Array.from({ length: pages }, (_, index) => `${index + 5} 0 R`).join(" ");
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Type /Pages /Kids [${kids}] /Count ${pages} >>`,
     `<< /Length ${drawn.length} >>\nstream\n${drawn}\nendstream`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ...Array.from(
+      { length: pages },
+      () =>
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 3 0 R /Resources << /Font << /F1 4 0 R >> >> >>",
+    ),
   ];
   let body = "%PDF-1.4\n";
   const offsets = objects.map((object, index) => {
@@ -113,14 +121,9 @@ describe("reading an uploaded document", () => {
     expect(await refused("blank.txt", " \n\n ")).toBe(KNOWLEDGE_FILE_ERRORS.noText);
   });
 
-  it("takes a file up to 3 MB, whatever the length of its text, and refuses a larger one", async () => {
+  it("takes a file up to 3 MB and refuses a larger one unread", async () => {
     expect(KNOWLEDGE_FILE_MAX_BYTES).toBe(3 * 1024 * 1024);
     expect(KNOWLEDGE_FILE_ERRORS.tooBig).toContain("3 MB");
-    // Nothing a merchant is told counts characters or pages.
-    for (const said of Object.values(KNOWLEDGE_FILE_ERRORS)) {
-      expect(said).not.toMatch(/character|\d\s*pages?\b|20,000/i);
-    }
-
     const large = await readKnowledgeFile({
       name: "catalogue.pdf",
       size: KNOWLEDGE_FILE_MAX_BYTES + 1,
@@ -129,16 +132,46 @@ describe("reading an uploaded document", () => {
       },
     });
     expect(large).toEqual({ ok: false, error: KNOWLEDGE_FILE_ERRORS.tooBig });
+  });
 
-    // Far more text than the old limit of 20,000 characters, and the whole of it is kept.
-    const long = await readKnowledgeFile(upload("everything.txt", "word ".repeat(100_000)));
-    expect(long.ok && long.text.length).toBe(499_999);
+  it("takes a document up to 50,000 characters of text, and refuses a longer one whole", async () => {
+    expect(KNOWLEDGE_FILE_MAX_CHARS).toBe(50_000);
+    // The merchant is told the limit the file went past, in numbers.
+    expect(KNOWLEDGE_FILE_ERRORS.tooLong).toContain("50,000 characters");
 
-    // A file of exactly the limit, all of it text.
-    const full = await readKnowledgeFile(upload("full.txt", "a".repeat(KNOWLEDGE_FILE_MAX_BYTES)));
-    expect(full.ok && full.text.length).toBe(KNOWLEDGE_FILE_MAX_BYTES);
-    // No text file can hold more text than the ceiling: a byte is at most a character.
-    expect(KNOWLEDGE_FILE_TEXT_CEILING).toBeGreaterThanOrEqual(KNOWLEDGE_FILE_MAX_BYTES);
+    const full = await readKnowledgeFile(upload("full.txt", "a".repeat(KNOWLEDGE_FILE_MAX_CHARS)));
+    expect(full.ok && full.text.length).toBe(KNOWLEDGE_FILE_MAX_CHARS);
+    // One character more: refused, and none of it kept.
+    expect(await readKnowledgeFile(upload("more.txt", "a".repeat(KNOWLEDGE_FILE_MAX_CHARS + 1)))).toEqual({
+      ok: false,
+      error: KNOWLEDGE_FILE_ERRORS.tooLong,
+    });
+    // Counted as it is kept: spacing that is tidied away is not held against a file.
+    const spaced = await readKnowledgeFile(upload("spaced.txt", "word          \n\n\n\n".repeat(8_000)));
+    expect(spaced.ok && spaced.text.length).toBeLessThan(KNOWLEDGE_FILE_MAX_CHARS);
+    // Longer than a short document that goes into the prompt whole: such a one is still taken, and searched.
+    expect(KNOWLEDGE_FILE_MAX_CHARS).toBeGreaterThan(KNOWLEDGE_FILE_INLINE_CHARS);
+    // A document kept before the limit can be longer, and is still read back whole.
+    expect(KNOWLEDGE_FILE_TEXT_CEILING).toBeGreaterThan(KNOWLEDGE_FILE_MAX_CHARS);
+  });
+
+  it("takes a PDF up to 15 pages, and refuses a longer one", async () => {
+    expect(KNOWLEDGE_FILE_MAX_PAGES).toBe(15);
+    expect(KNOWLEDGE_FILE_ERRORS.tooManyPages).toContain("15 pages");
+
+    const lines = ["Our boards run small.", "Choose one size up."];
+    const fits = await readKnowledgeFile(upload("guide.pdf", pdf(lines, KNOWLEDGE_FILE_MAX_PAGES)));
+    expect(fits.ok && fits.text.match(/boards run small/g)).toHaveLength(KNOWLEDGE_FILE_MAX_PAGES);
+    expect(await readKnowledgeFile(upload("book.pdf", pdf(lines, KNOWLEDGE_FILE_MAX_PAGES + 1)))).toEqual({
+      ok: false,
+      error: KNOWLEDGE_FILE_ERRORS.tooManyPages,
+    });
+    // Few pages holding too much text are refused for the text.
+    const dense = Array.from({ length: 80 }, (_, index) => `Line ${index} ${"word ".repeat(18)}`);
+    expect(await readKnowledgeFile(upload("dense.pdf", pdf(dense, KNOWLEDGE_FILE_MAX_PAGES)))).toEqual({
+      ok: false,
+      error: KNOWLEDGE_FILE_ERRORS.tooLong,
+    });
   });
 });
 

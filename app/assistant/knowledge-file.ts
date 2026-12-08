@@ -2,16 +2,24 @@
  * The document a merchant can upload for the assistant to know (Settings,
  * Knowledge): what is accepted, how much, and how the assistant reads it.
  *
- * The one limit a merchant meets is the file's size. How much text it holds
- * is not theirs to count: a short document is given to the model whole, with
- * every reply, and a long one is looked things up in, when a shopper asks
- * (`searchDocument`, the `search_store_document` tool). Given whole with
- * every reply, a long one would be paid for on every turn, would crowd out
- * the conversation and, past what the model takes, would stop the chat.
+ * A document is taken up to 50,000 characters of text, a PDF up to 15 pages
+ * (about the same), and a file up to 3 MB: a longer or larger one is refused
+ * and the merchant is told which limit it went past. (For a while the file's
+ * size was the only limit; the merchant asked for these two.) A short
+ * document is given to the model whole, with every reply, and a longer one
+ * is looked things up in, when a shopper asks (`searchDocument`, the
+ * `search_store_document` tool). Given whole with every reply, a long one
+ * would be paid for on every turn and would crowd out the conversation.
  */
 
-/** The largest file taken: the limit a merchant is told. */
+/** The largest file taken. */
 export const KNOWLEDGE_FILE_MAX_BYTES = 3 * 1024 * 1024;
+
+/** The most text a document may hold, in characters as it is kept. */
+export const KNOWLEDGE_FILE_MAX_CHARS = 50_000;
+
+/** The most pages a PDF may have. */
+export const KNOWLEDGE_FILE_MAX_PAGES = 15;
 
 /**
  * Up to this much text (about eight pages) is given to the model whole, with
@@ -21,9 +29,8 @@ export const KNOWLEDGE_FILE_MAX_BYTES = 3 * 1024 * 1024;
 export const KNOWLEDGE_FILE_INLINE_CHARS = 20_000;
 
 /**
- * More text than any honest file of that size holds: a text file has at most
- * a character for each byte, and only a PDF packed to unfold into far more
- * goes past this. Such a file is turned away, not kept in part.
+ * The most text ever read back from a stored document: one kept before the
+ * limit on characters may be longer than that limit, and stays as it is.
  */
 export const KNOWLEDGE_FILE_TEXT_CEILING = 2 * KNOWLEDGE_FILE_MAX_BYTES;
 
@@ -44,8 +51,8 @@ export const KNOWLEDGE_FILE_ERRORS = {
   unreadable: "That PDF couldn't be read. If it has a password, remove it and try again.",
   noText:
     "No text could be read from that file. A scanned PDF holds pictures of its pages, not text.",
-  // Not a length a merchant is asked to keep to: see KNOWLEDGE_FILE_TEXT_CEILING.
-  tooMuchText: "That file unpacks to far more text than a 3 MB document holds, so it can't be kept. Upload a smaller one.",
+  tooManyPages: "That PDF has more than 15 pages. Upload a shorter one.",
+  tooLong: "That file holds more than 50,000 characters of text (about 15 pages). Upload a shorter one.",
   failed: "The file couldn't be saved. Try again.",
 } as const;
 
