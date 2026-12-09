@@ -25,6 +25,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   KNOWLEDGE_FILE_ACCEPT,
   KNOWLEDGE_FILE_ERRORS,
+  KNOWLEDGE_FILE_LIMITS_NOTE,
   KNOWLEDGE_FILE_MAX_BYTES,
   type KnowledgeFileInfo,
 } from "../../assistant/knowledge-file";
@@ -190,11 +191,17 @@ function KnowledgeFile({ control }: { control: KnowledgeFileControl }) {
           </s-text>
         </>
       ) : (
-        <s-stack direction="inline">
-          <s-button variant="tertiary" icon="plus" onClick={choose} {...working}>
-            Upload a PDF or text file
-          </s-button>
-        </s-stack>
+        <>
+          <s-stack direction="inline">
+            <s-button variant="tertiary" icon="plus" onClick={choose} {...working}>
+              Upload a PDF or text file
+            </s-button>
+          </s-stack>
+          {/* What a file may be, before one is refused for it. */}
+          <s-text color="subdued" data-knowledge-file-limits>
+            {KNOWLEDGE_FILE_LIMITS_NOTE}
+          </s-text>
+        </>
       )}
       {error && <s-text tone="critical">{error}</s-text>}
     </s-stack>

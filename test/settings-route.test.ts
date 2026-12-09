@@ -96,7 +96,7 @@ describe("the Settings page's action", () => {
     expect(await post(long)).toEqual({ ok: false, errors: {}, fileError: KNOWLEDGE_FILE_ERRORS.tooLong });
     expect(kept).toEqual([]);
 
-    // So is a file over 3 MB.
+    // So is a file larger than the server will read at all.
     const over = new FormData();
     over.set("intent", "knowledge-file");
     over.set("file", new File(["a".repeat(KNOWLEDGE_FILE_MAX_BYTES + 1)], "more.txt"));
