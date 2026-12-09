@@ -21,6 +21,7 @@ import {
   type RateLimiter,
 } from "./rate-limit";
 import { describeTopics } from "./setting-options";
+import { KNOWLEDGE_FILE_INLINE_CHARS, storeDocument } from "./knowledge-file";
 import { getKnowledgeFile } from "./knowledge-file.server";
 import {
   aboutBusiness,
@@ -420,6 +421,15 @@ export async function handleChatTurn(
   // often the assistant asks within it. The next turn reads them again.
   let shippingRead: Promise<ShippingRates> | undefined;
 
+  // The merchant's uploaded document. A short one is given to the model
+  // whole, among the owner's notes; a long one is looked things up in, with a
+  // tool, since no model reads a book with every reply. A turn never fails
+  // for want of it.
+  const document =
+    input.audience === "shopper" ? await getKnowledgeFile(input.shop, deps.db).catch(() => null) : null;
+  const searchedDocument =
+    document && document.text.length > KNOWLEDGE_FILE_INLINE_CHARS ? storeDocument(document.text) : undefined;
+
   // 5. Run the model with the tools this audience is allowed to use.
   const context: ToolContext = {
     shop: input.shop,
@@ -451,6 +461,7 @@ export async function handleChatTurn(
         : undefined,
     shippingPicks,
     shippingNote: settings.shippingInfo.trim().slice(0, 1500) || undefined,
+    storeDocument: searchedDocument,
     isTestStore: () => isDevelopmentStore(input.shop, input.admin),
     // A grant names this shop and this chat, and stops working after a while.
     grantOrderAction:
@@ -492,9 +503,6 @@ export async function handleChatTurn(
   const tools = toolsFor(deps.tools, context);
   const hasShippingTool = tools.some((tool) => tool.name === "get_shipping_info");
   const shopName = await getShopName(input.shop, input.admin, now.getTime());
-  // The merchant's uploaded document, read whole: there is no search over
-  // it. A turn never fails for want of it.
-  const document = await getKnowledgeFile(input.shop, deps.db).catch(() => null);
 
   // Only a widget that can draw the return form is given it: an older one
   // still tells the assistant what to return, in words.
@@ -533,7 +541,7 @@ export async function handleChatTurn(
       returnPolicy: settings.returnPolicy,
       shippingInfo: hasShippingTool ? "" : settings.shippingInfo,
       faq: settings.faq,
-      document: document?.text,
+      document: searchedDocument ? undefined : document?.text,
     },
     merchantInstructions: settings.instructions,
     orderLookupEnabled: tools.some((tool) => tool.name === "get_order_status"),

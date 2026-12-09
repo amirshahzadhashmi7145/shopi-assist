@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { OrderActionGrant } from "../action-grant.server";
+import type { StoreDocument } from "../knowledge-file";
 import type { LlmToolCall, LlmToolSpec } from "../llm/provider";
 import type { RateLimiter } from "../rate-limit";
 import type { ShippingPicks, ShippingRates } from "../shipping";
@@ -63,6 +64,12 @@ export interface ToolContext {
    */
   shippingNote?: string;
   /**
+   * The document the merchant uploaded, when it is too long to be given to
+   * the assistant whole: here it is looked things up in. Unset when the shop
+   * has no document or a short one, which is in the instructions instead.
+   */
+  storeDocument?: StoreDocument;
+  /**
    * What the page showing the chat has said it can draw, beyond text and
    * product cards. A shopper's browser can be running a widget older than
    * this server, so nothing is handed to it that it has not asked for.
@@ -114,6 +121,8 @@ export interface ToolContext {
   /** Counters that live for one chat turn, shared by every tool call in it. */
   turn: {
     orderLookups: number;
+    /** How many times the merchant's document was searched this turn. */
+    documentSearches?: number;
     /** The different orders looked into this turn. */
     orderNames?: string[];
     /**

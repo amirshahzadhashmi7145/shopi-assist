@@ -4,8 +4,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { handleChatTurn } from "../app/assistant/chat.server";
 import {
   KNOWLEDGE_FILE_ERRORS,
+  KNOWLEDGE_FILE_INLINE_CHARS,
   KNOWLEDGE_FILE_MAX_BYTES,
-  KNOWLEDGE_FILE_MAX_CHARS,
+  KNOWLEDGE_FILE_TEXT_CEILING,
+  documentPassages,
+  searchDocument,
+  searchWords,
+  storeDocument,
 } from "../app/assistant/knowledge-file";
 import {
   getKnowledgeFile,
@@ -20,7 +25,9 @@ import { DailyBudget, RateLimiter } from "../app/assistant/rate-limit";
 import { getSettings, saveSettings } from "../app/assistant/settings.server";
 import { deleteShopData } from "../app/assistant/store.server";
 import { createTestDb } from "./helpers/db";
-import { fakeGraphql, scriptedProvider, text } from "./helpers/fakes";
+import { callTool, fakeGraphql, scriptedProvider, text, toolContext } from "./helpers/fakes";
+import { shopperTools } from "../app/assistant/tools/shopper";
+import { toolsFor } from "../app/assistant/tools/registry";
 
 const SHOP_A = "shop-a.myshopify.com";
 const SHOP_B = "shop-b.myshopify.com";
@@ -106,7 +113,14 @@ describe("reading an uploaded document", () => {
     expect(await refused("blank.txt", " \n\n ")).toBe(KNOWLEDGE_FILE_ERRORS.noText);
   });
 
-  it("refuses a file that is too large, and one with more text than is given to the model", async () => {
+  it("takes a file up to 3 MB, whatever the length of its text, and refuses a larger one", async () => {
+    expect(KNOWLEDGE_FILE_MAX_BYTES).toBe(3 * 1024 * 1024);
+    expect(KNOWLEDGE_FILE_ERRORS.tooBig).toContain("3 MB");
+    // Nothing a merchant is told counts characters or pages.
+    for (const said of Object.values(KNOWLEDGE_FILE_ERRORS)) {
+      expect(said).not.toMatch(/character|\d\s*pages?\b|20,000/i);
+    }
+
     const large = await readKnowledgeFile({
       name: "catalogue.pdf",
       size: KNOWLEDGE_FILE_MAX_BYTES + 1,
@@ -116,13 +130,15 @@ describe("reading an uploaded document", () => {
     });
     expect(large).toEqual({ ok: false, error: KNOWLEDGE_FILE_ERRORS.tooBig });
 
-    const long = await readKnowledgeFile(upload("everything.txt", "word ".repeat(5000)));
-    expect(long).toEqual({ ok: false, error: KNOWLEDGE_FILE_ERRORS.tooLong(24_999) });
-    expect(!long.ok && long.error).toContain("24,999");
-    expect(!long.ok && long.error).toContain("20,000");
+    // Far more text than the old limit of 20,000 characters, and the whole of it is kept.
+    const long = await readKnowledgeFile(upload("everything.txt", "word ".repeat(100_000)));
+    expect(long.ok && long.text.length).toBe(499_999);
 
-    const fits = await readKnowledgeFile(upload("fits.txt", "a".repeat(KNOWLEDGE_FILE_MAX_CHARS)));
-    expect(fits.ok).toBe(true);
+    // A file of exactly the limit, all of it text.
+    const full = await readKnowledgeFile(upload("full.txt", "a".repeat(KNOWLEDGE_FILE_MAX_BYTES)));
+    expect(full.ok && full.text.length).toBe(KNOWLEDGE_FILE_MAX_BYTES);
+    // No text file can hold more text than the ceiling: a byte is at most a character.
+    expect(KNOWLEDGE_FILE_TEXT_CEILING).toBeGreaterThanOrEqual(KNOWLEDGE_FILE_MAX_BYTES);
   });
 });
 
@@ -210,13 +226,187 @@ describe("the document in the prompt", () => {
     today: new Date("2031-01-01T00:00:00Z"),
   };
 
-  it("is cut at the limit even if more were ever stored, and is left out when there is none", () => {
+  it("never holds more than a short document, and is left out when there is none", () => {
     const prompt = buildSystemPrompt({
       ...input,
-      knowledge: { document: "x".repeat(KNOWLEDGE_FILE_MAX_CHARS + 500) },
+      knowledge: { document: "x".repeat(KNOWLEDGE_FILE_INLINE_CHARS + 500) },
     });
-    expect(prompt).toContain("x".repeat(KNOWLEDGE_FILE_MAX_CHARS));
-    expect(prompt).not.toContain("x".repeat(KNOWLEDGE_FILE_MAX_CHARS + 1));
+    expect(prompt).toContain("x".repeat(KNOWLEDGE_FILE_INLINE_CHARS));
+    expect(prompt).not.toContain("x".repeat(KNOWLEDGE_FILE_INLINE_CHARS + 1));
     expect(buildSystemPrompt(input)).not.toContain("document the owner uploaded");
+  });
+});
+
+/** A long handbook: many sections of filler, with a few that say something particular. */
+const handbook = (() => {
+  const filler = (n: number) =>
+    `Section ${n}. Our boards are shaped by hand in small batches. Each one is checked twice before it leaves the workshop, and we keep notes on every batch so a board can be traced back to the day it was made.`;
+  const sections: string[] = [];
+  for (let n = 1; n <= 200; n += 1) sections.push(filler(n));
+  sections[40] =
+    "Warranty. Every board is covered for two years against delamination. Send photos of the damage and we repair or replace it. Damage from rocks is not covered.";
+  sections[120] =
+    "Waxing. Wax your board every ten rides. Use a cold wax below minus ten degrees and a warm wax in spring.";
+  sections[170] = "Gift cards never expire and can be used across several orders.";
+  return sections.join("\n\n");
+})();
+
+describe("looking something up in a long document", () => {
+  it("cuts a document into passages no longer than a model should be handed, losing nothing", () => {
+    const passages = documentPassages(handbook);
+    expect(passages.length).toBeGreaterThan(20);
+    for (const passage of passages) expect(passage.length).toBeLessThanOrEqual(1400);
+    expect(passages.join(" ").replace(/\s+/g, " ")).toBe(handbook.replace(/\s+/g, " "));
+
+    // One paragraph with no break in it is still cut, at the end of a sentence where there is one.
+    const wall = "This sentence is repeated. ".repeat(400).trim();
+    const cut = documentPassages(wall);
+    expect(cut.length).toBeGreaterThan(5);
+    for (const passage of cut) {
+      expect(passage.length).toBeLessThanOrEqual(1400);
+      expect(passage.endsWith(".")).toBe(true);
+    }
+    expect(documentPassages("x".repeat(5000)).every((passage) => passage.length <= 1400)).toBe(true);
+    expect(documentPassages("")).toEqual([]);
+  });
+
+  it("finds the part that answers, wherever in the document it is", () => {
+    expect(searchDocument(handbook, "warranty repair")[0]).toContain("covered for two years");
+    expect(searchDocument(handbook, "how often should I wax my board?")[0]).toContain("every ten rides");
+    // A plural or a possessive is the same word.
+    expect(searchDocument(handbook, "gift card's expiry")[0]).toContain("Gift cards never expire");
+    expect(searchDocument(handbook, "WARRANTIES")[0]).toContain("covered for two years");
+    expect(searchWords("Boxes, glasses, boards and the dog's toys")).toEqual(["box", "glass", "board", "dog", "toy"]);
+    // Only a few passages are handed over, never the document.
+    expect(searchDocument(handbook, "board").length).toBeLessThanOrEqual(4);
+  });
+
+  it("finds nothing where the document says nothing, and for a search of no words", () => {
+    expect(searchDocument(handbook, "snowmobile rental")).toEqual([]);
+    expect(searchDocument(handbook, "the of and")).toEqual([]);
+    expect(searchDocument(handbook, "   ")).toEqual([]);
+    expect(searchDocument("", "warranty")).toEqual([]);
+  });
+
+  it("puts the passage that holds the words together before one that only has them", () => {
+    const text = [
+      "Cold days call for patience. Wax is sold in the shop.",
+      "Use cold wax below minus ten degrees.",
+      "Filler about nothing in particular.",
+    ].join("\n\n".padEnd(1000, " ") + "\n\n");
+    expect(searchDocument(text, "cold wax")[0]).toContain("Use cold wax");
+  });
+
+  it("searches writing that puts no spaces between words", () => {
+    expect(searchWords("保修期为两年")).toContain("保修");
+    const text = ["退货须在三十天内办理。", "保修期为两年，人为损坏除外。", "礼品卡永不过期。"].join(
+      "\n\n".padEnd(1000, " ") + "\n\n",
+    );
+    expect(searchDocument(text, "保修")[0]).toContain("保修期为两年");
+    expect(searchDocument(text, "运费")).toEqual([]);
+  });
+
+  it("is prepared once however often it is searched, and says how it begins", () => {
+    const document = storeDocument(handbook);
+    expect(document.opening).toBe(handbook.slice(0, 300).trim());
+    expect(document.search("warranty")[0]).toContain("covered for two years");
+    expect(document.search("wax")[0]).toContain("every ten rides");
+  });
+});
+
+describe("the tool that searches the document", () => {
+  const tool = shopperTools.find((one) => one.name === "search_store_document")!;
+
+  it("is a shopper's tool, there only when the shop has a long document", () => {
+    expect(tool.audiences).toEqual(["shopper"]);
+    const names = (context: Parameters<typeof toolsFor>[1]) => toolsFor(shopperTools, context).map((one) => one.name);
+    expect(names(toolContext())).not.toContain("search_store_document");
+    expect(names(toolContext({ storeDocument: storeDocument(handbook) }))).toContain("search_store_document");
+    expect(names(toolContext({ audience: "merchant", storeDocument: storeDocument(handbook) }))).not.toContain(
+      "search_store_document",
+    );
+  });
+
+  it("answers with the passages that fit and how they are to be used", async () => {
+    const context = toolContext({ storeDocument: storeDocument(handbook) });
+    const found = (await tool.run({ query: "warranty" }, context)).output as {
+      found: boolean;
+      passages: string[];
+      note: string;
+    };
+    expect(found.found).toBe(true);
+    expect(found.passages[0]).toContain("covered for two years");
+    expect(JSON.stringify(found).length).toBeLessThan(8000);
+    expect(found.note).toContain("Answer only from what they say");
+    expect(found.note).toContain("go by those, not by the document");
+  });
+
+  it("says so when nothing fits, shows how the document begins, and stops a turn that keeps searching", async () => {
+    const context = toolContext({ storeDocument: storeDocument(handbook) });
+    const missed = (await tool.run({ query: "snowmobile" }, context)).output as Record<string, unknown>;
+    expect(missed.found).toBe(false);
+    expect(missed.opening).toBe(handbook.slice(0, 300).trim());
+    expect(missed.note).toContain("Do not guess");
+
+    for (let n = 0; n < 3; n += 1) await tool.run({ query: "warranty" }, context);
+    const spent = (await tool.run({ query: "warranty" }, context)).output as Record<string, unknown>;
+    expect(spent).toEqual({ found: false, note: expect.stringContaining("searched enough") });
+  });
+});
+
+describe("a long document in a chat turn", () => {
+  let db: PrismaClient;
+  let cleanup: () => Promise<void>;
+  beforeAll(async () => {
+    ({ db, cleanup } = await createTestDb());
+  });
+  afterAll(async () => {
+    await cleanup();
+  });
+
+  const turn = async (shop: string, audience: "shopper" | "merchant", provider: ReturnType<typeof scriptedProvider>) =>
+    handleChatTurn(
+      { shop, audience, visitorId: "visitor-0001", message: "what is the warranty?", storefront: fakeGraphql({}) },
+      { db, provider, rateLimiter: new RateLimiter(), tokenBudget: new DailyBudget() },
+    );
+
+  it("is not put in the prompt: the assistant is given the tool, and what it finds", async () => {
+    expect(handbook.length).toBeGreaterThan(KNOWLEDGE_FILE_INLINE_CHARS);
+    await saveSettings(SHOP_A, { enabled: true }, db);
+    await saveSettings(SHOP_B, { enabled: true }, db);
+    await saveKnowledgeFile(SHOP_A, { name: "handbook.txt", text: handbook }, db);
+    // The whole of it is kept, and none of it comes back with the settings.
+    expect((await getKnowledgeFile(SHOP_A, db))?.text).toBe(handbook);
+    expect(await knowledgeFileInfo(SHOP_A, db)).toEqual({ name: "handbook.txt", chars: handbook.length });
+    expect(JSON.stringify(await getSettings(SHOP_A, db))).not.toContain("delamination");
+
+    const provider = scriptedProvider([
+      callTool("search_store_document", { query: "warranty" }),
+      text("Two years."),
+    ]);
+    await turn(SHOP_A, "shopper", provider);
+    const [first, second] = provider.requests;
+    expect(first.messages[0].content as string).not.toContain("delamination");
+    expect(first.messages[0].content as string).not.toContain("document the owner uploaded");
+    expect(first.tools.map((one) => one.name)).toContain("search_store_document");
+    const answer = second.messages.find((message) => message.role === "tool");
+    expect(answer?.content as string).toContain("covered for two years");
+
+    // Another shop has no such tool, and the store assistant is not given the document at all.
+    const other = scriptedProvider([text("ok")]);
+    await turn(SHOP_B, "shopper", other);
+    expect(other.requests[0].tools.map((one) => one.name)).not.toContain("search_store_document");
+    const owner = scriptedProvider([text("ok")]);
+    await turn(SHOP_A, "merchant", owner);
+    expect(owner.requests[0].tools.map((one) => one.name)).not.toContain("search_store_document");
+    expect(owner.requests[0].messages[0].content as string).not.toContain("delamination");
+  });
+
+  it("a short document is still given whole, with no tool", async () => {
+    await saveKnowledgeFile(SHOP_A, { name: "short.txt", text: "Boards run small." }, db);
+    const provider = scriptedProvider([text("ok")]);
+    await turn(SHOP_A, "shopper", provider);
+    expect(provider.requests[0].messages[0].content as string).toContain("Boards run small.");
+    expect(provider.requests[0].tools.map((one) => one.name)).not.toContain("search_store_document");
   });
 });

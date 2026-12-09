@@ -13,7 +13,7 @@ import prisma from "../db.server";
 import {
   KNOWLEDGE_FILE_ERRORS,
   KNOWLEDGE_FILE_MAX_BYTES,
-  KNOWLEDGE_FILE_MAX_CHARS,
+  KNOWLEDGE_FILE_TEXT_CEILING,
   type KnowledgeFileInfo,
 } from "./knowledge-file";
 
@@ -116,9 +116,9 @@ export async function readKnowledgeFile(file: UploadedFile): Promise<ReadKnowled
 
   const text = tidyText(raw);
   if (!text) return { ok: false, error: KNOWLEDGE_FILE_ERRORS.noText };
-  if (text.length > KNOWLEDGE_FILE_MAX_CHARS) {
-    return { ok: false, error: KNOWLEDGE_FILE_ERRORS.tooLong(text.length) };
-  }
+  // No length is asked of a document: the file's size is its limit. Only one
+  // that unpacks to far more than a file that size holds is turned away.
+  if (text.length > KNOWLEDGE_FILE_TEXT_CEILING) return { ok: false, error: KNOWLEDGE_FILE_ERRORS.tooMuchText };
   return { ok: true, name: tidyName(file.name), text };
 }
 
@@ -134,7 +134,7 @@ export async function getKnowledgeFile(
   if (!row?.knowledgeFileText) return null;
   return {
     name: row.knowledgeFileName,
-    text: row.knowledgeFileText.slice(0, KNOWLEDGE_FILE_MAX_CHARS),
+    text: row.knowledgeFileText.slice(0, KNOWLEDGE_FILE_TEXT_CEILING),
   };
 }
 
@@ -155,9 +155,15 @@ export async function saveKnowledgeFile(
 ): Promise<void> {
   const kept = {
     knowledgeFileName: file.name,
-    knowledgeFileText: file.text.slice(0, KNOWLEDGE_FILE_MAX_CHARS),
+    knowledgeFileText: file.text.slice(0, KNOWLEDGE_FILE_TEXT_CEILING),
   };
-  await db.shopSettings.upsert({ where: { shop }, update: kept, create: { shop, ...kept } });
+  await db.shopSettings.upsert({
+    where: { shop },
+    update: kept,
+    create: { shop, ...kept },
+    // Megabytes just written are not read back.
+    select: { shop: true },
+  });
 }
 
 export async function removeKnowledgeFile(shop: string, db: PrismaClient = prisma): Promise<void> {

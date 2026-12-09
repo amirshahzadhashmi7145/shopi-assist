@@ -229,7 +229,9 @@ export async function getSettings(
   shop: string,
   db: PrismaClient = prisma,
 ): Promise<AssistantSettings> {
-  const row = await db.shopSettings.findUnique({ where: { shop } });
+  // Without the uploaded document's text, which can run to megabytes and is
+  // read only by the code that uses it (knowledge-file.server.ts).
+  const row = await db.shopSettings.findUnique({ where: { shop }, omit: { knowledgeFileText: true } });
   if (!row) return { ...DEFAULT_SETTINGS };
   return {
     enabled: row.enabled,
@@ -318,6 +320,8 @@ export async function saveSettings(
     where: { shop },
     create: { shop, ...row },
     update: row,
+    // The row is not read back: it holds the uploaded document's text.
+    select: { shop: true },
   });
   return { ok: true, settings: await getSettings(shop, db) };
 }
@@ -429,6 +433,7 @@ export async function markSetupStarted(
     where: { shop },
     create: { shop, setupStartedAt: now },
     update: { setupStartedAt: now },
+    select: { shop: true },
   });
 }
 
@@ -441,6 +446,7 @@ export async function markSetupCompleted(
     where: { shop },
     create: { shop, setupStartedAt: now, setupCompletedAt: now },
     update: { setupCompletedAt: now },
+    select: { shop: true },
   });
 }
 

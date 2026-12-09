@@ -81,7 +81,10 @@ Every place in Shopi Assist where two things can disagree, and which one wins. E
 | --- | --- |
 | An older widget (a tab left open) vs. a newer server | The server sends something new only to a widget that says it can draw it. An older widget gets the answer in words. |
 | A slow read of the cart that arrives after a later change | Left alone: an old number is never put back on the cart icon. |
-| A document longer than the limit (20,000 characters) vs. using part of it | Refused with its length. A document is never used in part. |
+| A file larger than 3 MB vs. keeping part of it | Refused. The file's size is the only limit a merchant is told; a document is never kept in part. |
+| A document too long to give the model with every reply vs. leaving it out | Kept whole, and not put in the prompt: the assistant looks things up in it and is given the passages that fit. A short one is still given whole. |
+| What a passage of the uploaded document says vs. what a tool returns or the owner's other notes say | The tool and the notes win, as for a short document. The passage's `note` says so. |
+| A search of the document that finds nothing vs. answering anyway | The assistant searches once more in other words, then says it does not have that detail. It does not guess. |
 | A file called `.txt` that holds something else, or a PDF with no text in it | Refused. A PDF is known by its contents, not its name. |
 | A visitor over the rate limit vs. the shop's shared budget | The visitor is told to slow down. A blocked address does not use up the shop's budget. |
 | The model's price not known vs. showing a cost | Tokens are still counted. No cost is shown: nothing is made up. |
