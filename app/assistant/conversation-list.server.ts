@@ -35,6 +35,8 @@ export interface ConversationSummary {
   titleDue: boolean;
   /** The orders that came up and were proved to be the customer's: "#1005". */
   orders: string[];
+  /** The return requests sent from the chat, by Shopify's name for each: "#1005-R1". */
+  returns: string[];
   /** How the chat came out, as the model judged it once it had gone quiet. Null: not judged (yet). */
   outcome: Outcome | null;
   /** Why, in a few of the model's words. */
@@ -151,6 +153,11 @@ export async function findConversations(
     shop,
     found.map((row) => row.id),
   );
+  const returns = await readReturnsSent(
+    db,
+    shop,
+    found.map((row) => row.id),
+  );
 
   return {
     rows: found.map((row) => ({
@@ -166,6 +173,7 @@ export async function findConversations(
         canTitle &&
         needsTitle({ messageCount: row._count.messages, updatedAt: row.updatedAt }, titles.get(row.id), now),
       orders: row.orders.map((order) => order.orderName),
+      returns: (returns.get(row.id) ?? []).map((sent) => sent.name),
       outcome: verdicts.get(row.id)?.outcome ?? null,
       outcomeReason: verdicts.get(row.id)?.reason ?? "",
       ...(saying?.has(row.id) ? { match: saying.get(row.id) } : {}),
@@ -173,6 +181,34 @@ export async function findConversations(
     matching,
     total,
   };
+}
+
+/**
+ * The return requests the chat sent, by chat. Only that one was sent, which
+ * the app noted when Shopify took it: how it stands now is Shopify's to say,
+ * on the Returns page, and is not kept here. Never a reason to fail the list.
+ */
+async function readReturnsSent(
+  db: PrismaClient,
+  shop: string,
+  ids: string[],
+): Promise<Map<string, Array<{ id: string; name: string }>>> {
+  const sent = new Map<string, Array<{ id: string; name: string }>>();
+  if (ids.length === 0) return sent;
+  try {
+    const rows = await db.chatReturn.findMany({
+      where: { shop, conversationId: { in: ids } },
+      orderBy: { createdAt: "asc" },
+      select: { id: true, returnName: true, conversationId: true },
+    });
+    for (const row of rows) {
+      if (!row.conversationId) continue;
+      sent.set(row.conversationId, [...(sent.get(row.conversationId) ?? []), { id: row.id, name: row.returnName }]);
+    }
+  } catch (error) {
+    console.error("[conversations] could not read the return requests sent", error instanceof Error ? error.name : "");
+  }
+  return sent;
 }
 
 export interface ConversationDetail {
@@ -183,6 +219,8 @@ export interface ConversationDetail {
   rating: "up" | "down" | null;
   /** Each order that came up, with its number in the Shopify admin's address. */
   orders: Array<{ name: string; adminId: string }>;
+  /** Each return request sent from the chat: Shopify's name for it, and the app's own row id, which the Returns page opens it by. */
+  returns: Array<{ id: string; name: string }>;
   /** What the resolution ledger holds for the chat, the latest line first. Empty: not judged (yet). */
   verdicts: LedgerLine[];
   messages: Array<{ id: string; role: "user" | "assistant"; content: string; at: string }>;
@@ -219,6 +257,7 @@ export async function readConversation(
     signedIn: Boolean(found.customerId),
     rating: rated(found.rating),
     orders: found.orders.map((order) => ({ name: order.orderName, adminId: lastPart(order.orderId) })),
+    returns: (await readReturnsSent(db, shop, [found.id])).get(found.id) ?? [],
     messages: found.messages.map((message) => ({
       id: message.id,
       role: message.role === "user" ? "user" : "assistant",
