@@ -176,41 +176,82 @@ export type PeekKind = (typeof PEEK_KINDS)[number];
 export const isPeekKind = (value: unknown): value is PeekKind =>
   typeof value === "string" && (PEEK_KINDS as readonly string[]).includes(value);
 
-/** One parcel of an order: how far it is, and how to follow it. */
+/** One parcel of an order: what is in it, how far it is, and how to follow it. */
 export interface OrderShipment {
+  /** Shopify's name for it: "#1010-F1". */
+  name: string;
   /** Shopify's own word for where it is ("DELIVERED", "IN_TRANSIT"); empty when it gives none. */
   status: string;
   sentAt: string | null;
   deliveredAt: string | null;
+  /** What went in it. A line's sum is given only where the whole line went in this parcel. */
+  items: ReturnItem[];
   tracking: Array<{ company: string; number: string; /** Only ever an https address. */ url: string }>;
 }
 
+/** Who an order is for, taken from the order itself. */
+export interface OrderCustomer extends ReturnCustomer {
+  /** Where the bill goes, a line at a time, with the name. Empty when it is the delivery address or not given. */
+  billing: string[];
+  billingIsDelivery: boolean;
+}
+
 /**
- * The order a return is for, as the side panel shows it: read from Shopify
- * when the panel is opened and kept nowhere. Who it is going to is not here:
- * the return's own Customer card says that.
+ * The order a return is for, as the side panel shows it: everything
+ * Shopify's own page of the order says, read from Shopify when the panel is
+ * opened and kept nowhere.
  */
 export interface OrderPeek {
   /** "#1010" */
   name: string;
   placedAt: string | null;
   cancelledAt: string | null;
+  /** Shopify's word for why it was cancelled ("CUSTOMER"); empty when it was not, or none is given. */
+  cancelReason: string;
+  /** When it was archived. */
+  closedAt: string | null;
+  /** Where it was placed ("Online Store"); empty when Shopify does not say. */
+  channel: string;
+  /** A test order: no money moved. */
+  test: boolean;
   payment: string;
   fulfillment: string;
+  /** Every line of the order, as ordered. */
   items: ReturnItem[];
   /** Whether the order holds more lines than are listed. */
   moreItems: boolean;
+  /** How many things it holds now, over all its lines. */
+  itemCount: number | null;
+  /** What has not been sent yet, each in the quantity still to go. */
+  unfulfilled: ReturnItem[];
+  shipments: OrderShipment[];
   subtotal: Money | null;
   shipping: Money | null;
   /** The delivery option the customer picked at the checkout. */
   shippingMethod: string;
   discounts: Money | null;
+  discountCodes: string[];
   tax: Money | null;
   total: Money | null;
+  /** What the customer has paid, and what is still owed. */
+  paid: Money | null;
+  outstanding: Money | null;
   refunded: Money | null;
-  shipments: OrderShipment[];
   /** How it was paid, in the payment providers' own names. */
   paidWith: string[];
+  refunds: Array<{ at: string | null; note: string; sum: Money | null }>;
+  /** Every return of the order, by Shopify's name and state. */
+  returns: Array<{ name: string; state: string }>;
+  /** Shopify's level for the risk of fraud ("LOW", "MEDIUM", "HIGH"); empty when it names none. */
+  risk: string;
+  /** The note on the order, and what the checkout added to it. */
+  note: string;
+  details: Array<{ key: string; value: string }>;
+  tags: string[];
+  /** null: Shopify does not let the app read it, or the order names nobody. */
+  customer: OrderCustomer | null;
+  /** What happened to the order, newest first, in Shopify's own words. null: could not be read. */
+  timeline: Array<{ at: string | null; text: string }> | null;
 }
 
 /** The chat a return was sent from, as the side panel shows it. */
@@ -243,6 +284,21 @@ const SHIPMENT_LABELS: Record<string, string> = {
   SUBMITTED: "Sent to the carrier",
 };
 export const shipmentLabel = (code: string) => SHIPMENT_LABELS[code] ?? plain(code);
+
+/** How a return stands, in the words the Returns page uses for it; a state Shopify adds later in plain ones. */
+export const returnStateLabel = (code: string) =>
+  (RETURN_STATE_LABELS as Record<string, string>)[code] ?? plain(code);
+
+/** Shopify's words for why an order was cancelled. */
+const CANCEL_REASON_LABELS: Record<string, string> = {
+  CUSTOMER: "The customer changed or cancelled the order",
+  DECLINED: "Payment declined",
+  FRAUD: "Fraudulent order",
+  INVENTORY: "Items unavailable",
+  STAFF: "Staff error",
+  OTHER: "Other",
+};
+export const cancelReasonLabel = (code: string) => CANCEL_REASON_LABELS[code] ?? plain(code);
 
 /** Waiting first, then the rest, each newest first. */
 export function splitReturns(rows: ChatReturnRow[]): { waiting: ChatReturnRow[]; answered: ChatReturnRow[] } {

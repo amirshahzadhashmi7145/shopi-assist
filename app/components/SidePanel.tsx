@@ -41,6 +41,9 @@ const PANEL_CSS = `
   font-family: Inter, -apple-system, BlinkMacSystemFont, "San Francisco", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   animation: shopi-panel-in 160ms ease-out;
 }
+.shopi-panel-wide {
+  width: min(960px, 100vw);
+}
 .shopi-panel:focus {
   outline: none;
 }
@@ -95,10 +98,13 @@ const PANEL_CSS = `
 export function SidePanel({
   title,
   tools,
+  wide,
   onClose,
   children,
 }: {
   title: string;
+  /** Room for a whole page of something, two columns of it. */
+  wide?: boolean;
   /** Something beside the close button: a link to the full page of what is shown. */
   tools?: ReactNode;
   onClose: () => void;
@@ -139,7 +145,7 @@ export function SidePanel({
       <Css rules={PANEL_CSS} />
       {/* The dimmed page: a press on it closes the panel. Not a stop for the keyboard, which has Escape and the button. */}
       <button type="button" className="shopi-panel-shade" aria-label="Close" tabIndex={-1} data-panel-shade onClick={onClose} />
-      <div ref={panel} className="shopi-panel" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} data-panel>
+      <div ref={panel} className={wide ? "shopi-panel shopi-panel-wide" : "shopi-panel"} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} data-panel>
         <div className="shopi-panel-head">
           <h2 className="shopi-panel-title">{title}</h2>
           <div className="shopi-panel-tools">
