@@ -3,7 +3,13 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { KNOWLEDGE_FILE_ERRORS, KNOWLEDGE_FILE_MAX_BYTES } from "../app/assistant/knowledge-file";
+import {
+  KNOWLEDGE_FILE_ERRORS,
+  KNOWLEDGE_FILE_LIMITS_NOTE,
+  KNOWLEDGE_FILE_MAX_BYTES,
+  KNOWLEDGE_FILE_MAX_CHARS,
+  KNOWLEDGE_FILE_MAX_PAGES,
+} from "../app/assistant/knowledge-file";
 import { SECTIONS, UNSET, type SectionKey } from "../app/assistant/setting-options";
 import type { AssistantSettings, SettingsErrors } from "../app/assistant/settings.server";
 import {
@@ -1299,7 +1305,13 @@ describe("the document the assistant reads", () => {
     const { given: knowledgeFile, calls } = control();
     const page = open({ knowledgeFile });
     expect(part(page).closest('[data-section="knowledge"]')).not.toBeNull();
-    expect(part(page).textContent).toBe("Upload a PDF or text file");
+    expect(part(page).querySelector("s-button")!.textContent).toBe("Upload a PDF or text file");
+    // What a file may be is said beside the button, in the limits' own numbers: the merchant asked for it.
+    expect(part(page).querySelector("[data-knowledge-file-limits]")!.textContent).toBe(
+      "A PDF of up to 15 pages, or a text file (.txt or .md). At most 50,000 characters of text and 3 MB.",
+    );
+    expect(KNOWLEDGE_FILE_LIMITS_NOTE).toContain(String(KNOWLEDGE_FILE_MAX_PAGES));
+    expect(KNOWLEDGE_FILE_LIMITS_NOTE).toContain(KNOWLEDGE_FILE_MAX_CHARS.toLocaleString("en-US"));
     // Nothing to type, and no file input left in the settings form to count as a change.
     expect(page.typedOnShow()).toEqual(FILLED_IN);
     expect(page.host.querySelector('input[type="file"]')).toBeNull();

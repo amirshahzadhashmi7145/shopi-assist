@@ -44,6 +44,13 @@ export interface KnowledgeFileInfo {
   chars: number;
 }
 
+/**
+ * What a document may be, said beside the button that uploads one, in the
+ * limits' own numbers. The merchant asked for it: before, the limits were
+ * learned only from a file being refused.
+ */
+export const KNOWLEDGE_FILE_LIMITS_NOTE = `A PDF of up to ${KNOWLEDGE_FILE_MAX_PAGES} pages, or a text file (.txt or .md). At most ${KNOWLEDGE_FILE_MAX_CHARS.toLocaleString("en-US")} characters of text and ${KNOWLEDGE_FILE_MAX_BYTES / (1024 * 1024)} MB.`;
+
 export const KNOWLEDGE_FILE_ERRORS = {
   tooBig: "That file is larger than 3 MB. Upload a smaller one.",
   empty: "That file is empty.",
