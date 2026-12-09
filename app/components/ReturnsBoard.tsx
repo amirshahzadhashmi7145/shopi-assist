@@ -409,6 +409,11 @@ const RETURNS_CSS = `
     min-height: 0;
     grid-template-columns: 320px minmax(0, 1fr);
   }
+  /* A panel is open: it is the third column, and the other two make room for it. */
+  .shopi-returns[data-peeking] {
+    grid-template-columns: minmax(220px, 280px) minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: 12px;
+  }
   .shopi-returns-list,
   .shopi-return {
     min-height: 0;
@@ -496,19 +501,26 @@ const RETURNS_CSS = `
 }
 .shopi-order {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 280px;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   align-items: start;
 }
+/* In one column the cards follow one another, and the timeline, the longest of them, comes last. */
 .shopi-order-column {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
+  display: contents;
 }
-@media (max-width: 860px) {
+.shopi-order-last {
+  order: 1;
+}
+@container (min-width: 720px) {
   .shopi-order {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) 280px;
+  }
+  .shopi-order-column {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
   }
 }
 .shopi-order-note {
@@ -907,16 +919,18 @@ function OrderView({ order }: { order: OrderPeek }) {
           )}
 
           {order.timeline && order.timeline.length > 0 && (
-            <s-section heading="Timeline" data-peek-card="timeline">
-              <ol className="shopi-timeline">
-                {order.timeline.map((event, index) => (
-                  <li key={index}>
-                    <span>{event.text}</span>
-                    {event.at && <time dateTime={event.at}>{formatWhen(event.at)}</time>}
-                  </li>
-                ))}
-              </ol>
-            </s-section>
+            <div className="shopi-order-last">
+              <s-section heading="Timeline" data-peek-card="timeline">
+                <ol className="shopi-timeline">
+                  {order.timeline.map((event, index) => (
+                    <li key={index}>
+                      <span>{event.text}</span>
+                      {event.at && <time dateTime={event.at}>{formatWhen(event.at)}</time>}
+                    </li>
+                  ))}
+                </ol>
+              </s-section>
+            </div>
           )}
         </div>
 
@@ -1329,9 +1343,12 @@ export function ReturnsBoard({
     current?.scrollIntoView?.({ block: "nearest" });
   }, [open?.id]);
 
-  // The side panel: which request it is for and what it shows. `data` is
-  // undefined while it is being read and null when it could not be.
-  const [peek, setPeek] = useState<{ id: string; kind: PeekKind; data: ReturnPeek | null | undefined } | null>(null);
+  // The side panel: what kind of thing it shows, for the request that is
+  // picked. It stays open as another request is picked and shows the same
+  // of that one. What was read is kept by request; an entry is absent while
+  // it is being read and null when it could not be.
+  const [peekKind, setPeekKind] = useState<PeekKind | null>(null);
+  const [answers, setAnswers] = useState<Record<string, ReturnPeek | null>>({});
   const asked = useRef(new Map<string, { at: number; answer: Promise<ReturnPeek | null> }>());
   const ask = useCallback(
     (id: string, kind: PeekKind): Promise<ReturnPeek | null> => {
@@ -1349,15 +1366,31 @@ export function ReturnsBoard({
     },
     [readPeek],
   );
-  const showPeek = (id: string, kind: PeekKind) => {
-    setPeek({ id, kind, data: undefined });
-    void ask(id, kind).then((data) =>
-      setPeek((now) => (now && now.id === id && now.kind === kind ? { ...now, data } : now)),
-    );
+  // A request with no chat on record has no chat to show: the panel is put away for it.
+  const hasChat = Boolean(open?.conversation && open.conversation !== "gone");
+  const peeking = readPeek && open && peekKind && (peekKind === "order" || hasChat) ? peekKind : null;
+  const peekKey = peeking && open ? `${peeking}:${open.id}` : null;
+  const pickedId = open?.id;
+  useEffect(() => {
+    if (!peeking || !pickedId) return;
+    const key = `${peeking}:${pickedId}`;
+    let current = true;
+    // Shown at once from what was read before, and read again when that is no longer fresh.
+    void ask(pickedId, peeking).then((data) => {
+      if (current) setAnswers((had) => (had[key] === data ? had : { ...had, [key]: data }));
+    });
+    return () => {
+      current = false;
+    };
+  }, [ask, peeking, pickedId]);
+  const retryPeek = () => {
+    if (!peeking || !open || !peekKey) return;
+    const key = peekKey;
+    setAnswers((had) => Object.fromEntries(Object.entries(had).filter(([name]) => name !== key)));
+    void ask(open.id, peeking).then((data) => setAnswers((had) => ({ ...had, [key]: data })));
   };
-  const closePeek = useCallback(() => setPeek(null), []);
-  // A panel belongs to the request beside it: it is not drawn over another.
-  const peeked = peek && peek.id === open?.id ? open : null;
+  const closePeek = useCallback(() => setPeekKind(null), []);
+  const peekData = peekKey && peekKey in answers ? answers[peekKey] : undefined;
 
   const row = (one: ChatReturnRow) => (
     <ListRow
@@ -1395,7 +1428,7 @@ export function ReturnsBoard({
           </s-paragraph>
         </s-section>
       ) : (
-        <div className="shopi-returns">
+        <div className="shopi-returns" {...(peeking ? { "data-peeking": peeking } : {})}>
           <div ref={list} className="shopi-returns-list">
             <div className="shopi-returns-group" data-waiting={waiting.length}>
               Waiting for your answer
@@ -1426,65 +1459,66 @@ export function ReturnsBoard({
             onDecline={onDecline}
             {...(readPeek
               ? {
-                  onPeek: (kind: PeekKind) => showPeek(open.id, kind),
+                  onPeek: (kind: PeekKind) => setPeekKind(kind),
                   onWarm: (kind: PeekKind) => void ask(open.id, kind),
                 }
               : {})}
           />
-        </div>
-      )}
-
-      {peek && peeked && (
-        <SidePanel
-          title={
-            peek.kind === "order"
-              ? `Order ${peek.data?.kind === "order" ? peek.data.order.name : peeked.orderName}`
-              : `Chat for ${peeked.returnName || `order ${peeked.orderName}`}`
-          }
-          wide={peek.kind === "order"}
-          onClose={closePeek}
-          tools={
-            // The whole of it is one press away, for what the panel does not do.
-            peek.kind === "order" ? (
-              <a
-                className="shopi-peek-link"
-                href={`https://${shop}/admin/orders/${peeked.orderAdminId}`}
-                target="_top"
-                data-peek-full
-              >
-                Open in Shopify
-              </a>
-            ) : peeked.conversation && peeked.conversation !== "gone" ? (
-              <s-link href={`/app/conversations?id=${peeked.conversation.id}`} data-peek-full>
-                Open in Conversations
-              </s-link>
-            ) : null
-          }
-        >
-          {peek.data === undefined ? (
-            <div className="shopi-peek-wait" data-peek-state="loading">
-              <s-spinner size="base" accessibilityLabel="Loading" />
-              {peek.kind === "order" ? "Reading the order from Shopify" : "Opening the chat"}
-            </div>
-          ) : peek.data === null ? (
-            <s-section data-peek-state="failed">
-              <s-stack direction="block" gap="small-200">
-                <s-paragraph>
-                  {peek.kind === "order"
-                    ? "The order couldn't be read from Shopify just now."
-                    : "The chat couldn't be opened. It may have been deleted since."}
-                </s-paragraph>
-                <s-stack direction="inline">
-                  <s-button onClick={() => showPeek(peek.id, peek.kind)}>Try again</s-button>
-                </s-stack>
-              </s-stack>
-            </s-section>
-          ) : peek.data.kind === "order" ? (
-            <OrderView order={peek.data.order} />
-          ) : (
-            <ChatView chat={peek.data.chat} />
+          {/* The third column of the page, beside the request it belongs to: never over it. */}
+          {peeking && (
+            <SidePanel
+              // The same panel as another request is picked: it stays where it is and shows that one's.
+              key={peeking}
+              title={
+                peeking === "order"
+                  ? `Order ${peekData?.kind === "order" ? peekData.order.name : open.orderName}`
+                  : `Chat for ${open.returnName || `order ${open.orderName}`}`
+              }
+              onClose={closePeek}
+              tools={
+                // The whole of it is one press away, for what the panel does not do.
+                peeking === "order" ? (
+                  <a
+                    className="shopi-peek-link"
+                    href={`https://${shop}/admin/orders/${open.orderAdminId}`}
+                    target="_top"
+                    data-peek-full
+                  >
+                    Open in Shopify
+                  </a>
+                ) : open.conversation && open.conversation !== "gone" ? (
+                  <s-link href={`/app/conversations?id=${open.conversation.id}`} data-peek-full>
+                    Open in Conversations
+                  </s-link>
+                ) : null
+              }
+            >
+              {peekData === undefined ? (
+                <div className="shopi-peek-wait" data-peek-state="loading">
+                  <s-spinner size="base" accessibilityLabel="Loading" />
+                  {peeking === "order" ? "Reading the order from Shopify" : "Opening the chat"}
+                </div>
+              ) : peekData === null ? (
+                <s-section data-peek-state="failed">
+                  <s-stack direction="block" gap="small-200">
+                    <s-paragraph>
+                      {peeking === "order"
+                        ? "The order couldn't be read from Shopify just now."
+                        : "The chat couldn't be opened. It may have been deleted since."}
+                    </s-paragraph>
+                    <s-stack direction="inline">
+                      <s-button onClick={retryPeek}>Try again</s-button>
+                    </s-stack>
+                  </s-stack>
+                </s-section>
+              ) : peekData.kind === "order" ? (
+                <OrderView order={peekData.order} />
+              ) : (
+                <ChatView chat={peekData.chat} />
+              )}
+            </SidePanel>
           )}
-        </SidePanel>
+        </div>
       )}
     </>
   );
