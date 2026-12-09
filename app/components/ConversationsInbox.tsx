@@ -252,6 +252,47 @@ function OutcomeBadge({ outcome }: { outcome: Outcome | null }) {
 }
 
 /** One list to pick from, named for what it narrows. */
+/**
+ * The bar is one row: the merchant asked for that once there was a pick for
+ * every tag. Each pick is as wide as what it says and the search takes the room
+ * that is left. Where there is too little, the search narrows first and then
+ * the picks (their text is cut short): nothing goes to a second row. Only below the width at
+ * which the page frame lets go does the bar wrap.
+ */
+const FILTERS_CSS = `
+.shopi-filters {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.shopi-filters-search {
+  /* The search gives up its room first: a pick is cut short only once it is at its least. */
+  flex: 1 1000 220px;
+  min-width: 140px;
+}
+.shopi-filters-pick {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+/* A pixel to spare: while the search is giving way each pick loses a fraction
+   of one, which was enough to cut its text short with room still in the bar. */
+.shopi-filters-pick > div {
+  width: calc(100% + 1px);
+}
+.shopi-filters-clear {
+  flex: 0 0 auto;
+}
+@media (max-width: 1039px) {
+  .shopi-filters {
+    flex-wrap: wrap;
+  }
+  .shopi-filters-pick {
+    flex: 1 1 150px;
+  }
+}
+`;
+
 function FilterPick<T extends string>({
   name,
   label,
@@ -266,14 +307,18 @@ function FilterPick<T extends string>({
   labels: Record<T, string>;
 }) {
   return (
-    // Drawn again when its value is changed from outside (the filters cleared).
-    <s-select key={value} name={name} label={label} labelAccessibilityVisibility="exclusive" value={value}>
-      {options.map((option) => (
-        <s-option key={option} value={option}>
-          {labels[option]}
-        </s-option>
-      ))}
-    </s-select>
+    <div className="shopi-filters-pick">
+      <div>
+        {/* Drawn again when its value is changed from outside (the filters cleared). */}
+        <s-select key={value} name={name} label={label} labelAccessibilityVisibility="exclusive" value={value}>
+          {options.map((option) => (
+            <s-option key={option} value={option}>
+              {labels[option]}
+            </s-option>
+          ))}
+        </s-select>
+      </div>
+    </div>
   );
 }
 
@@ -298,13 +343,9 @@ export function ConversationFiltersBar({
 
   return (
     <s-section accessibilityLabel="Narrow the conversations">
-      <div onInput={changed} data-filters>
-        <s-grid
-          gridTemplateColumns="repeat(auto-fit, minmax(180px, 1fr))"
-          gap="small-200"
-          alignItems="end"
-        >
-          <s-grid-item gridColumn="span 2">
+      <Css rules={FILTERS_CSS} />
+      <div onInput={changed} data-filters className="shopi-filters">
+          <div className="shopi-filters-search">
             <s-search-field
               key={resetKey}
               name="q"
@@ -314,7 +355,7 @@ export function ConversationFiltersBar({
               maxLength={SEARCH_MAX}
               defaultValue={filters.q}
             />
-          </s-grid-item>
+          </div>
           <FilterPick name="when" label="When" value={filters.when} options={WHEN_FILTERS} labels={WHEN_FILTER_LABELS} />
           <FilterPick name="rating" label="Rating" value={filters.rating} options={RATING_FILTERS} labels={RATING_FILTER_LABELS} />
           <FilterPick name="customer" label="Customer" value={filters.customer} options={CUSTOMER_FILTERS} labels={CUSTOMER_FILTER_LABELS} />
@@ -323,13 +364,12 @@ export function ConversationFiltersBar({
           <FilterPick name="returns" label="Return request" value={filters.returns} options={RETURN_FILTERS} labels={RETURN_FILTER_LABELS} />
           <FilterPick name="staff" label="Who replied" value={filters.staff} options={STAFF_FILTERS} labels={STAFF_FILTER_LABELS} />
           {isFiltered(filters) && (
-            <s-stack direction="inline">
+            <div className="shopi-filters-clear">
               <s-button variant="tertiary" onClick={onClear}>
                 Clear filters
               </s-button>
-            </s-stack>
+            </div>
           )}
-        </s-grid>
       </div>
     </s-section>
   );

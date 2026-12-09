@@ -775,6 +775,23 @@ describe("the Conversations page", () => {
     expect([...bar.querySelectorAll("s-button")]).toHaveLength(0);
   });
 
+  it("keeps the search and every pick on one row", () => {
+    // Asked for by the merchant once there was a pick for every tag: the bar is a
+    // row that does not wrap, in which the search and then the picks give way.
+    const page = draw();
+    const bar = page.host.querySelector("[data-filters]")!;
+    expect(bar.className).toBe("shopi-filters");
+    expect([...bar.children].map((cell) => cell.className)).toEqual([
+      "shopi-filters-search",
+      ...Array.from({ length: 7 }, () => "shopi-filters-pick"),
+    ]);
+    const css = [...page.host.querySelectorAll("style")].map((style) => style.textContent).join("\n");
+    const rule = /\.shopi-filters \{([^}]*)\}/.exec(css)![1];
+    expect(rule).toContain("display: flex");
+    expect(rule).toContain("flex-wrap: nowrap");
+    expect(page.host.querySelector("[data-filters] s-grid")).toBeNull();
+  });
+
   it("reports what is picked or typed, and nothing for a control it does not know", () => {
     const page = draw();
     const bar = page.host.querySelector("[data-filters]")!;
