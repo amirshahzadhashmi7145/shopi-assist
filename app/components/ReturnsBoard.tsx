@@ -72,6 +72,13 @@ export interface ReturnsBoardProps {
    */
   readThread?: (id: string) => Promise<ThreadMessage[] | null>;
   sendReply?: (id: string, text: string) => Promise<SentReply>;
+  /**
+   * The address that opens one of the app's own pages in a new tab (inside
+   * the Shopify admin), or null when there is none. With it, the chat
+   * panel's "Open in Conversations" opens in a new tab, as "Open in Shopify"
+   * does; without it, it stays an ordinary link in this tab.
+   */
+  newTabHref?: (path: string) => string | null;
 }
 
 /** How long what was read for a panel is shown again without asking: long enough for a second look, no longer. */
@@ -1052,6 +1059,25 @@ function OrderView({ order }: { order: OrderPeek }) {
 }
 
 /**
+ * "Open in Conversations", beside the chat's panel: in a new tab, so the
+ * request and its panel stay where they are (the merchant asked for it, as
+ * for "Open in Shopify"). A new tab has to be the app inside the admin; on a
+ * page that cannot give that address the link stays in this tab.
+ */
+function ChatPageLink({ path, newTabHref }: { path: string; newTabHref?: (path: string) => string | null }) {
+  const inNewTab = newTabHref?.(path) ?? null;
+  return inNewTab ? (
+    <a className="shopi-peek-link" href={inNewTab} target="_blank" rel="noopener noreferrer" data-peek-full>
+      Open in Conversations
+    </a>
+  ) : (
+    <s-link href={path} data-peek-full>
+      Open in Conversations
+    </s-link>
+  );
+}
+
+/**
  * The chat a return was sent from, as the side panel shows it: kept as it
  * stands while the panel is open, with the field a person at the store
  * writes to the customer from, as on the Conversations page.
@@ -1397,6 +1423,7 @@ export function ReturnsBoard({
   readPeek,
   readThread,
   sendReply,
+  newTabHref,
 }: ReturnsBoardProps) {
   const { waiting, answered } = splitReturns(rows);
   // Without an address to keep the pick in (a test, a page that gives none), it is kept here.
@@ -1557,9 +1584,7 @@ export function ReturnsBoard({
                     Open in Shopify
                   </a>
                 ) : open.conversation && open.conversation !== "gone" ? (
-                  <s-link href={`/app/conversations?id=${open.conversation.id}`} data-peek-full>
-                    Open in Conversations
-                  </s-link>
+                  <ChatPageLink path={`/app/conversations?id=${encodeURIComponent(open.conversation.id)}`} newTabHref={newTabHref} />
                 ) : null
               }
             >

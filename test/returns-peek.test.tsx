@@ -19,6 +19,7 @@ import {
   RETURN_ORDER_TIMELINE_QUERY,
 } from "../app/assistant/chat-returns.server";
 import { appendExchange, createConversation } from "../app/assistant/store.server";
+import { appPageInAdmin } from "../app/components/app-links";
 import type { ReturnPeek } from "../app/components/return-peek";
 import { ReturnsBoard, type ReturnsBoardProps } from "../app/components/ReturnsBoard";
 import { SidePanel } from "../app/components/SidePanel";
@@ -1058,6 +1059,57 @@ describe("the Returns page's side panel", () => {
       await send(page.host);
       expect(sent).toEqual([["chat-2", "For the second"]]);
     });
+  });
+
+  it("opens the chat's own page in a new tab, as the app inside the admin, where the page can say that address", async () => {
+    // Asked for by the merchant, as for "Open in Shopify": the request and its panel stay where they are.
+    const paths: string[] = [];
+    const page = draw(
+      { chat: { kind: "chat", chat: aChat() } },
+      {
+        newTabHref: (path) => {
+          paths.push(path);
+          return appPageInAdmin("alpine.myshopify.com", "abc123", path);
+        },
+      },
+    );
+    await page.press(page.links("chat")[0]);
+    const full = page.panel()!.querySelector<HTMLAnchorElement>("[data-peek-full]")!;
+    expect(full.tagName.toLowerCase()).toBe("a");
+    expect(full.textContent).toBe("Open in Conversations");
+    expect(full.getAttribute("href")).toBe("https://alpine.myshopify.com/admin/apps/abc123/app/conversations?id=chat-1");
+    expect(full.getAttribute("target")).toBe("_blank");
+    expect(full.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(new Set(paths)).toEqual(new Set(["/app/conversations?id=chat-1"]));
+
+    // A page that cannot say it keeps the link in this tab: the app's bare address in a new tab has no session.
+    act(() => root?.unmount());
+    document.body.replaceChildren();
+    const plain = draw({ chat: { kind: "chat", chat: aChat() } }, { newTabHref: () => null });
+    await plain.press(plain.links("chat")[0]);
+    const same = plain.panel()!.querySelector("[data-peek-full]")!;
+    expect(same.tagName.toLowerCase()).toBe("s-link");
+    expect(same.getAttribute("href")).toBe("/app/conversations?id=chat-1");
+    expect(same.hasAttribute("target")).toBe(false);
+  });
+
+  it("gives the admin's address only for one of the app's own pages of a real shop", () => {
+    expect(appPageInAdmin("alpine.myshopify.com", "abc123", "/app/conversations?id=x")).toBe(
+      "https://alpine.myshopify.com/admin/apps/abc123/app/conversations?id=x",
+    );
+    for (const [shop, key, path] of [
+      ["", "abc123", "/app/conversations"],
+      ["alpine.myshopify.com", "", "/app/conversations"],
+      ["evil.example", "abc123", "/app/conversations"],
+      ["alpine.myshopify.com/x", "abc123", "/app/conversations"],
+      ["alpine.myshopify.com", "abc/../123", "/app/conversations"],
+      ["alpine.myshopify.com", "abc123", "//evil.example/app/"],
+      ["alpine.myshopify.com", "abc123", "/app//evil.example"],
+      ["alpine.myshopify.com", "abc123", "https://evil.example/app/"],
+      ["alpine.myshopify.com", "abc123", "/auth/login"],
+    ]) {
+      expect(appPageInAdmin(shop, key, path), `${shop} ${key} ${path}`).toBeNull();
+    }
   });
 
   it("leaves a press that asks for a new tab or window to the browser", async () => {

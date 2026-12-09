@@ -27,6 +27,7 @@ import {
   type ReturnAnswer,
 } from "../assistant/chat-returns.server";
 import { toGraphqlFn } from "../assistant/shopify-clients.server";
+import { appPageInAdmin } from "../components/app-links";
 import { readOpenThread, sendStaffReply } from "../components/conversation-thread";
 import { PAGE_WIDTH, PageColumns } from "../components/PageColumns";
 import { readReturnPeek } from "../components/return-peek";
@@ -38,7 +39,8 @@ import type { AppFrameContext } from "./app";
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
   const { rows, live } = await listChatReturns(db, session.shop, toGraphqlFn(admin, "Admin"));
-  return { shop: session.shop, rows, live };
+  // The app's public key, for the address of the app's own pages in the admin (a link in a new tab).
+  return { shop: session.shop, apiKey: process.env.SHOPIFY_API_KEY || "", rows, live };
 };
 
 interface ActionResult {
@@ -110,7 +112,7 @@ export function returnHref(search: string, id: string): string {
 }
 
 export default function Returns() {
-  const { shop, rows, live } = useLoaderData<typeof loader>();
+  const { shop, apiKey, rows, live } = useLoaderData<typeof loader>();
   const [params, setParams] = useSearchParams();
   const answer = useFetcher<typeof action>({ key: "return-answer" });
   const shopify = useAppBridge();
@@ -157,6 +159,8 @@ export default function Returns() {
           // The chat in that panel is kept as it stands and can be written in, as on Conversations.
           readThread={readOpenThread}
           sendReply={sendStaffReply}
+          // "Open in Conversations" opens in a new tab, which has to be the app inside the admin.
+          newTabHref={(path) => appPageInAdmin(shop, apiKey, path)}
         />
       </PageColumns>
     </s-page>
