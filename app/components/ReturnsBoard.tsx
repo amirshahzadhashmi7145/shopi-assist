@@ -31,10 +31,13 @@ import {
   type ReturnItem,
   type ReturnState,
 } from "../assistant/chat-returns";
+import type { ThreadMessage } from "../assistant/staff-replies";
+import type { SentReply } from "./conversation-thread";
 import { CountDot } from "./CountDot";
 import { Css } from "./Css";
 import type { ReturnPeek } from "./return-peek";
 import { SidePanel } from "./SidePanel";
+import { Reply, REPLY_CSS, useLiveThread } from "./StaffReply";
 import { Transcript, TRANSCRIPT_CSS } from "./Transcript";
 
 export interface ReturnsBoardProps {
@@ -61,6 +64,14 @@ export interface ReturnsBoardProps {
    * Never throws: null when it could not be had.
    */
   readPeek?: (id: string, show: PeekKind) => Promise<ReturnPeek | null>;
+  /**
+   * Reads the chat in the side panel as it stands now, and sends a message a
+   * person at the store wrote in it: the same two as on the Conversations
+   * page. With them the chat's panel keeps itself up to date and has the
+   * field to write from. Neither throws.
+   */
+  readThread?: (id: string) => Promise<ThreadMessage[] | null>;
+  sendReply?: (id: string, text: string) => Promise<SentReply>;
 }
 
 /** How long what was read for a panel is shown again without asking: long enough for a second look, no longer. */
@@ -576,11 +587,35 @@ const RETURNS_CSS = `
 .shopi-parcel-head + .shopi-lines {
   margin-top: 10px;
 }
+/* The chat fills what is left of the panel and scrolls inside its card, so
+   the field to write from stays in reach under it however long the chat is. */
 .shopi-peek-chat {
+  flex: 1 1 auto;
+  min-height: 280px;
+  display: flex;
+  flex-direction: column;
   border: 1px solid #e3e3e3;
   border-radius: 12px;
   background: #ffffff;
+  overflow: hidden;
 }
+.shopi-peek-chat-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+/* Under the rest of the page, where the panel is as tall as what it holds. */
+@media (max-width: 1039px), (max-height: 559px) {
+  .shopi-peek-chat {
+    flex: none;
+  }
+  .shopi-peek-chat-scroll {
+    overflow-y: visible;
+  }
+}
+${REPLY_CSS}
 ${TRANSCRIPT_CSS}`;
 
 function formatWhen(iso: string): string {
@@ -1016,9 +1051,32 @@ function OrderView({ order }: { order: OrderPeek }) {
   );
 }
 
-/** The chat a return was sent from, as the side panel shows it. */
-function ChatView({ chat }: { chat: ChatPeek }) {
-  const count = chat.messages.length;
+/**
+ * The chat a return was sent from, as the side panel shows it: kept as it
+ * stands while the panel is open, with the field a person at the store
+ * writes to the customer from, as on the Conversations page.
+ */
+function ChatView({
+  chat,
+  id,
+  readThread,
+  sendReply,
+}: {
+  chat: ChatPeek;
+  /** The chat's own id, which the request's row gave the page. */
+  id: string;
+  readThread?: (id: string) => Promise<ThreadMessage[] | null>;
+  sendReply?: (id: string, text: string) => Promise<SentReply>;
+}) {
+  const thread = useRef<HTMLDivElement>(null);
+  // The panel may show a read that is a little old: the chat is read as it opens too.
+  const { shown, joined, send } = useLiveThread({ id, opened: chat.messages, thread, readThread, sendReply, atOnce: true });
+  const count = shown.length;
+  // A chat a person has joined is opened where it goes on: at its end.
+  const taken = chat.messages.some((message) => message.role === "staff");
+  useEffect(() => {
+    if (taken) thread.current?.lastElementChild?.scrollIntoView?.({ block: "end" });
+  }, [id, taken]);
   return (
     <>
       <s-section accessibilityLabel="About the chat" data-peek-card="about">
@@ -1026,6 +1084,11 @@ function ChatView({ chat }: { chat: ChatPeek }) {
           Started {formatWhen(chat.startedAt)} · {count} {count === 1 ? "message" : "messages"}
         </div>
         <div className="shopi-facts-badges">
+          {joined && (
+            <s-badge tone="success" data-staff>
+              Staff replied
+            </s-badge>
+          )}
           <s-badge tone={chat.signedIn ? "info" : "neutral"}>{chat.signedIn ? "Signed in" : "Guest"}</s-badge>
           {chat.rating && (
             <s-badge tone={chat.rating === "up" ? "success" : "critical"}>
@@ -1034,9 +1097,12 @@ function ChatView({ chat }: { chat: ChatPeek }) {
           )}
         </div>
       </s-section>
-      {/* What a customer wrote is drawn as text, never as markup. */}
       <div className="shopi-peek-chat" data-peek-card="chat">
-        <Transcript messages={chat.messages} />
+        {/* What a customer wrote is drawn as text, never as markup. */}
+        <div className="shopi-peek-chat-scroll">
+          <Transcript messages={shown} threadRef={thread} />
+        </div>
+        {sendReply && <Reply joined={joined} onSend={send} />}
       </div>
     </>
   );
@@ -1329,6 +1395,8 @@ export function ReturnsBoard({
   onApprove,
   onDecline,
   readPeek,
+  readThread,
+  sendReply,
 }: ReturnsBoardProps) {
   const { waiting, answered } = splitReturns(rows);
   // Without an address to keep the pick in (a test, a page that gives none), it is kept here.
@@ -1514,7 +1582,17 @@ export function ReturnsBoard({
               ) : peekData.kind === "order" ? (
                 <OrderView order={peekData.order} />
               ) : (
-                <ChatView chat={peekData.chat} />
+                open.conversation &&
+                open.conversation !== "gone" && (
+                  // Drawn afresh for another chat: a message half typed does not follow to it.
+                  <ChatView
+                    key={open.conversation.id}
+                    chat={peekData.chat}
+                    id={open.conversation.id}
+                    readThread={readThread}
+                    sendReply={sendReply}
+                  />
+                )
               )}
             </SidePanel>
           )}
