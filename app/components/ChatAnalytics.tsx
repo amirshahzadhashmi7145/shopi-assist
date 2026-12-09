@@ -286,7 +286,8 @@ export function ChatAnalyticsSection({
             ]}
           />
           <Ring
-            title="Messages per chat, last 30 days"
+            // Says whose messages: what the customer wrote is counted, not the assistant's replies.
+            title="Customer messages per chat, 30 days"
             figure={String(lengths.one + lengths.few + lengths.many)}
             caption="chats"
             empty="No conversations yet."
