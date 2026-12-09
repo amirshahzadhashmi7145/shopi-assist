@@ -1,14 +1,22 @@
 /**
- * Returns: the return requests customers sent from the chat, in one place,
- * each with an Approve and a Decline button.
+ * Returns: the return requests customers sent from the chat, in one place.
+ * A list of them, and the one that is picked laid out beside it the way
+ * Shopify lays out an order, with an Approve and a Decline button.
  *
  * In Shopify's own orders list a return request is hard to pick out. This
  * page lists the ones the chat sent (the app notes each as it sends it) and
- * reads how each stands from Shopify every time it is opened.
+ * reads how each stands from Shopify every time it is opened. Which request
+ * is picked is kept in the page's address (`?id=`, the app's own row id), so
+ * a reload or the Back button shows the same one.
  */
 import { useEffect } from "react";
-import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { useFetcher, useLoaderData, useOutletContext } from "react-router";
+import type {
+  ActionFunctionArgs,
+  HeadersFunction,
+  LoaderFunctionArgs,
+  ShouldRevalidateFunctionArgs,
+} from "react-router";
+import { useFetcher, useLoaderData, useOutletContext, useSearchParams } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
@@ -71,8 +79,37 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
   }
 };
 
+/**
+ * Picking another request changes only the address's `id`: everything the
+ * page shows was read already, so Shopify is not asked again for it. An
+ * answer given (a form post) and any other move still read afresh.
+ */
+export function shouldRevalidate({
+  currentUrl,
+  nextUrl,
+  formMethod,
+  defaultShouldRevalidate,
+}: ShouldRevalidateFunctionArgs): boolean {
+  if (formMethod && formMethod !== "GET") return defaultShouldRevalidate;
+  const without = (url: URL) => {
+    const params = new URLSearchParams(url.search);
+    params.delete("id");
+    return `${url.pathname}?${params}`;
+  };
+  if (currentUrl.search !== nextUrl.search && without(currentUrl) === without(nextUrl)) return false;
+  return defaultShouldRevalidate;
+}
+
+/** The page's address with this request picked, keeping whatever else the address holds. */
+export function returnHref(search: string, id: string): string {
+  const params = new URLSearchParams(search);
+  params.set("id", id);
+  return `?${params}`;
+}
+
 export default function Returns() {
   const { shop, rows, live } = useLoaderData<typeof loader>();
+  const [params, setParams] = useSearchParams();
   const answer = useFetcher<typeof action>({ key: "return-answer" });
   const shopify = useAppBridge();
 
@@ -98,6 +135,13 @@ export default function Returns() {
           shop={shop}
           rows={rows}
           live={live}
+          openId={params.get("id")}
+          hrefFor={(id) => returnHref(params.toString(), id)}
+          onOpen={(id) => {
+            const next = new URLSearchParams(params);
+            next.set("id", id);
+            setParams(next, { replace: true, preventScrollReset: true });
+          }}
           busyId={busyId}
           error={!busy && answer.data?.ok === false ? (answer.data.error ?? "") : ""}
           onApprove={(id) => {
