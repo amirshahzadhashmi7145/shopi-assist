@@ -13,6 +13,8 @@ import prisma from "../db.server";
 import {
   KNOWLEDGE_FILE_ERRORS,
   KNOWLEDGE_FILE_MAX_BYTES,
+  KNOWLEDGE_FILE_MAX_CHARS,
+  KNOWLEDGE_FILE_MAX_PAGES,
   KNOWLEDGE_FILE_TEXT_CEILING,
   type KnowledgeFileInfo,
 } from "./knowledge-file";
@@ -42,11 +44,13 @@ function isPdf(bytes: Uint8Array): boolean {
   return false;
 }
 
-async function pdfText(bytes: Uint8Array): Promise<string> {
+/** A PDF's text, or null for one with more pages than are taken: that one is not read. */
+async function pdfText(bytes: Uint8Array): Promise<string | null> {
   // Loaded only when a PDF arrives: it is large, and no chat turn needs it.
   const { extractText, getDocumentProxy } = await import("unpdf");
   const pdf = await getDocumentProxy(bytes);
   try {
+    if (pdf.numPages > KNOWLEDGE_FILE_MAX_PAGES) return null;
     const { text } = await extractText(pdf, { mergePages: false });
     return text.join("\n\n");
   } finally {
@@ -98,11 +102,14 @@ export async function readKnowledgeFile(file: UploadedFile): Promise<ReadKnowled
 
   let raw: string;
   if (isPdf(bytes)) {
+    let read: string | null;
     try {
-      raw = await deadline(pdfText(bytes), READ_DEADLINE_MS);
+      read = await deadline(pdfText(bytes), READ_DEADLINE_MS);
     } catch {
       return { ok: false, error: KNOWLEDGE_FILE_ERRORS.unreadable };
     }
+    if (read === null) return { ok: false, error: KNOWLEDGE_FILE_ERRORS.tooManyPages };
+    raw = read;
   } else {
     if (!/\.(txt|md)$/i.test(file.name)) return { ok: false, error: KNOWLEDGE_FILE_ERRORS.unsupported };
     try {
@@ -116,9 +123,9 @@ export async function readKnowledgeFile(file: UploadedFile): Promise<ReadKnowled
 
   const text = tidyText(raw);
   if (!text) return { ok: false, error: KNOWLEDGE_FILE_ERRORS.noText };
-  // No length is asked of a document: the file's size is its limit. Only one
-  // that unpacks to far more than a file that size holds is turned away.
-  if (text.length > KNOWLEDGE_FILE_TEXT_CEILING) return { ok: false, error: KNOWLEDGE_FILE_ERRORS.tooMuchText };
+  // Counted as it is kept, so spacing that is tidied away does not count. A
+  // longer document is turned away, never kept in part.
+  if (text.length > KNOWLEDGE_FILE_MAX_CHARS) return { ok: false, error: KNOWLEDGE_FILE_ERRORS.tooLong };
   return { ok: true, name: tidyName(file.name), text };
 }
 

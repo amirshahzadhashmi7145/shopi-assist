@@ -4,7 +4,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { KNOWLEDGE_FILE_ERRORS, KNOWLEDGE_FILE_MAX_BYTES } from "../app/assistant/knowledge-file";
+import { KNOWLEDGE_FILE_ERRORS, KNOWLEDGE_FILE_MAX_BYTES, KNOWLEDGE_FILE_MAX_CHARS } from "../app/assistant/knowledge-file";
 
 const SHOP = "real-shop.myshopify.com";
 const kept: Array<{ shop: string; name: string; text: string }> = [];
@@ -78,18 +78,25 @@ describe("the Settings page's action", () => {
     expect(kept).toEqual([]);
   });
 
-  it("takes a file of the full 3 MB and keeps all of its text, however long", async () => {
-    const whole = "Boards run small. ".repeat(Math.floor(KNOWLEDGE_FILE_MAX_BYTES / 18)).trim();
+  it("takes a document of the full 50,000 characters, and refuses a longer or larger one whole", async () => {
+    const whole = "Boards run small. ".repeat(Math.floor(KNOWLEDGE_FILE_MAX_CHARS / 18)).trim();
     const form = new FormData();
     form.set("intent", "knowledge-file");
     form.set("file", new File([whole], "handbook.txt", { type: "text/plain" }));
     expect(await post(form)).toEqual({ ok: true, errors: {}, fileDone: "added" });
     expect(kept).toHaveLength(1);
-    expect(kept[0].text.length).toBeGreaterThan(3_000_000);
+    expect(kept[0].text.length).toBeGreaterThan(49_900);
     expect(kept[0].text).toBe(whole);
 
-    // One byte more is refused, and nothing is kept in part.
+    // More text than that is refused, and nothing is kept in part.
     kept.length = 0;
+    const long = new FormData();
+    long.set("intent", "knowledge-file");
+    long.set("file", new File(["a".repeat(KNOWLEDGE_FILE_MAX_CHARS + 1)], "long.txt"));
+    expect(await post(long)).toEqual({ ok: false, errors: {}, fileError: KNOWLEDGE_FILE_ERRORS.tooLong });
+    expect(kept).toEqual([]);
+
+    // So is a file over 3 MB.
     const over = new FormData();
     over.set("intent", "knowledge-file");
     over.set("file", new File(["a".repeat(KNOWLEDGE_FILE_MAX_BYTES + 1)], "more.txt"));
