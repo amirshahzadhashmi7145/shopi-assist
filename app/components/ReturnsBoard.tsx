@@ -514,6 +514,8 @@ function Detail({
   onDecline: ReturnsBoardProps["onDecline"];
 }) {
   const [declining, setDeclining] = useState(false);
+  // Approve is asked twice: a press on it only asks, and the answer is sent by the press that confirms.
+  const [approving, setApproving] = useState(false);
   const reason = useRef<HTMLElement | null>(null);
   const note = useRef<HTMLElement | null>(null);
   const off = locked ? { disabled: true } : {};
@@ -552,18 +554,38 @@ function Detail({
           <s-link href={orderUrl} target="_top">
             Open order in Shopify
           </s-link>
-          {waiting && !declining && (
+          {waiting && !declining && !approving && (
             <>
               <s-button onClick={() => setDeclining(true)} {...(busy || locked ? { disabled: true } : {})}>
                 Decline
               </s-button>
-              <s-button variant="primary" onClick={() => onApprove(row.id)} {...(busy ? { loading: true } : off)}>
+              <s-button variant="primary" onClick={() => setApproving(true)} {...(busy || locked ? { disabled: true } : {})}>
                 Approve
               </s-button>
             </>
           )}
         </div>
       </div>
+
+      {waiting && approving && (
+        <s-section heading="Approve this return?" data-confirm="approve">
+          <s-stack direction="block" gap="small-200">
+            <s-paragraph>
+              {row.returnName || `Order ${row.orderName}`}
+              {count > 0 ? `, ${count} ${count === 1 ? "item" : "items"}` : ""}
+              {value ? `, ${value}` : ""}. Shopify emails the customer that their return is approved.
+            </s-paragraph>
+            <s-stack direction="inline" gap="small-200">
+              <s-button variant="primary" onClick={() => onApprove(row.id)} {...(busy ? { loading: true } : off)}>
+                Yes, approve
+              </s-button>
+              <s-button variant="tertiary" onClick={() => setApproving(false)} {...(busy ? { disabled: true } : {})}>
+                Back
+              </s-button>
+            </s-stack>
+          </s-stack>
+        </s-section>
+      )}
 
       {waiting && declining && (
         <s-section heading="Decline this request">
@@ -821,7 +843,7 @@ export function ReturnsBoard({
               <div className="shopi-returns-none">Nothing has been answered yet.</div>
             )}
           </div>
-          {/* Drawn afresh for each request, so a half-filled decline does not follow to the next. */}
+          {/* Drawn afresh for each request, so a half-filled decline or a half-made approval does not follow to the next. */}
           <Detail
             key={open.id}
             shop={shop}
