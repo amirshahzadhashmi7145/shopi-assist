@@ -152,24 +152,39 @@ function KnowledgeFile({ control }: { control: KnowledgeFileControl }) {
     <s-stack direction="block" gap="small-200" data-knowledge-file>
       {file ? (
         <>
-          {/* The name takes the room there is and wraps; the buttons stay together beside it. */}
-          <s-grid gridTemplateColumns="auto 1fr auto" gap="small-200" alignItems="center">
+          {/*
+            The name wraps wherever it has to, and the buttons have a line of
+            their own under it: beside a long name with nowhere to break
+            ("Assessment_Study_Guide_Vol2_….pdf") they were pushed out of
+            the section, and the merchant could neither replace nor remove
+            the file.
+          */}
+          <div
+            data-knowledge-file-name
+            style={{
+              display: "grid",
+              gridTemplateColumns: "auto minmax(0, 1fr)",
+              gap: "8px",
+              alignItems: "start",
+              overflowWrap: "anywhere",
+            }}
+          >
             <s-icon type="file" />
             <s-text type="strong">{file.name}</s-text>
-            <s-stack direction="inline" gap="small-200">
-              <s-button variant="tertiary" onClick={choose} {...working}>
-                Replace
-              </s-button>
-              <s-button
-                variant="tertiary"
-                tone="critical"
-                onClick={onRemove}
-                {...(busy ? { disabled: true } : {})}
-              >
-                Remove
-              </s-button>
-            </s-stack>
-          </s-grid>
+          </div>
+          <s-stack direction="inline" gap="small-200">
+            <s-button variant="secondary" onClick={choose} {...working}>
+              Replace
+            </s-button>
+            <s-button
+              variant="secondary"
+              tone="critical"
+              onClick={onRemove}
+              {...(busy ? { disabled: true } : {})}
+            >
+              Remove
+            </s-button>
+          </s-stack>
           <s-text color="subdued">
             Treat this as public: the assistant can repeat anything in it to customers.
           </s-text>

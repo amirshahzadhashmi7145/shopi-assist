@@ -1323,6 +1323,20 @@ describe("the document the assistant reads", () => {
     expect(calls.removed).toBe(1);
   });
 
+  it("keeps Replace and Remove in reach beside a long name with nowhere to break", () => {
+    const name = "Assessment_Study_Guide_Vol2_SQL_TS_JS_NextJS_PostgreSQL_Redis_FastAPI_GCP.pdf";
+    const page = open({ knowledgeFile: control({ file: { name, chars: 48_000 } }).given });
+    const named = part(page).querySelector("[data-knowledge-file-name]") as HTMLElement;
+    expect(named.textContent).toBe(name);
+    // The name may break anywhere and can never be wider than the section.
+    expect(named.style.overflowWrap).toBe("anywhere");
+    expect(named.style.gridTemplateColumns).toMatch(/minmax\(0(px)?, 1fr\)/);
+    // The buttons are on a line of their own, not in the row the name can fill.
+    const buttons = [...part(page).querySelectorAll("s-button")];
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(["Replace", "Remove"]);
+    for (const button of buttons) expect(named.contains(button)).toBe(false);
+  });
+
   it("turns a file that is too large away without sending it, and shows why a file was refused", async () => {
     const large = new File([new Uint8Array(KNOWLEDGE_FILE_MAX_BYTES + 1)], "catalogue.pdf");
     const { given: knowledgeFile, calls } = control({ pick: async () => large });
