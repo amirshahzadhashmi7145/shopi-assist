@@ -130,18 +130,14 @@ export const SHIPPING_FEES_WITH_AMOUNT: readonly string[] = ["free_over", "flat"
 /** What an item must be, or must not be, to be returned. Several can apply. */
 export const RETURN_CONDITIONS = [
   // What an item must be to come back...
-  "unused",
-  "unwashed",
   "packaging",
   "tags",
   "complete",
   "receipt",
   // ...what never comes back...
   "no_sale",
-  "no_custom",
   "no_gift_cards",
   "no_hygiene",
-  "no_perishable",
   "no_digital",
   // ...and what always can.
   "faulty_ok",
@@ -157,74 +153,140 @@ export const RETURN_CONDITION_GROUPS = [
   {
     key: "must",
     label: "Returned items must be",
-    conditions: ["unused", "unwashed", "packaging", "tags", "complete", "receipt"],
+    conditions: ["packaging", "tags", "complete", "receipt"],
   },
   {
     key: "never",
     label: "Can't be returned",
-    conditions: ["no_sale", "no_custom", "no_gift_cards", "no_hygiene", "no_perishable", "no_digital"],
+    conditions: ["no_sale", "no_gift_cards", "no_hygiene", "no_digital"],
   },
   { key: "always", label: "", conditions: ["faulty_ok"] },
 ] as const satisfies ReadonlyArray<{ key: string; label: string; conditions: readonly ReturnCondition[] }>;
 
 /** What the merchant ticks, under its list's heading. Short, so it never wraps. */
 export const RETURN_CONDITION_SHORT: Record<ReturnCondition, string> = {
-  unused: "Unused and unworn",
-  unwashed: "Unwashed and unaltered",
   packaging: "In original packaging",
   tags: "With tags attached",
   complete: "Complete, with all parts",
   receipt: "With proof of purchase",
   no_sale: "Sale items",
-  no_custom: "Personalised items",
   no_gift_cards: "Gift cards",
   no_hygiene: "Opened hygiene items",
-  no_perishable: "Perishable items",
   no_digital: "Digital products",
   faulty_ok: "Faulty items can always be returned",
 };
 
 /** Each condition in words that stand on their own, as it is read out. */
 export const RETURN_CONDITION_LABELS: Record<ReturnCondition, string> = {
-  unused: "Unused and unworn",
-  unwashed: "Unwashed and unaltered",
   packaging: "In original packaging",
   tags: "Tags still attached",
   complete: "All parts and accessories included",
   receipt: "Proof of purchase needed",
   no_sale: "Sale items can't be returned",
-  no_custom: "Personalised items can't be returned",
   no_gift_cards: "Gift cards can't be returned",
   no_hygiene: "Opened hygiene items can't be returned",
-  no_perishable: "Perishable items can't be returned",
   no_digital: "Digital products can't be returned",
   faulty_ok: "Faulty items can always be returned",
 };
 
 const RETURN_CONDITION_SAYS: Record<ReturnCondition, string> = {
-  unused: "Items must be unused and unworn.",
-  unwashed: "Items must be unwashed and unaltered.",
   packaging: "Items must be in their original packaging.",
   tags: "Tags must still be attached.",
   complete: "Items must come back with all their parts, accessories and any free gift.",
   receipt: "Proof of purchase is needed.",
   no_sale: "Sale items cannot be returned.",
-  no_custom: "Personalised or made-to-order items cannot be returned.",
   no_gift_cards: "Gift cards cannot be returned.",
   no_hygiene:
     "For hygiene reasons, items such as underwear, swimwear, earrings and cosmetics cannot be returned once opened or worn.",
-  no_perishable: "Perishable items such as food and flowers cannot be returned.",
   no_digital: "Digital products and downloads cannot be returned.",
   faulty_ok:
     "An item that arrives faulty, damaged or not as ordered can always be returned, whatever the other conditions say.",
 };
 
+/**
+ * Beside the listed conditions a store can add ones of its own to either
+ * list: what a returned item must be, and what can't be returned. Kept with
+ * the picked ones, each as its list's name, a colon and the merchant's words
+ * ("must:In a resaleable state", "never:Clearance items").
+ */
+export const OWN_CONDITION_GROUPS = ["must", "never"] as const;
+export type OwnConditionGroup = (typeof OWN_CONDITION_GROUPS)[number];
+/** How many of its own a store can add to each list, and how long each can be. */
+export const MAX_OWN_CONDITIONS = 5;
+export const MAX_OWN_CONDITION = 80;
+
+/** A condition in the merchant's own words: which list it is in, and the words, tidied. */
+export function readOwnCondition(value: unknown): { group: OwnConditionGroup; text: string } | null {
+  const found = typeof value === "string" ? /^(must|never):([\s\S]*)$/.exec(value) : null;
+  if (!found) return null;
+  return { group: found[1] as OwnConditionGroup, text: found[2].replace(/\s+/g, " ").trim() };
+}
+
+export const ownCondition = (group: OwnConditionGroup, text: string): string => `${group}:${text}`;
+
+/**
+ * The conditions as they are kept: the listed ones in the list's own order,
+ * then the store's own, list by list, in the order they were added. One left
+ * empty is no condition, and the same words twice in a list are one.
+ * Anything else is left out: check with `returnConditionsError` first where
+ * that should be refused instead.
+ */
+export function cleanReturnConditions(raw: readonly unknown[]): string[] {
+  const listed: string[] = RETURN_CONDITIONS.filter((condition) => raw.includes(condition));
+  const own: string[] = [];
+  for (const group of OWN_CONDITION_GROUPS) {
+    const seen = new Set<string>();
+    for (const entry of raw) {
+      const read = readOwnCondition(entry);
+      if (!read || read.group !== group || !read.text) continue;
+      const key = read.text.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      own.push(ownCondition(group, read.text));
+    }
+  }
+  return [...listed, ...own];
+}
+
+/** Why a set of conditions cannot be saved, or nothing. */
+export function returnConditionsError(raw: readonly unknown[]): string {
+  const known = raw.every(
+    (entry) => (RETURN_CONDITIONS as readonly unknown[]).includes(entry) || readOwnCondition(entry) !== null,
+  );
+  if (!known) return "Choose from the listed conditions.";
+  const own = cleanReturnConditions(raw).map(readOwnCondition).filter((read) => read !== null);
+  if (own.some((read) => read.text.length > MAX_OWN_CONDITION)) {
+    return `Keep each of your own conditions under ${MAX_OWN_CONDITION} characters.`;
+  }
+  if (OWN_CONDITION_GROUPS.some((group) => own.filter((read) => read.group === group).length > MAX_OWN_CONDITIONS)) {
+    return `Add up to ${MAX_OWN_CONDITIONS} of your own to each list.`;
+  }
+  return "";
+}
+
 /** The picked conditions as one line for the assistant, or nothing. */
-export function describeReturnConditions(conditions: readonly ReturnCondition[]): string {
-  const picked = RETURN_CONDITIONS.filter((condition) => conditions.includes(condition));
-  return picked.length
-    ? `Return conditions: ${picked.map((condition) => RETURN_CONDITION_SAYS[condition]).join(" ")}`
-    : "";
+export function describeReturnConditions(conditions: readonly string[]): string {
+  const listed = (group: "must" | "never" | "always") =>
+    RETURN_CONDITION_GROUPS.find((entry) => entry.key === group)!
+      .conditions.filter((condition) => conditions.includes(condition))
+      .map((condition) => RETURN_CONDITION_SAYS[condition]);
+  // The merchant's words as they wrote them, without a full stop of their own.
+  const own = (group: OwnConditionGroup) =>
+    cleanReturnConditions(conditions)
+      .map(readOwnCondition)
+      .filter((read) => read?.group === group)
+      .map((read) => read!.text.replace(/[.;,\s]+$/, ""))
+      .filter(Boolean);
+  const mustOwn = own("must");
+  const neverOwn = own("never");
+  const says = [
+    ...listed("must"),
+    mustOwn.length ? `Returned items must also be: ${mustOwn.join("; ")}.` : "",
+    ...listed("never"),
+    neverOwn.length ? `These cannot be returned either: ${neverOwn.join("; ")}.` : "",
+    ...listed("always"),
+  ].filter(Boolean);
+  return says.length ? `Return conditions: ${says.join(" ")}` : "";
 }
 
 // ---------------------------------------------------------------------------

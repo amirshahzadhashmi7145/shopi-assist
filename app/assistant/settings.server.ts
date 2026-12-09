@@ -11,16 +11,20 @@ import {
   MAX_RETURN_DAYS,
   ORDER_FORM_CHOICES,
   POLICY_CHOICES,
-  RETURN_CONDITIONS,
+  MAX_OWN_CONDITION,
+  MAX_OWN_CONDITIONS,
   SHIPPING_FEES_WITH_AMOUNT,
+  cleanReturnConditions,
   cleanTopicAnswers,
   describeReturnConditions,
   isDeliveryTime,
   isReturnWindow,
   MAX_DELIVERY_DAYS,
+  ownCondition,
   readDeliveryDays,
+  readOwnCondition,
+  returnConditionsError,
   unsetToEmpty,
-  type ReturnCondition,
   type TopicAnswers,
 } from "./setting-options";
 import type { ShippingPicks } from "./shipping";
@@ -107,11 +111,14 @@ export const settingsSchema = z.object({
   returnWindow: z
     .string()
     .refine(isReturnWindow, `Enter a number of days from 1 to ${MAX_RETURN_DAYS}.`),
+  // The listed ones that are ticked, and any the store added in its own words.
   returnConditions: z
-    .array(z.enum(RETURN_CONDITIONS, "Choose from the listed conditions."))
-    .transform((picked): ReturnCondition[] =>
-      RETURN_CONDITIONS.filter((condition) => picked.includes(condition)),
-    ),
+    .array(z.unknown(), "Choose from the listed conditions.")
+    .superRefine((picked, context) => {
+      const message = returnConditionsError(picked);
+      if (message) context.addIssue({ code: "custom", message });
+    })
+    .transform((picked): string[] => cleanReturnConditions(picked)),
   returnShipping: choice(POLICY_CHOICES.returnShipping),
   exchanges: choice(POLICY_CHOICES.exchanges),
   refundMethod: choice(POLICY_CHOICES.refundMethod),
@@ -181,10 +188,30 @@ function pickOr<T extends readonly string[]>(choices: T, value: unknown): T[numb
   return (choices as readonly unknown[]).includes(value) ? (value as T[number]) : choices[0];
 }
 
-/** A stored comma-separated list, keeping only what is still offered, in the list's own order. */
-function pickMany<T extends readonly string[]>(choices: T, value: unknown): Array<T[number]> {
-  const stored = typeof value === "string" ? value.split(",") : [];
-  return choices.filter((entry) => stored.includes(entry));
+/**
+ * The stored return conditions, keeping only what is still offered and what
+ * the store added itself. Kept as a list in JSON; until stores could add
+ * their own it was the picked ones with commas between, still read here.
+ */
+function storedConditions(value: unknown): string[] {
+  if (typeof value !== "string" || !value) return [];
+  let stored: unknown[] = value.split(",");
+  if (value.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      stored = Array.isArray(parsed) ? parsed : [];
+    } catch {
+      stored = [];
+    }
+  }
+  // What no longer fits (too long, too many) is cut to fit, never a reason to fail a read.
+  const count: Record<string, number> = {};
+  return cleanReturnConditions(stored).flatMap((entry) => {
+    const own = readOwnCondition(entry);
+    if (!own) return [entry];
+    count[own.group] = (count[own.group] ?? 0) + 1;
+    return count[own.group] > MAX_OWN_CONDITIONS ? [] : [ownCondition(own.group, own.text.slice(0, MAX_OWN_CONDITION).trim())];
+  });
 }
 
 function storedTopics(value: unknown): TopicAnswers {
@@ -234,7 +261,7 @@ export async function getSettings(
     orderCompany: pickOr(ORDER_FORM_CHOICES.orderCompany, row.orderCompany),
     orderAddress2: pickOr(ORDER_FORM_CHOICES.orderAddress2, row.orderAddress2),
     returnWindow: isReturnWindow(row.returnWindow) ? row.returnWindow : "",
-    returnConditions: pickMany(RETURN_CONDITIONS, row.returnConditions),
+    returnConditions: storedConditions(row.returnConditions),
     returnShipping: pick(POLICY_CHOICES.returnShipping, row.returnShipping),
     exchanges: pick(POLICY_CHOICES.exchanges, row.exchanges),
     refundMethod: pick(POLICY_CHOICES.refundMethod, row.refundMethod),
@@ -251,7 +278,7 @@ function toRow(settings: Partial<AssistantSettings>) {
   const { returnConditions, topics, ...plain } = settings;
   return {
     ...plain,
-    ...(returnConditions ? { returnConditions: returnConditions.join(",") } : {}),
+    ...(returnConditions ? { returnConditions: JSON.stringify(returnConditions) } : {}),
     ...(topics ? { topics: JSON.stringify(topics) } : {}),
   };
 }
@@ -310,10 +337,25 @@ const BOOLEAN_FIELDS: readonly SettingsField[] = [
   "chatRatings",
 ];
 const NUMBER_FIELDS: readonly SettingsField[] = ["retentionDays"];
-/** Several values in one field, comma-separated, as a multiple-choice list submits them. */
+/**
+ * Several values in one field, comma-separated, as a multiple-choice list
+ * submits them. What the merchant wrote themselves can hold a comma, so it
+ * comes beside it as JSON, under the field's name with "Own" after it.
+ */
 const LIST_FIELDS: readonly SettingsField[] = ["returnConditions"];
 /** Structured values, submitted as JSON. */
 const JSON_FIELDS: readonly SettingsField[] = ["topics"];
+
+/** The merchant's own entries for a list, as the page sent them. Unreadable ones are left for validation to refuse. */
+function ownEntries(sent: FormDataEntryValue | null): unknown[] {
+  if (typeof sent !== "string" || !sent) return [];
+  try {
+    const parsed: unknown = JSON.parse(sent);
+    return Array.isArray(parsed) ? parsed : [null];
+  } catch {
+    return [null];
+  }
+}
 
 /**
  * Reads the named settings fields out of a submitted form. Only the listed
@@ -334,8 +376,9 @@ export function settingsFromForm(
       values[field] = form
         .getAll(field)
         .flatMap((entry) => String(entry).split(","))
-        .map((entry) => entry.trim())
-        .filter(Boolean);
+        .map((entry): unknown => entry.trim())
+        .filter(Boolean)
+        .concat(ownEntries(form.get(`${field}Own`)));
     } else if (JSON_FIELDS.includes(field)) {
       try {
         values[field] = JSON.parse(String(form.get(field) ?? "") || "{}");
