@@ -121,9 +121,17 @@ describe("reading an uploaded document", () => {
     expect(await refused("blank.txt", " \n\n ")).toBe(KNOWLEDGE_FILE_ERRORS.noText);
   });
 
-  it("takes a file up to 3 MB and refuses a larger one unread", async () => {
-    expect(KNOWLEDGE_FILE_MAX_BYTES).toBe(3 * 1024 * 1024);
-    expect(KNOWLEDGE_FILE_ERRORS.tooBig).toContain("3 MB");
+  it("has no 3 MB limit on a file's size, and still reads nothing of any size at all", async () => {
+    // The merchant had the 3 MB limit taken out: the document's limits are its pages and its text.
+    // What is left is a guard far above a fifteen-page PDF, pictures included.
+    expect(KNOWLEDGE_FILE_MAX_BYTES).toBeGreaterThanOrEqual(20 * 1024 * 1024);
+    expect(KNOWLEDGE_FILE_ERRORS.tooBig).not.toContain("3 MB");
+    const picturesAndAll = await readKnowledgeFile({
+      name: "catalogue.pdf",
+      size: 8 * 1024 * 1024,
+      arrayBuffer: async () => pdf(["Our warranty is two years."]).buffer as ArrayBuffer,
+    });
+    expect(picturesAndAll.ok).toBe(true);
     const large = await readKnowledgeFile({
       name: "catalogue.pdf",
       size: KNOWLEDGE_FILE_MAX_BYTES + 1,

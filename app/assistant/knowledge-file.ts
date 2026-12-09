@@ -2,18 +2,25 @@
  * The document a merchant can upload for the assistant to know (Settings,
  * Knowledge): what is accepted, how much, and how the assistant reads it.
  *
- * A document is taken up to 50,000 characters of text, a PDF up to 15 pages
- * (about the same), and a file up to 3 MB: a longer or larger one is refused
- * and the merchant is told which limit it went past. (For a while the file's
- * size was the only limit; the merchant asked for these two.) A short
+ * A document is taken up to 50,000 characters of text and a PDF up to 15
+ * pages (about the same): a longer one is refused and the merchant is told
+ * which limit it went past. (For a while the file's size was the only limit;
+ * the merchant asked for these two, and later had the 3 MB limit on the
+ * file's size taken out: a PDF's size is mostly its pictures, and one within
+ * both limits was refused for them.) A short
  * document is given to the model whole, with every reply, and a longer one
  * is looked things up in, when a shopper asks (`searchDocument`, the
  * `search_store_document` tool). Given whole with every reply, a long one
  * would be paid for on every turn and would crowd out the conversation.
  */
 
-/** The largest file taken. */
-export const KNOWLEDGE_FILE_MAX_BYTES = 3 * 1024 * 1024;
+/**
+ * The most the server will take in to read. Not one of the document's
+ * limits, and not said to the merchant beforehand: a guard, so that nothing
+ * of any size at all is read into memory. A PDF of fifteen pages, pictures
+ * included, is far inside it.
+ */
+export const KNOWLEDGE_FILE_MAX_BYTES = 20 * 1024 * 1024;
 
 /** The most text a document may hold, in characters as it is kept. */
 export const KNOWLEDGE_FILE_MAX_CHARS = 50_000;
@@ -32,7 +39,7 @@ export const KNOWLEDGE_FILE_INLINE_CHARS = 20_000;
  * The most text ever read back from a stored document: one kept before the
  * limit on characters may be longer than that limit, and stays as it is.
  */
-export const KNOWLEDGE_FILE_TEXT_CEILING = 2 * KNOWLEDGE_FILE_MAX_BYTES;
+export const KNOWLEDGE_FILE_TEXT_CEILING = 6 * 1024 * 1024;
 
 /** For the browser's file picker. The server decides by the file's contents. */
 export const KNOWLEDGE_FILE_ACCEPT = ".pdf,.txt,.md,application/pdf,text/plain,text/markdown";
@@ -49,10 +56,10 @@ export interface KnowledgeFileInfo {
  * limits' own numbers. The merchant asked for it: before, the limits were
  * learned only from a file being refused.
  */
-export const KNOWLEDGE_FILE_LIMITS_NOTE = `A PDF of up to ${KNOWLEDGE_FILE_MAX_PAGES} pages, or a text file (.txt or .md). At most ${KNOWLEDGE_FILE_MAX_CHARS.toLocaleString("en-US")} characters of text and ${KNOWLEDGE_FILE_MAX_BYTES / (1024 * 1024)} MB.`;
+export const KNOWLEDGE_FILE_LIMITS_NOTE = `A PDF of up to ${KNOWLEDGE_FILE_MAX_PAGES} pages, or a text file (.txt or .md), with at most ${KNOWLEDGE_FILE_MAX_CHARS.toLocaleString("en-US")} characters of text.`;
 
 export const KNOWLEDGE_FILE_ERRORS = {
-  tooBig: "That file is larger than 3 MB. Upload a smaller one.",
+  tooBig: `That file is too large to read (over ${KNOWLEDGE_FILE_MAX_BYTES / (1024 * 1024)} MB). Upload a smaller one.`,
   empty: "That file is empty.",
   unsupported: "Upload a PDF or a text file (.txt or .md).",
   unreadable: "That PDF couldn't be read. If it has a password, remove it and try again.",

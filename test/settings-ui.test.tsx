@@ -1308,10 +1308,12 @@ describe("the document the assistant reads", () => {
     expect(part(page).querySelector("s-button")!.textContent).toBe("Upload a PDF or text file");
     // What a file may be is said beside the button, in the limits' own numbers: the merchant asked for it.
     expect(part(page).querySelector("[data-knowledge-file-limits]")!.textContent).toBe(
-      "A PDF of up to 15 pages, or a text file (.txt or .md). At most 50,000 characters of text and 3 MB.",
+      "A PDF of up to 15 pages, or a text file (.txt or .md), with at most 50,000 characters of text.",
     );
     expect(KNOWLEDGE_FILE_LIMITS_NOTE).toContain(String(KNOWLEDGE_FILE_MAX_PAGES));
     expect(KNOWLEDGE_FILE_LIMITS_NOTE).toContain(KNOWLEDGE_FILE_MAX_CHARS.toLocaleString("en-US"));
+    // The file's size is no limit of the document's, and is not said.
+    expect(KNOWLEDGE_FILE_LIMITS_NOTE).not.toMatch(/MB/);
     // Nothing to type, and no file input left in the settings form to count as a change.
     expect(page.typedOnShow()).toEqual(FILLED_IN);
     expect(page.host.querySelector('input[type="file"]')).toBeNull();
