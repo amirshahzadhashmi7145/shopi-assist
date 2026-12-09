@@ -17,11 +17,14 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { ConversationSummary } from "../assistant/conversation-list.server";
+import { readWhenTold, type Live } from "./live";
 
 export const CONVERSATION_LIST_PATH = "/app/conversation-list";
 
 /** How often the list is read again while the page is being looked at. */
 export const LIST_REFRESH_MS = 5000;
+/** Told of many messages at once, the list is read no more often than this. */
+export const TOLD_GAP_MS = 1000;
 
 export interface ListedConversations {
   rows: ConversationSummary[];
@@ -62,6 +65,12 @@ export function useLiveList(
   loaded: ListedConversations,
   query: string,
   read: (query: string) => Promise<ListedConversations | null> = readConversationList,
+  /**
+   * The app saying that something was written (`live.ts`). With it the list is
+   * read when the app says so, and on its own only while that connection is
+   * not up; without it, every few seconds as before.
+   */
+  nudges?: Live,
 ): ListedConversations {
   const [live, setLive] = useState<{ over: ConversationSummary[]; list: ListedConversations } | null>(null);
   const rows = loaded.rows;
@@ -84,15 +93,25 @@ export function useLiveList(
       if (JSON.stringify(list) === JSON.stringify(drawn.current)) return;
       setLive({ over, list });
     };
-    const timer = setInterval(() => void look(), LIST_REFRESH_MS);
+    // Told by the app that a chat was written in, or that it can tell again: read now.
+    const whenTold = readWhenTold(look, TOLD_GAP_MS);
+    const unwatch = nudges?.watch(whenTold.told);
+    // Asked on its own only while the app cannot say: the asking is the fallback, not the rule.
+    const timer = setInterval(() => {
+      if (!nudges?.up()) void look();
+    }, LIST_REFRESH_MS);
     // Looked at again after a while away: asked at once.
-    const seen = () => void look();
+    const seen = () => {
+      if (!nudges?.up()) void look();
+    };
     document.addEventListener("visibilitychange", seen);
     return () => {
       gone = true;
+      unwatch?.();
+      whenTold.stop();
       clearInterval(timer);
       document.removeEventListener("visibilitychange", seen);
     };
-  }, [query, read]);
+  }, [query, read, nudges]);
   return shown;
 }

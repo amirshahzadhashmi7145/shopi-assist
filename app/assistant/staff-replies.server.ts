@@ -12,6 +12,7 @@
  */
 import type { PrismaClient } from "@prisma/client";
 
+import { chatChanged } from "./live-hub.server";
 import {
   STAFF_MESSAGES_AT_ONCE,
   STAFF_REPLY_ERRORS,
@@ -81,6 +82,8 @@ export async function sendStaffMessage(
     }),
     db.conversation.updateMany({ where: { id: chat.id, shop }, data: { updatedAt: now } }),
   ]);
+  // Whoever has this chat open, the customer's widget included, is told to read it.
+  chatChanged(shop, chat.id, "staff");
   return {
     ok: true,
     message: { id: message.id, role: "staff", content: message.content, at: message.createdAt.toISOString() },
@@ -105,6 +108,8 @@ export async function appendShopperMessage(
       data: { updatedAt: now, ...(options.customerId ? { customerId: options.customerId } : {}) },
     }),
   ]);
+  // The person at the store who has this chat open is told to read it.
+  chatChanged(shop, conversationId);
 }
 
 /** A customer chat of the shop as it stands now, for the page that has it open; null when it has none by that id. */
@@ -149,11 +154,26 @@ export async function staffMessagesFor(
   conversationId: string,
   after: Date | null,
 ): Promise<{ human: boolean; messages: StaffMessage[] }> {
+  const { human, messages } = await staffNewsFor(db, key, conversationId, after);
+  return { human, messages };
+}
+
+/**
+ * The same, and whether the chat asked about is that visitor's own chat on
+ * record at all (`chat`: its id, else null): what a ticket to listen to it
+ * is given by, and never for any other.
+ */
+export async function staffNewsFor(
+  db: PrismaClient,
+  key: { shop: string; visitorId: string },
+  conversationId: string,
+  after: Date | null,
+): Promise<{ chat: string | null; human: boolean; messages: StaffMessage[] }> {
   const chat = await db.conversation.findFirst({
     where: { id: conversationId, shop: key.shop, audience: "shopper", visitorId: key.visitorId, isPreview: false },
     select: { id: true },
   });
-  if (!chat) return { human: false, messages: [] };
+  if (!chat) return { chat: null, human: false, messages: [] };
   const [rows, any] = await Promise.all([
     db.message.findMany({
       where: { conversationId: chat.id, role: STAFF_ROLE, ...(after ? { createdAt: { gt: after } } : {}) },
@@ -164,6 +184,7 @@ export async function staffMessagesFor(
     after ? db.message.findFirst({ where: { conversationId: chat.id, role: STAFF_ROLE }, select: { id: true } }) : null,
   ]);
   return {
+    chat: chat.id,
     human: rows.length > 0 || Boolean(any),
     messages: rows.map((row) => ({ id: row.id, text: row.content, at: row.createdAt.toISOString() })),
   };

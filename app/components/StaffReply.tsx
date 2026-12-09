@@ -15,6 +15,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type R
 
 import { STAFF_MESSAGE_MAX, type ThreadMessage } from "../assistant/staff-replies";
 import type { SentReply } from "./conversation-thread";
+import { readWhenTold, type Live } from "./live";
 
 /** How often an open chat is read again. */
 export const THREAD_REFRESH_MS = 4000;
@@ -57,6 +58,7 @@ export function useLiveThread({
   readThread,
   sendReply,
   atOnce = false,
+  live: nudges,
 }: {
   id: string;
   opened: ThreadMessage[];
@@ -65,6 +67,12 @@ export function useLiveThread({
   sendReply?: (id: string, text: string) => Promise<SentReply>;
   /** Read once as the chat is opened too: for a chat drawn from a read that may be a little old. */
   atOnce?: boolean;
+  /**
+   * The app saying that something was written (`live.ts`). With it the chat is
+   * read when the app names it, and on its own only while that connection is
+   * not up; without it, every few seconds as before.
+   */
+  live?: Live;
 }): { shown: ThreadMessage[]; joined: boolean; send: (text: string) => Promise<SentReply> } {
   const [live, setLive] = useState<ThreadMessage[] | null>(null);
   const shown = live && holdsAll(live, opened) ? live : opened;
@@ -83,12 +91,22 @@ export function useLiveThread({
       if (read.length !== latest.current.length) setLive(read);
     };
     if (atOnce) void look();
-    const timer = setInterval(() => void look(), THREAD_REFRESH_MS);
+    // Told by the app that this chat was written in, or that it can tell again: read now.
+    const whenTold = readWhenTold(look);
+    const unwatch = nudges?.watch((changed) => {
+      if (changed === null || changed === id) whenTold.told();
+    });
+    // Asked on its own only while the app cannot say.
+    const timer = setInterval(() => {
+      if (!nudges?.up()) void look();
+    }, THREAD_REFRESH_MS);
     return () => {
       gone = true;
+      unwatch?.();
+      whenTold.stop();
       clearInterval(timer);
     };
-  }, [id, readThread, atOnce]);
+  }, [id, readThread, atOnce, nudges]);
   // What is said while the chat is open is brought into view.
   const count = shown.length;
   const drawn = useRef(count);

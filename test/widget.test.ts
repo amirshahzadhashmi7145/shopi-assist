@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_ACCENT, positionFor, readableOn } from "../app/assistant/widget-look";
 
@@ -3641,6 +3641,265 @@ describe("a person at the store writing in the chat", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("listening instead of asking", () => {
+    // The merchant wanted the asking every few seconds gone. An answer to that asking brings a way
+    // to listen; while the widget listens it is told when a person writes, and asks on no timer.
+    class Ears {
+      static made: Ears[] = [];
+      readyState = 0;
+      closed = false;
+      beats: ReturnType<typeof setInterval> | null = null;
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      heard: Record<string, Array<() => void>> = {};
+      constructor(public url: string) {
+        Ears.made.push(this);
+      }
+      addEventListener(name: string, listener: () => void) {
+        (this.heard[name] ??= []).push(listener);
+      }
+      close() {
+        this.closed = true;
+        this.readyState = 2;
+        if (this.beats) clearInterval(this.beats);
+      }
+      /** The connection is open, but nothing has come down it. */
+      open() {
+        this.readyState = 1;
+        this.onopen?.();
+      }
+      /** The connection comes up: the app's beat is heard at once, and every twenty seconds after. */
+      up() {
+        this.open();
+        this.say("beat");
+        if (this.beats) clearInterval(this.beats);
+        this.beats = setInterval(() => this.say("beat"), 20000);
+      }
+      /** The app says a person wrote. */
+      say(name = "staff") {
+        for (const listener of this.heard[name] ?? []) listener();
+      }
+      /** The connection drops: `forGood` when the browser will not try again. */
+      drop(forGood = false) {
+        if (this.beats) clearInterval(this.beats);
+        this.readyState = forGood ? 2 : 0;
+        this.onerror?.();
+      }
+    }
+    const LIVE = { url: "https://app.example/live/chat", ticket: "abcdefghijklmnopqrstuvwxyz.0123456789ABCDEF_-" };
+    const withLive = (body: Record<string, unknown> = {}, live: unknown = LIVE) =>
+      jsonResponse({ ok: true, human: false, messages: [], live, ...body });
+    const asked = () => staffMock.mock.calls.length;
+
+    beforeEach(() => {
+      Ears.made = [];
+      vi.stubGlobal("EventSource", Ears);
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    /** A chat under way, with the first asking answered by a way to listen. */
+    const listening = async () => {
+      staffMock.mockImplementation(() => withLive());
+      const widget = mountWidget();
+      widget.launcher.click();
+      widget.send("Do you have mugs?");
+      await vi.advanceTimersByTimeAsync(50);
+      await vi.advanceTimersByTimeAsync(8000);
+      return widget;
+    };
+
+    it("opens one connection with the ticket it was given, and then asks on no timer", async () => {
+      await listening();
+      expect(asked()).toBe(1);
+      expect(Ears.made).toHaveLength(1);
+      expect(Ears.made[0].url).toBe(`${LIVE.url}?t=${encodeURIComponent(LIVE.ticket)}`);
+
+      // Until the connection is up, the asking goes on as before.
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(asked()).toBe(2);
+      expect(Ears.made).toHaveLength(1);
+
+      // Up: asked once, for what may have been written meanwhile, and then not again.
+      Ears.made[0].up();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(asked()).toBe(3);
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      expect(asked()).toBe(3);
+      expect(Ears.made).toHaveLength(1);
+    });
+
+    it("goes on asking while the connection is open but nothing is heard on it, and gives up listening after two such", async () => {
+      // Something between the app and the page can hold such a connection back until it ends.
+      await listening();
+      Ears.made[0].open();
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(asked()).toBe(2);
+      // Nothing heard in fifteen seconds: put down. The next answer brings a way to listen again.
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(Ears.made[0].closed).toBe(true);
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(Ears.made).toHaveLength(2);
+      Ears.made[1].open();
+      await vi.advanceTimersByTimeAsync(16000);
+      expect(Ears.made[1].closed).toBe(true);
+      // Twice running: this page asks from now on, as it did before.
+      const before = asked();
+      await vi.advanceTimersByTimeAsync(80000);
+      expect(Ears.made).toHaveLength(2);
+      expect(asked()).toBeGreaterThanOrEqual(before + 9);
+    });
+
+    it("goes back to asking when a connection it was listening on goes quiet", async () => {
+      await listening();
+      const ears = Ears.made[0];
+      ears.up();
+      await vi.advanceTimersByTimeAsync(60 * 1000);
+      const before = asked();
+      // The beats stop, with no word that the connection ended.
+      clearInterval(ears.beats!);
+      await vi.advanceTimersByTimeAsync(50 * 1000);
+      expect(ears.closed).toBe(true);
+      await vi.advanceTimersByTimeAsync(8100);
+      expect(asked()).toBe(before + 1);
+      // And that answer brings a way to listen again.
+      expect(Ears.made).toHaveLength(2);
+    });
+
+    it("asks for the messages when it is told a person wrote, and shows them", async () => {
+      const widget = await listening();
+      Ears.made[0].up();
+      await vi.advanceTimersByTimeAsync(10);
+      const before = asked();
+
+      staffMock.mockImplementation(() =>
+        withLive({ human: true, messages: [{ id: "s1", text: "Hi, Sam here.", at: "2026-12-08T12:00:01.000Z" }] }),
+      );
+      Ears.made[0].say();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(asked()).toBe(before + 1);
+      expect(widget.bubbles().at(-1)).toBe("Hi, Sam here.");
+
+      // Still listening, also now that somebody has joined: nothing is asked every four seconds.
+      await vi.advanceTimersByTimeAsync(60 * 1000);
+      expect(asked()).toBe(before + 1);
+      // Other news down the connection is not about a person's message.
+      Ears.made[0].say("something-else");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(asked()).toBe(before + 1);
+    });
+
+    it("goes back to asking while the connection is down, and to listening when it is up again", async () => {
+      await listening();
+      const ears = Ears.made[0];
+      ears.up();
+      await vi.advanceTimersByTimeAsync(10);
+      const before = asked();
+
+      // Dropped, and the browser is trying again: asked meanwhile.
+      ears.drop();
+      await vi.advanceTimersByTimeAsync(8100);
+      expect(asked()).toBe(before + 1);
+      ears.up();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(asked()).toBe(before + 2);
+      await vi.advanceTimersByTimeAsync(60 * 1000);
+      expect(asked()).toBe(before + 2);
+
+      // Closed for good (the ticket ran out): asked as before, and the answer brings a new way to listen.
+      ears.drop(true);
+      await vi.advanceTimersByTimeAsync(8100);
+      expect(asked()).toBe(before + 3);
+      expect(Ears.made).toHaveLength(2);
+    });
+
+    it("holds no connection from a page nobody is looking at, or for a chat that was put away", async () => {
+      const hidden = vi.spyOn(document, "visibilityState", "get");
+      try {
+        const widget = await listening();
+        Ears.made[0].up();
+        await vi.advanceTimersByTimeAsync(10);
+
+        hidden.mockReturnValue("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+        expect(Ears.made[0].closed).toBe(true);
+        const before = asked();
+        await vi.advanceTimersByTimeAsync(60 * 1000);
+        expect(asked()).toBe(before);
+
+        // Looked at again: asked once, which brings the way to listen back.
+        hidden.mockReturnValue("visible");
+        document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(10);
+        expect(asked()).toBe(before + 1);
+        expect(Ears.made).toHaveLength(2);
+        Ears.made[1].up();
+        await vi.advanceTimersByTimeAsync(10);
+
+        // Taken off the page: nothing is listened to, and nothing asked.
+        expect(widget.bubbles().length).toBeGreaterThan(0);
+        document.body.replaceChildren();
+        Ears.made[1].drop();
+        expect(Ears.made[1].closed).toBe(true);
+        const gone = asked();
+        await vi.advanceTimersByTimeAsync(60 * 1000);
+        expect(asked()).toBe(gone);
+      } finally {
+        hidden.mockRestore();
+      }
+    });
+
+    it("stops listening to a chat that has gone quiet with nobody in it", async () => {
+      await listening();
+      const ears = Ears.made[0];
+      ears.up();
+      await vi.advanceTimersByTimeAsync(10);
+      const before = asked();
+      await vi.advanceTimersByTimeAsync(31 * 60 * 1000);
+      // Half an hour on, the next beat finds a chat nobody joined: the widget lets go of the connection.
+      expect(ears.closed).toBe(true);
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+      expect(asked()).toBe(before);
+      expect(Ears.made).toHaveLength(1);
+    });
+
+    it("listens only at an https address with a ticket that looks like one, and asks as before otherwise", async () => {
+      for (const live of [
+        { url: "http://app.example/live/chat", ticket: LIVE.ticket },
+        { url: "javascript:alert(1)", ticket: LIVE.ticket },
+        { url: "https://app.example/live/chat?x=<script>", ticket: LIVE.ticket },
+        { url: LIVE.url, ticket: "short" },
+        { url: LIVE.url, ticket: 'a".b<c>d' + "x".repeat(30) },
+        { url: LIVE.url },
+        "https://app.example/live/chat",
+        null,
+      ]) {
+        Ears.made = [];
+        document.body.replaceChildren();
+        window.localStorage.clear();
+        staffMock.mockReset().mockImplementation(() => withLive({}, live));
+        const widget = mountWidget();
+        widget.launcher.click();
+        widget.send("Do you have mugs?");
+        await vi.advanceTimersByTimeAsync(50);
+        await vi.advanceTimersByTimeAsync(8000);
+        expect(Ears.made, JSON.stringify(live)).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(8000);
+        expect(asked(), JSON.stringify(live)).toBe(2);
+      }
+    });
+
+    it("asks as before in a browser that cannot listen", async () => {
+      vi.stubGlobal("EventSource", undefined);
+      await listening();
+      await vi.advanceTimersByTimeAsync(16000);
+      expect(asked()).toBe(3);
+    });
   });
 
   it("is told by the page's address where to ask, like the chat itself", () => {

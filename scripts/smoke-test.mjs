@@ -351,6 +351,51 @@ try {
   const waiting = await db.message.findMany({ where: { conversationId: chatId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1 });
   check("and is kept for the person to read", waiting[0]?.role === "user" && waiting[0]?.content === "is anyone there?", `(got ${waiting[0]?.role})`);
 
+  console.log("\nListening for a person's message instead of asking for it");
+  const live = joined.json?.live;
+  check(
+    "the widget's own chat is given a way to listen",
+    typeof live?.ticket === "string" && live?.url === `${BASE}/live/chat`,
+    `(got ${JSON.stringify(live)?.slice(0, 80)})`,
+  );
+  check("another visitor asking about that chat is given none", stranger.json?.live === undefined);
+  const noTicket = await fetch(`${BASE}/live/chat`);
+  check("no ticket -> nothing, and no connection", noTicket.status === 204, `(got ${noTicket.status})`);
+  const unsignedTicket = await fetch(`${BASE}/live/chat?t=${encodeURIComponent(`${String(live?.ticket).split(".")[0]}.AAAA`)}`);
+  check("a ticket that was not signed by the app -> nothing", unsignedTicket.status === 204, `(got ${unsignedTicket.status})`);
+  // The real server must write to the connection as it goes: held back until it was "full", nothing would ever arrive.
+  const hangUp = new AbortController();
+  const hungUp = setTimeout(() => hangUp.abort(), 5000);
+  let firstWords = "";
+  let listening = null;
+  try {
+    listening = await fetch(`${BASE}/live/chat?t=${encodeURIComponent(live?.ticket ?? "")}`, {
+      headers: { Accept: "text/event-stream", "Accept-Encoding": "gzip, br" },
+      signal: hangUp.signal,
+    });
+    const firstChunk = await listening.body.getReader().read();
+    firstWords = new TextDecoder().decode(firstChunk.value ?? new Uint8Array());
+  } catch {
+    // Nothing arrived in time.
+  }
+  clearTimeout(hungUp);
+  hangUp.abort();
+  check(
+    "with its ticket -> a connection that stays open, written to at once, for a page on the shop's address",
+    listening?.status === 200 &&
+      String(listening.headers.get("content-type")).includes("text/event-stream") &&
+      listening.headers.get("access-control-allow-origin") === "*" &&
+      firstWords.startsWith("retry:"),
+    `(got ${listening?.status} ${listening?.headers.get("content-type")} ${JSON.stringify(firstWords.slice(0, 20))})`,
+  );
+  const adminLive = await fetch(`${BASE}/app/live`, { redirect: "manual" });
+  check(
+    "the admin's connection is not open to a request without a session",
+    !String(adminLive.headers.get("content-type")).includes("text/event-stream"),
+    `(got ${adminLive.status} ${adminLive.headers.get("content-type")})`,
+  );
+  await adminLive.body?.cancel().catch(() => {});
+
   console.log("\nForms in the admin, posted as a browser behind HTTPS posts them");
   for (const [page, path] of [
     ["Settings", "/app/settings.data"],

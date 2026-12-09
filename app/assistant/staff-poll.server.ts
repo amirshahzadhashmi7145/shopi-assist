@@ -10,9 +10,10 @@ import { z } from "zod";
 
 import prisma from "../db.server";
 import { ChatError } from "./chat.server";
+import { LIVE_TICKET_MS, liveSetup, signLiveTicket } from "./live-ticket.server";
 import { clientKey, rateLimiter as defaultRateLimiter, type RateLimiter } from "./rate-limit";
 import type { StaffMessage } from "./staff-replies";
-import { staffMessagesFor } from "./staff-replies.server";
+import { staffNewsFor } from "./staff-replies.server";
 
 const pollSchema = z.object({
   visitorId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
@@ -29,16 +30,25 @@ export interface StaffPollDeps {
   db: PrismaClient;
   rateLimiter: RateLimiter;
   now: () => Date;
+  /** Where a widget can listen instead of asking, and what its ticket is signed with; null where the server has neither. */
+  live: { url: string; secret: string } | null;
+}
+
+/** How a widget listens for a person's messages instead of asking for them again and again. */
+export interface StaffLive {
+  url: string;
+  ticket: string;
 }
 
 export async function handleStaffPoll(
   input: { shop: string; body: Record<string, unknown>; ip?: string },
   overrides: Partial<StaffPollDeps> = {},
-): Promise<{ ok: true; human: boolean; messages: StaffMessage[] }> {
+): Promise<{ ok: true; human: boolean; messages: StaffMessage[]; live?: StaffLive }> {
   const deps: StaffPollDeps = {
     db: overrides.db ?? prisma,
     rateLimiter: overrides.rateLimiter ?? defaultRateLimiter,
     now: overrides.now ?? (() => new Date()),
+    live: overrides.live === undefined ? liveSetup() : overrides.live,
   };
   const parsed = pollSchema.safeParse(input.body);
   if (!parsed.success) throw new ChatError("invalid_request", 400, "Something went wrong. Please reload the page.");
@@ -56,11 +66,23 @@ export async function handleStaffPoll(
   // A date the widget made up counts as none: it is then given what there is.
   const at = parsed.data.after ? new Date(parsed.data.after) : null;
   const after = at && !Number.isNaN(at.getTime()) ? at : null;
-  const found = await staffMessagesFor(
+  const found = await staffNewsFor(
     deps.db,
     { shop: input.shop, visitorId: parsed.data.visitorId },
     parsed.data.conversationId,
     after,
   );
-  return { ok: true, ...found };
+  // A ticket to listen, for the visitor's own chat only: with it the widget is told when a person
+  // writes and stops asking. A chat that is not theirs gets none, like it gets no messages.
+  const live: StaffLive | undefined =
+    found.chat && deps.live
+      ? {
+          url: deps.live.url,
+          ticket: signLiveTicket(
+            { shop: input.shop, chat: found.chat, exp: deps.now().getTime() + LIVE_TICKET_MS },
+            deps.live.secret,
+          ),
+        }
+      : undefined;
+  return { ok: true, human: found.human, messages: found.messages, ...(live ? { live } : {}) };
 }

@@ -35,6 +35,7 @@ import type { ThreadMessage } from "../assistant/staff-replies";
 import type { SentReply } from "./conversation-thread";
 import { CountDot } from "./CountDot";
 import { Css } from "./Css";
+import type { Live } from "./live";
 import type { ReturnPeek } from "./return-peek";
 import { SidePanel } from "./SidePanel";
 import { Reply, REPLY_CSS, useLiveThread } from "./StaffReply";
@@ -72,6 +73,8 @@ export interface ReturnsBoardProps {
    */
   readThread?: (id: string) => Promise<ThreadMessage[] | null>;
   sendReply?: (id: string, text: string) => Promise<SentReply>;
+  /** The app saying that a chat was written in (`live.ts`): with it the panel's chat is read when told, not every few seconds. */
+  nudges?: Live;
   /**
    * The address that opens one of the app's own pages in a new tab (inside
    * the Shopify admin), or null when there is none. With it, the chat
@@ -1087,16 +1090,18 @@ function ChatView({
   id,
   readThread,
   sendReply,
+  nudges,
 }: {
   chat: ChatPeek;
   /** The chat's own id, which the request's row gave the page. */
   id: string;
   readThread?: (id: string) => Promise<ThreadMessage[] | null>;
   sendReply?: (id: string, text: string) => Promise<SentReply>;
+  nudges?: Live;
 }) {
   const thread = useRef<HTMLDivElement>(null);
   // The panel may show a read that is a little old: the chat is read as it opens too.
-  const { shown, joined, send } = useLiveThread({ id, opened: chat.messages, thread, readThread, sendReply, atOnce: true });
+  const { shown, joined, send } = useLiveThread({ id, opened: chat.messages, thread, readThread, sendReply, atOnce: true, live: nudges });
   const count = shown.length;
   // A chat a person has joined is opened where it goes on: at its end.
   const taken = chat.messages.some((message) => message.role === "staff");
@@ -1423,6 +1428,7 @@ export function ReturnsBoard({
   readPeek,
   readThread,
   sendReply,
+  nudges,
   newTabHref,
 }: ReturnsBoardProps) {
   const { waiting, answered } = splitReturns(rows);
@@ -1617,6 +1623,7 @@ export function ReturnsBoard({
                     chat={peekData.chat}
                     id={open.conversation.id}
                     readThread={readThread}
+                    nudges={nudges}
                     sendReply={sendReply}
                   />
                 )

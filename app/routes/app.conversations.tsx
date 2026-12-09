@@ -29,9 +29,10 @@ import {
   ConversationsInbox,
   type FilterName,
 } from "../components/ConversationsInbox";
-import { useLiveList } from "../components/conversation-list";
+import { readConversationList, useLiveList } from "../components/conversation-list";
 import { readOpenThread, sendStaffReply } from "../components/conversation-thread";
 import { askTitles } from "../components/conversation-titles";
+import { live } from "../components/live";
 import { PAGE_WIDTH, PageColumns } from "../components/PageColumns";
 import db from "../db.server";
 import { authenticate } from "../shopify.server";
@@ -92,7 +93,7 @@ export default function Conversations() {
   // The list as it stands now: a chat a customer has just started shows
   // without the page being loaded again.
   const query = filterQuery(filters);
-  const list = useLiveList({ rows: data.rows, matching: data.matching, total: data.total }, query);
+  const list = useLiveList({ rows: data.rows, matching: data.matching, total: data.total }, query, readConversationList, live);
   const total = list.total;
 
   // Escape puts the open conversation away, as the close button does.
@@ -184,6 +185,7 @@ export default function Conversations() {
             onClear={clear}
             onMore={() => go({ ...filters, show: Math.min(LIST_MAX, filters.show + LIST_STEP) }, open?.id)}
             readThread={readOpenThread}
+            live={live}
             sendReply={sendStaffReply}
           />
         )}

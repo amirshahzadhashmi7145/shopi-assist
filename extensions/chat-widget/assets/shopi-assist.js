@@ -29,13 +29,19 @@
   // writing: what a person wrote is drawn exactly as the assistant's own
   // replies are, with no name, no line saying somebody joined and no other
   // sign of it (the merchant asked for that; there was a "Team member" label
-  // and a notice at first). Nothing is pushed to a storefront page, so
-  // the widget asks whether they have: this often while the chat is open,
-  // less often while it is closed, and sooner once somebody has joined.
+  // and a notice at first). The widget asks whether they have: this often
+  // while the chat is open, less often while it is closed, and sooner once
+  // somebody has joined. That asking is only how it starts and what it falls
+  // back on: an answer brings a way to listen (`hearStaff`), and while the
+  // widget is listening it is told when a person writes and asks nothing.
   var STAFF_ASK_MS = { open: 8000, closed: 30000, joinedOpen: 4000, joinedClosed: 15000 };
   // A chat nobody has joined is asked about only this long after it was last
   // used, and once on every page: a shopper who left is not asked about for hours.
   var STAFF_WATCH_MS = 30 * 60 * 1000;
+  // While listening, the app writes a beat at once and every twenty seconds:
+  // none this soon after connecting, or for this long later, and the
+  // connection is taken for one that does not reach this page.
+  var STAFF_HEAR_MS = { first: 15000, quiet: 50000 };
   // Up to this many answers to a question are shown as buttons; more become a list.
   var MAX_CHOICE_BUTTONS = 4;
   // How long after the last press on − or + the cart is told the new quantity.
@@ -909,6 +915,8 @@
     // Nor has anybody joined it: the assistant answers in it.
     this.state.human = false;
     this.state.staffAfter = null;
+    // And nothing is listened to for the chat that was put away.
+    this.deafen();
     this.lastFailedMessage = null;
     this.saveState();
     this.renderAll();
@@ -1851,6 +1859,8 @@
             self.state.rating = null;
             self.state.human = false;
             self.state.staffAfter = null;
+            // Another chat: what was listened to was the last one's.
+            self.deafen();
           }
           self.state.conversationId = body.conversationId;
         }
@@ -1893,9 +1903,103 @@
   Widget.prototype.watchStaff = function () {
     var self = this;
     document.addEventListener("visibilitychange", function () {
-      if (document.visibilityState !== "hidden") self.askStaff();
+      // A page nobody is looking at holds no connection either.
+      if (document.visibilityState === "hidden") self.deafen();
+      else self.askStaff();
     });
     this.askStaff();
+  };
+
+  /**
+   * Listens for a person's messages instead of asking for them: one
+   * connection to the app, held open, down which the app says only that
+   * something was written (never what). The messages are then asked for
+   * the way they always were, through the store's own address. `live` is
+   * what an answer to that asking brings: where to listen, and a ticket
+   * for this chat alone.
+   *
+   * The widget counts as listening only once it has heard the app's beat
+   * on the connection, and only while the beats keep coming: something on
+   * the way can hold such a connection back until it ends, and a widget
+   * that took the open connection for proof would stop asking and never be
+   * told. While it listens nothing is asked on a timer. Whenever it starts
+   * to, the messages are asked for once: one may have been written while it
+   * was not. If the connection cannot be had, goes quiet or ends for good,
+   * the widget asks as before, and the next answer brings a new way to
+   * listen; a page on which listening failed twice running asks from then on.
+   */
+  Widget.prototype.hearStaff = function (live) {
+    var self = this;
+    var chat = this.state.conversationId;
+    if (!live || typeof live.url !== "string" || typeof live.ticket !== "string" || !chat) return;
+    if (typeof window.EventSource !== "function") return;
+    if ((this.staffEarsFailed || 0) >= 2) return;
+    // Only over https, and only an address with nothing odd in it.
+    if (!/^https:\/\/[A-Za-z0-9.-]+(:\d+)?\/[A-Za-z0-9/_-]*$/.test(live.url)) return;
+    if (!/^[A-Za-z0-9._-]{20,1000}$/.test(live.ticket)) return;
+    if (this.staffEars && this.staffEarsFor === chat) return;
+    this.deafen();
+    if (document.visibilityState === "hidden" || this.host.isConnected === false) return;
+    var ears;
+    try {
+      ears = new window.EventSource(live.url + "?t=" + encodeURIComponent(live.ticket));
+    } catch (error) {
+      return;
+    }
+    this.staffEars = ears;
+    this.staffEarsFor = chat;
+    this.staffHearing = false;
+    // Nothing heard in time: put down, and asked as before.
+    var quiet = function (wait) {
+      window.clearTimeout(self.staffQuiet);
+      self.staffQuiet = window.setTimeout(function () {
+        if (self.staffEars !== ears) return;
+        self.staffEarsFailed = (self.staffEarsFailed || 0) + 1;
+        self.deafen();
+        self.planStaff();
+      }, wait);
+    };
+    quiet(STAFF_HEAR_MS.first);
+    ears.addEventListener("beat", function () {
+      if (self.staffEars !== ears) return;
+      // A chat nobody joined that has gone quiet is not listened to any longer.
+      if (!self.staffWait()) {
+        self.deafen();
+        return;
+      }
+      quiet(STAFF_HEAR_MS.quiet);
+      self.staffEarsFailed = 0;
+      if (self.staffHearing) return;
+      self.staffHearing = true;
+      self.askStaff();
+    });
+    ears.addEventListener("staff", function () {
+      if (self.staffEars === ears) self.askStaff();
+    });
+    ears.onerror = function () {
+      if (self.staffEars !== ears) return;
+      self.staffHearing = false;
+      // Closed for good (the ticket ran out, the app said no): asked as before.
+      if (ears.readyState === 2) self.deafen();
+      self.planStaff();
+    };
+  };
+
+  /** Stops listening. */
+  Widget.prototype.deafen = function () {
+    var ears = this.staffEars;
+    window.clearTimeout(this.staffQuiet);
+    this.staffQuiet = null;
+    this.staffEars = null;
+    this.staffEarsFor = null;
+    this.staffHearing = false;
+    if (ears) {
+      try {
+        ears.close();
+      } catch (error) {
+        // Already closed.
+      }
+    }
   };
 
   /** How long until the next ask; nought when there is nothing to ask for. */
@@ -1910,10 +2014,19 @@
     var self = this;
     window.clearTimeout(this.staffTimer);
     this.staffTimer = null;
-    // A widget taken off the page asks for nothing more.
-    if (this.host.isConnected === false || !this.state.conversationId) return;
+    // A widget taken off the page asks for nothing more, and listens to nothing.
+    if (this.host.isConnected === false || !this.state.conversationId) {
+      this.deafen();
+      return;
+    }
     var wait = this.staffWait();
-    if (!wait) return;
+    // A chat nobody joined that has gone quiet is neither asked about nor listened to.
+    if (!wait) {
+      this.deafen();
+      return;
+    }
+    // Listening: told when there is something, so nothing is asked.
+    if (this.staffHearing) return;
     this.staffTimer = window.setTimeout(function () {
       self.askStaff();
     }, wait);
@@ -1950,6 +2063,7 @@
         // Nothing is taken for another chat than the one that was asked about.
         if (body && body.ok === true && self.state.conversationId === chat) {
           if (self.takeStaff(body)) self.saveState();
+          self.hearStaff(body.live);
         }
         self.planStaff();
       });
