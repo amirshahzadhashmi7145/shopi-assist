@@ -622,6 +622,13 @@ describe("shopper tools", () => {
 
     const shipping = await run("get_store_policy", { policy: "shipping" }, context);
     expect(shipping.json.published).toBe(false);
+    // No page in Shopify is not "no policy": the owner's own picks and note may answer.
+    // Delivery has a tool of its own: the page is not the only source.
+    expect(shipping.json.note).toMatch(/call get_shipping_info/);
+    const terms = await run("get_store_policy", { policy: "terms" }, context);
+    expect(terms.json.published).toBe(false);
+    expect(terms.json.note).toMatch(/store owner's notes in your instructions may still answer/);
+    expect(terms.json.note).toMatch(/Only when they say nothing/);
   });
 
   it("hides failures behind a generic message", async () => {
