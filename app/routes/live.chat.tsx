@@ -14,7 +14,7 @@
 import type { LoaderFunctionArgs } from "react-router";
 
 import { chatListeners, onChat } from "../assistant/live-hub.server";
-import { liveStream } from "../assistant/live-stream.server";
+import { LIVE_STREAM_MS, liveStream } from "../assistant/live-stream.server";
 import { liveSetup, readLiveTicket } from "../assistant/live-ticket.server";
 
 /** One chat is one shopper, in a few tabs at most: more connections than that are not theirs. */
@@ -38,6 +38,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     request,
     // Only a person's message is news to the widget: it has its own and the assistant's already.
     (send) => onChat(ticket.shop, ticket.chat, (kind) => kind === "staff" && send("staff", "1")),
-    { headers: ANYWHERE },
+    // Not held open past what the ticket allows.
+    { headers: ANYWHERE, maxMs: Math.min(LIVE_STREAM_MS, Math.max(1, ticket.exp - Date.now())) },
   );
 };

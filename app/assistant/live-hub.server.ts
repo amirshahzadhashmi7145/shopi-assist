@@ -12,9 +12,17 @@
  *
  * It lives in the server's memory, for one server process: like the answers
  * kept for a repeated send (`same-send.ts`), it has to be kept where all of
- * them see it if the app is ever run as several. A listener that is not
- * told (another process, a dropped connection) is no worse off than before:
- * every listener still asks on its own when its connection is not up.
+ * them see it if the app is ever run as several. Until then one process is
+ * a requirement, not a preference: a listener on another process is not
+ * told, and since its connection is up it does not ask either, so it hears
+ * of the write only when its connection is next opened, up to five minutes
+ * later. A listener whose connection dropped is no worse off than before:
+ * it asks on its own while its connection is not up.
+ *
+ * Whatever changes what a page shows of a chat says so here, not only a
+ * message: a title, a verdict, an order tied to the chat, a return request
+ * sent from it. A page that is listening reads on no timer, so a change
+ * that is not told would wait for the next one that is.
  *
  * Telling never throws and never waits: a reply is never lost or held up
  * because somebody listening could not be told.

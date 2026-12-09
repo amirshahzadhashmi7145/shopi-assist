@@ -33,6 +33,7 @@ import {
 } from "./chat-returns";
 import { readConversation } from "./conversation-list.server";
 import type { GraphqlFn, Money } from "./types";
+import { chatChanged } from "./live-hub.server";
 
 /** How many of the latest requests the page shows. */
 export const CHAT_RETURNS_SHOWN = 50;
@@ -267,6 +268,8 @@ export async function rememberChatReturn(
     create: { ...which, conversationId: conversationId || null, createdAt: now },
     update: {},
   });
+  // The chat's row in the Conversations list says a return was requested.
+  if (conversationId) chatChanged(made.shop, conversationId);
 }
 
 interface MoneyBag {

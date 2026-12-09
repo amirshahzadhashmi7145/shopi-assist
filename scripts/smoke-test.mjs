@@ -5,7 +5,7 @@
  *   npm run smoke
  *
  * It builds the app, starts it with throwaway credentials and the mock LLM,
- * and checks two things over real HTTP:
+ * and checks three things over real HTTP:
  *
  *  - The storefront chat endpoint, with requests signed exactly the way
  *    Shopify's app proxy signs them: signature verification, session lookup,
@@ -15,6 +15,10 @@
  *    React Router refuses a form post whose origin it does not recognise
  *    (see react-router.config.ts). An upgrade of React Router once broke
  *    every form in the admin this way with nothing here to notice.
+ *
+ *  - That a widget is given a way to listen for a person's message, that the
+ *    connection it opens stays open and is written to at once, and that
+ *    neither it nor the admin's is open without a ticket or a session.
  *
  * It does NOT prove anything about a live store.
  *

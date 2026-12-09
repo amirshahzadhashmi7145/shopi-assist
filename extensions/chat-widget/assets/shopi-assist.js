@@ -1979,8 +1979,12 @@
     ears.onerror = function () {
       if (self.staffEars !== ears) return;
       self.staffHearing = false;
-      // Closed for good (the ticket ran out, the app said no): asked as before.
-      if (ears.readyState === 2) self.deafen();
+      // Closed for good (the ticket ran out, the app said no): asked as before. It counts as a
+      // failure, so a connection that is refused each time is not opened again on every ask.
+      if (ears.readyState === 2) {
+        self.staffEarsFailed = (self.staffEarsFailed || 0) + 1;
+        self.deafen();
+      }
       self.planStaff();
     };
   };
@@ -2037,10 +2041,17 @@
     window.clearTimeout(this.staffTimer);
     this.staffTimer = null;
     var chat = this.state.conversationId;
-    if (!chat || this.staffAsking || this.host.isConnected === false) return;
+    if (!chat || this.host.isConnected === false) return;
+    // Told of a message while an earlier ask is on its way: asked once more when that one is back,
+    // or the message would wait for the next thing said on the connection.
+    if (this.staffAsking) {
+      this.staffAskAgain = true;
+      return;
+    }
     // Asked again when the page is looked at: see watchStaff.
     if (document.visibilityState === "hidden") return;
     this.staffAsking = true;
+    this.staffAskAgain = false;
     window
       .fetch(this.config.messagesEndpoint, {
         method: "POST",
@@ -2064,6 +2075,10 @@
         if (body && body.ok === true && self.state.conversationId === chat) {
           if (self.takeStaff(body)) self.saveState();
           self.hearStaff(body.live);
+        }
+        if (self.staffAskAgain) {
+          self.askStaff();
+          return;
         }
         self.planStaff();
       });

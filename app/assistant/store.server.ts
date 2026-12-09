@@ -152,6 +152,8 @@ export async function rememberOrder(
     // itself, back when it took orders, stays "placed" when it is looked up.
     update: {},
   });
+  // The chat's row in the Conversations list names its orders.
+  chatChanged(shop, conversationId);
 }
 
 /** The orders tied to this conversation, newest first. */

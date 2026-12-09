@@ -71,10 +71,15 @@ export async function readEvents(
   }
 }
 
+/** A read that has not answered by now is no longer waited for. */
+export const TOLD_READ_MS = 20_000;
+
 /**
  * Reads when told, one read at a time: told again while reading (a busy
  * shop is told many times a second), it reads once more after, and no
- * sooner than `gapMs` after the read before. `stop` ends it.
+ * sooner than `gapMs` after the read before. A read that never answers is
+ * waited for only so long: the next telling must not be lost to it.
+ * `stop` ends it.
  */
 export function readWhenTold(read: () => Promise<unknown>, gapMs = 0): { told: () => void; stop: () => void } {
   let busy = false;
@@ -88,9 +93,19 @@ export function readWhenTold(read: () => Promise<unknown>, gapMs = 0): { told: (
       return;
     }
     busy = true;
-    void read()
-      .catch(() => {})
+    let given: ReturnType<typeof setTimeout> | undefined;
+    const patience = new Promise<void>((resolve) => {
+      given = setTimeout(resolve, TOLD_READ_MS);
+    });
+    let reading: Promise<unknown>;
+    try {
+      reading = Promise.resolve(read());
+    } catch {
+      reading = Promise.resolve();
+    }
+    void Promise.race([reading.catch(() => {}), patience])
       .then(() => {
+        clearTimeout(given);
         timer = setTimeout(() => {
           busy = false;
           if (again && !stopped) {

@@ -17,7 +17,7 @@ import {
 import { signGrant } from "../app/assistant/action-grant.server";
 import type { ConversationSummary } from "../app/assistant/conversation-list.server";
 import { LIST_REFRESH_MS, useLiveList, type ListedConversations } from "../app/components/conversation-list";
-import { LIVE_FIRST_MS, LIVE_QUIET_MS, createLive, readEvents, readWhenTold, type Live, type Nudge } from "../app/components/live";
+import { LIVE_FIRST_MS, LIVE_QUIET_MS, TOLD_READ_MS, createLive, readEvents, readWhenTold, type Live, type Nudge } from "../app/components/live";
 
 const SHOP = "real-shop.myshopify.com";
 const OTHER = "other-shop.myshopify.com";
@@ -240,6 +240,27 @@ describe("what a widget is told", () => {
     expect((await listen(token())).status).toBe(204);
   });
 
+  it("is not held open past what its ticket allows", async () => {
+    vi.useFakeTimers();
+    try {
+      const response = await listen(token("conv12345678", SHOP, Date.now() + 30_000));
+      let ended = false;
+      const reader = response.body!.getReader();
+      void (async () => {
+        for (;;) if ((await reader.read()).done) break;
+        ended = true;
+      })();
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(ended).toBe(false);
+      expect(chatListeners(SHOP, "conv12345678")).toBe(1);
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(ended).toBe(true);
+      expect(chatListeners(SHOP, "conv12345678")).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("is not listened to without end: a chat has only so many connections", async () => {
     const gone = new AbortController();
     const open: Response[] = [];
@@ -436,8 +457,8 @@ describe("the admin page's listening", () => {
     await vi.advanceTimersByTimeAsync(4000);
     expect(ask).toHaveBeenCalledTimes(3);
     await vi.advanceTimersByTimeAsync(10 * 60_000);
-    // Never more often than every half minute once it has failed a few times.
-    expect(ask.mock.calls.length).toBeLessThan(3 + 10 * 2 + 4);
+    // Less and less often: after the first few, no more than twice a minute.
+    expect(ask.mock.calls.length).toBeLessThanOrEqual(3 + 10 * 2);
     expect(live.up()).toBe(false);
     expect(told).toEqual([]);
     stop();
@@ -468,6 +489,18 @@ describe("the admin page's listening", () => {
     when.stop();
     when.told();
     expect(read).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not wait without end for a read that never answers", async () => {
+    const read = vi.fn(() => new Promise<void>(() => {}));
+    const when = readWhenTold(read);
+    when.told();
+    when.told();
+    expect(read).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(TOLD_READ_MS + 10);
+    // The telling that came meanwhile is not lost to it.
+    expect(read).toHaveBeenCalledTimes(2);
+    when.stop();
   });
 
   it("holds no connection from a page nobody is looking at", async () => {

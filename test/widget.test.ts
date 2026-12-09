@@ -3755,6 +3755,42 @@ describe("a person at the store writing in the chat", () => {
       expect(asked()).toBeGreaterThanOrEqual(before + 9);
     });
 
+    it("asks once more when it is told of a message while an earlier ask is still on its way", async () => {
+      const widget = await listening();
+      Ears.made[0].up();
+      await vi.advanceTimersByTimeAsync(10);
+      const before = asked();
+      // The first ask is slow, and answers with nothing; the message is written while it is out.
+      let answer: (response: Response) => void = () => {};
+      staffMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (answer = resolve)));
+      Ears.made[0].say();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(asked()).toBe(before + 1);
+      staffMock.mockImplementation(() =>
+        withLive({ human: true, messages: [{ id: "s1", text: "Hi, Sam here.", at: "2026-12-08T12:00:01.000Z" }] }),
+      );
+      Ears.made[0].say();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(asked()).toBe(before + 1);
+      answer(await withLive());
+      await vi.advanceTimersByTimeAsync(10);
+      // Asked again at once, not at the next thing said on the connection.
+      expect(asked()).toBe(before + 2);
+      expect(widget.bubbles().at(-1)).toBe("Hi, Sam here.");
+    });
+
+    it("gives up listening on a page where the connection is refused twice running", async () => {
+      await listening();
+      Ears.made[0].drop(true);
+      await vi.advanceTimersByTimeAsync(8100);
+      expect(Ears.made).toHaveLength(2);
+      Ears.made[1].drop(true);
+      const before = asked();
+      await vi.advanceTimersByTimeAsync(40000);
+      expect(Ears.made).toHaveLength(2);
+      expect(asked()).toBe(before + 5);
+    });
+
     it("goes back to asking when a connection it was listening on goes quiet", async () => {
       await listening();
       const ears = Ears.made[0];

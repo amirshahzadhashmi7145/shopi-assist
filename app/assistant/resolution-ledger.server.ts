@@ -19,6 +19,7 @@ import type { PrismaClient } from "@prisma/client";
 import prisma from "../db.server";
 import { getLlmProvider, getLlmStatus } from "./llm/index.server";
 import type { LlmProvider } from "./llm/provider";
+import { chatChanged } from "./live-hub.server";
 import { tokenBudget, type DailyBudget } from "./rate-limit";
 import {
   JUDGE_INSTRUCTIONS,
@@ -187,6 +188,8 @@ export async function judgeChat(db: PrismaClient, shop: string, id: string, deps
       },
     }),
   ]);
+  // The Conversations list shows the verdict: a page that is listening reads it now.
+  chatChanged(shop, chat.id);
   return true;
 }
 
