@@ -29,6 +29,7 @@ import {
   ConversationsInbox,
   type FilterName,
 } from "../components/ConversationsInbox";
+import { useLiveList } from "../components/conversation-list";
 import { readOpenThread, sendStaffReply } from "../components/conversation-thread";
 import { askTitles } from "../components/conversation-titles";
 import { PAGE_WIDTH, PageColumns } from "../components/PageColumns";
@@ -67,7 +68,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 export default function Conversations() {
   const data = useLoaderData<typeof loader>();
-  const { filters, open, total } = data;
+  const { filters, open } = data;
   const [, setParams] = useSearchParams();
   const navigation = useNavigation();
   const [resetKey, setResetKey] = useState(0);
@@ -88,9 +89,14 @@ export default function Conversations() {
     else go(next, open?.id);
   };
 
+  // The list as it stands now: a chat a customer has just started shows
+  // without the page being loaded again.
+  const query = filterQuery(filters);
+  const list = useLiveList({ rows: data.rows, matching: data.matching, total: data.total }, query);
+  const total = list.total;
+
   // Escape puts the open conversation away, as the close button does.
   const openId = open?.id;
-  const query = filterQuery(filters);
   useEffect(() => {
     if (!openId) return undefined;
     const onKey = (event: KeyboardEvent) => {
@@ -106,7 +112,7 @@ export default function Conversations() {
   // page is open; one that could not be had keeps its first message.
   const [titles, setTitles] = useState<Record<string, string>>({});
   const asked = useRef(new Set<string>());
-  const due = data.rows
+  const due = list.rows
     .filter((row) => row.titleDue)
     .map((row) => row.id)
     .join(",");
@@ -132,7 +138,7 @@ export default function Conversations() {
       left = true;
     };
   }, [due]);
-  const rows = data.rows.map((row) => (titles[row.id] ? { ...row, title: titles[row.id] } : row));
+  const rows = list.rows.map((row) => (titles[row.id] ? { ...row, title: titles[row.id] } : row));
 
   const clear = () => {
     clearTimeout(pause.current);
@@ -167,6 +173,8 @@ export default function Conversations() {
           <ConversationsInbox
             {...data}
             rows={rows}
+            matching={list.matching}
+            total={list.total}
             busy={navigation.state === "loading"}
             resetKey={resetKey}
             hrefFor={(id) => `/app/conversations${filterQuery(filters, id)}`}
