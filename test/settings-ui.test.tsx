@@ -12,12 +12,13 @@ import {
   type ShippingRates,
 } from "../app/assistant/shipping";
 import type { StoreFacts } from "../app/assistant/store-facts";
-import { ACCENT_PRESETS, DEFAULT_ACCENT, readableOn } from "../app/assistant/widget-look";
+import { DEFAULT_ACCENT, readableOn } from "../app/assistant/widget-look";
 import {
   SectionNav,
   SettingsFields,
   type KnowledgeFileControl,
 } from "../app/components/settings/SettingsFields";
+import { roundSwatch } from "../app/components/settings/controls";
 import { PreviewWindow, TryAsking } from "../app/components/settings/StorefrontPreview";
 import { useSettingsDraft } from "../app/components/settings/useSettingsDraft";
 
@@ -120,6 +121,11 @@ function given(element: Element): Record<string, unknown> {
   return key ? (element as unknown as Record<string, Record<string, unknown>>)[key] : {};
 }
 const TYPED = "s-text-field, s-text-area, s-number-field, s-color-field";
+/**
+ * The text boxes a new store sees, both already filled in: the assistant's
+ * name, and the chat's color (Shopify's color field, whose swatch opens a picker).
+ */
+const FILLED_IN = ["assistantName", "ui.accentText"];
 
 function Page({
   settings,
@@ -231,10 +237,13 @@ describe("the words on the page", () => {
 });
 
 describe("Settings without typing", () => {
-  it("asks a new store to type nothing: the only text box on show is the assistant's name, already filled in", () => {
+  it("asks a new store to type nothing: the only text boxes on show are the assistant's name and the color's code, both already filled in", () => {
     const page = open();
-    expect(page.typedOnShow()).toEqual(["assistantName"]);
+    expect(page.typedOnShow()).toEqual(FILLED_IN);
     expect(given(page.field("assistantName")).defaultValue).toBe("Ava");
+    expect(
+      given(page.host.querySelector('s-color-field[name="ui.accentText"]')!).defaultValue,
+    ).toBe(DEFAULT_ACCENT);
     // Features are switches, policies and answers are lists.
     expect(page.host.querySelectorAll("s-switch[name]").length).toBe(7);
     expect(page.host.querySelectorAll("s-select").length).toBeGreaterThan(10);
@@ -387,13 +396,13 @@ describe("a feature's own options appear only once it is on", () => {
     page.toggle("allowAddressChange", true);
     expect(page.shown(optionsButton()!)).toBe(true);
     for (const name of picks) expect(page.isShown(name)).toBe(false);
-    expect(page.typedOnShow()).toEqual(["assistantName"]);
+    expect(page.typedOnShow()).toEqual(FILLED_IN);
 
     page.press("Address form options");
     for (const name of picks) expect(page.isShown(name)).toBe(true);
     expect(page.shown(optionsButton()!)).toBe(false);
     // Three picks from lists: still nothing to type.
-    expect(page.typedOnShow()).toEqual(["assistantName"]);
+    expect(page.typedOnShow()).toEqual(FILLED_IN);
 
     page.toggle("allowAddressChange", false);
     for (const name of picks) {
@@ -556,92 +565,82 @@ describe("a feature's own options appear only once it is on", () => {
 });
 
 describe("how the chat looks is picked in the app", () => {
-  type Opened = ReturnType<typeof open>;
-  const swatches = (page: Opened) => [
-    ...page.host.querySelectorAll<HTMLInputElement>('input[type="radio"][name="ui.accentMode"]'),
-  ];
-  /** What a click on a swatch does: the radio button under it is picked, and says so. */
-  const pickSwatch = (page: Opened, value: string) =>
+  const codeField = (page: ReturnType<typeof open>) =>
+    page.host.querySelector<HTMLElement & { value?: string }>('s-color-field[name="ui.accentText"]')!;
+  const report = (element: Element, value: string) =>
     act(() => {
-      const input = swatches(page).find((swatch) => swatch.value === value)!;
-      input.checked = true;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
+      Object.assign(element, { value });
+      element.dispatchEvent(new Event("input", { bubbles: true }));
     });
-  /** The swatches drawn with a ring round them: the pick as it stands. */
-  const ringed = (page: Opened) =>
-    swatches(page)
-      .filter((swatch) => !(swatch.nextElementSibling as HTMLElement).style.boxShadow.includes("inset"))
-      .map((swatch) => swatch.value);
 
-  it("offers the color as swatches, one click each, starting from the saved one", () => {
+  it("takes the color in Shopify's color field alone: no list of colors, and no button of the app's own", () => {
     const page = open();
-    expect(swatches(page).map((swatch) => [swatch.value, swatch.getAttribute("aria-label")])).toEqual([
-      ...ACCENT_PRESETS.map((preset) => [preset.value, preset.label]),
-      ["custom", "Custom color"],
-    ]);
-    expect(swatches(page).filter((swatch) => swatch.defaultChecked).map((swatch) => swatch.value)).toEqual([
-      DEFAULT_ACCENT,
-    ]);
-    expect(ringed(page)).toEqual([DEFAULT_ACCENT]);
-    expect(page.saved("accentColor")).toBe(DEFAULT_ACCENT);
-    // Nothing to type: the box for a color of one's own waits for Custom.
-    expect(page.isShown("ui.accentText")).toBe(false);
-
-    pickSwatch(page, "#2563EB");
-    expect(ringed(page)).toEqual(["#2563EB"]);
-    expect(page.saved("accentColor")).toBe("#2563EB");
-    expect(page.draft().accentColor).toBe("#2563EB");
-    expect(page.dirty()).toBe(true);
-    expect(page.isShown("ui.accentText")).toBe(false);
-  });
-
-  it("takes a color of the merchant's own after Custom, starting from the one in use", () => {
-    const page = open();
-    pickSwatch(page, "custom");
-    expect(page.isShown("ui.accentText")).toBe(true);
-    expect(given(page.field("ui.accentText")).defaultValue).toBe(DEFAULT_ACCENT);
-    // Picking Custom changes nothing by itself.
+    // The field for a color code, always there, starting from the color in use.
+    // Its own swatch opens a picker, so nothing has to be typed.
+    expect(codeField(page).getAttribute("label")).toBe("Your color");
+    expect(given(codeField(page)).defaultValue).toBe(DEFAULT_ACCENT);
+    expect(page.shown(codeField(page))).toBe(true);
     expect(page.saved("accentColor")).toBe(DEFAULT_ACCENT);
     expect(page.dirty()).toBe(false);
 
-    page.type("ui.accentText", "#ab12cd");
-    expect(page.saved("accentColor")).toBe("#AB12CD");
-    expect(page.dirty()).toBe(true);
-    // Cleared, or not a color yet: passed on as it stands for the server to
-    // refuse, never quietly swapped for another.
-    page.type("ui.accentText", "");
-    expect(page.saved("accentColor")).toBe("");
-    page.type("ui.accentText", "#ab1");
-    expect(page.saved("accentColor")).toBe("#ab1");
+    const look = page.find('[data-section="assistant"]')!;
+    // No row of ready-made colors, no words over one, and no round button beside the field.
+    expect(look.querySelectorAll('input[type="radio"]')).toHaveLength(0);
+    expect(look.querySelectorAll('input[type="color"]')).toHaveLength(0);
+    expect(look.textContent).not.toContain("Chat color");
+    expect(look.textContent).not.toContain("Custom color");
 
-    // Back to a swatch: the box goes, what was typed in it no longer counts.
-    pickSwatch(page, "#111111");
-    expect(page.isShown("ui.accentText")).toBe(false);
-    expect(page.saved("accentColor")).toBe("#111111");
+    // Picked or typed: saved at once, in capitals.
+    report(codeField(page), "#ab12cd");
+    expect(page.saved("accentColor")).toBe("#AB12CD");
+    expect(page.draft().accentColor).toBe("#AB12CD");
+    expect(page.dirty()).toBe(true);
+    // Half typed is no color yet: passed on as it stands for the server to refuse.
+    report(codeField(page), "#25");
+    expect(page.saved("accentColor")).toBe("#25");
+
+    // Back on the saved color is no change.
+    report(codeField(page), DEFAULT_ACCENT.toLowerCase());
+    expect(page.dirty()).toBe(false);
   });
 
-  it("a store with a color of its own sees Custom picked and its color in the box", () => {
+  it("makes the field's swatch round by the measure the field itself reads, whatever Shopify names it", () => {
+    // Shopify's field as it is really drawn: its own style sheet, out of the
+    // page's reach, reads one measure for the swatch's corners.
+    const drawn = (css: string) => {
+      const field = document.createElement("s-color-field");
+      field.attachShadow({ mode: "open" }).innerHTML = `<style>${css}</style><div class="color-preview"></div>`;
+      return field;
+    };
+    const field = drawn(".color-preview { border-radius: var(--p-border-radius-preview-f4125,.25rem); }");
+    expect(roundSwatch(field)).toBe(true);
+    expect(field.style.getPropertyValue("--p-border-radius-preview-f4125")).toBe("50%");
+
+    // The ending of that name changes with Shopify's releases: read, not written here.
+    const later = drawn(".color-preview { border-radius: var(--p-border-radius-preview-9zz01,.25rem); }");
+    expect(roundSwatch(later)).toBe(true);
+    expect(later.style.getPropertyValue("--p-border-radius-preview-9zz01")).toBe("50%");
+
+    // Drawn another way, or not drawn yet: nothing is touched, and nothing breaks.
+    const other = drawn(".swatch { border-radius: 4px; }");
+    expect(roundSwatch(other)).toBe(false);
+    expect(other.getAttribute("style")).toBeNull();
+    expect(roundSwatch(document.createElement("s-color-field"))).toBe(false);
+    // As in these tests, where Shopify's components are plain elements: the page still stands.
+    expect(codeField(open()).getAttribute("style")).toBeNull();
+  });
+
+  it("a store with a color of its own sees the field in that color", () => {
     const page = open({ settings: { ...DEFAULTS, accentColor: "#AB12CD" } });
-    expect(swatches(page).filter((swatch) => swatch.defaultChecked).map((swatch) => swatch.value)).toEqual([
-      "custom",
-    ]);
-    expect(page.isShown("ui.accentText")).toBe(true);
-    expect(given(page.field("ui.accentText")).defaultValue).toBe("#AB12CD");
+    expect(given(codeField(page)).defaultValue).toBe("#AB12CD");
     expect(page.saved("accentColor")).toBe("#AB12CD");
     expect(page.dirty()).toBe(false);
   });
 
-  it("says so when a color is refused, wherever the merchant is looking", () => {
+  it("says so on the color field when a color is refused", () => {
     const refused = { accentColor: "Pick a colour, or enter one like #1F3D2F." };
-    const custom = open({ settings: { ...DEFAULTS, accentColor: "#AB12CD" }, errors: refused });
-    expect(custom.field("ui.accentText").getAttribute("error")).toBe(refused.accentColor);
-
-    act(() => root?.unmount());
-    document.body.replaceChildren();
-    // With a swatch picked the box is out of sight, so the message is not left in it.
-    const swatch = open({ errors: refused });
-    expect(swatch.isShown("ui.accentText")).toBe(false);
-    expect(swatch.find('[data-section="assistant"]')!.textContent).toContain(refused.accentColor);
+    const page = open({ errors: refused });
+    expect(codeField(page).getAttribute("error")).toBe(refused.accentColor);
   });
 
   it("picks the corner of the page from two", () => {
@@ -1231,7 +1230,7 @@ describe("the document the assistant reads", () => {
     expect(part(page).closest('[data-section="knowledge"]')).not.toBeNull();
     expect(part(page).textContent).toBe("Upload a PDF or text file");
     // Nothing to type, and no file input left in the settings form to count as a change.
-    expect(page.typedOnShow()).toEqual(["assistantName"]);
+    expect(page.typedOnShow()).toEqual(FILLED_IN);
     expect(page.host.querySelector('input[type="file"]')).toBeNull();
 
     await press(page, "Upload a PDF or text file");

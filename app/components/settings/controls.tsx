@@ -1,16 +1,15 @@
 /**
  * The few building blocks every part of Settings is made of: a switch, a
- * list to pick from, a row of colours, a place that stays hidden until it is
- * needed, and a line that says something came from Shopify.
+ * list to pick from, a place that stays hidden until it is needed,
+ * and a line that says something came from Shopify.
  *
  * The controls keep their own state. They are given the saved value to start
  * from and never pushed a new one, so nothing the merchant has picked is
  * overwritten while they are still choosing.
  */
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import { UNSET } from "../../assistant/setting-options";
-import { Css } from "../Css";
 
 export const errorProp = (message: string | undefined) => (message ? { error: message } : {});
 
@@ -98,95 +97,77 @@ export function Reveal({
   );
 }
 
-/** A colour not in the row of swatches: any at all, so it is drawn as every colour. */
-const ANY_COLOUR =
-  "conic-gradient(#ef4444, #f59e0b, #eab308, #22c55e, #06b6d4, #3b82f6, #a855f7, #ec4899, #ef4444)";
+/**
+ * The name Shopify's colour field gives the roundness of its swatch. Its ending
+ * changes with Shopify's releases, so it is read from the field, never written here.
+ */
+const SWATCH_RADIUS = /--p-border-radius-preview[\w-]*/;
 
 /**
- * The radio button under each swatch is kept, clear of the eye, so the row
- * works as any group of radio buttons does: arrow keys, the form's reset,
- * the unsaved-changes bar. Only the keyboard's place in it needs drawing.
+ * Makes the swatch in Shopify's colour field a circle, and says whether it
+ * could. The swatch is Shopify's to draw: all that is done is to give the
+ * field another value for the one measure its own style sheet reads for the
+ * swatch's corners. Where that measure is not found (the field not drawn yet,
+ * or drawn another way by a later release) nothing is touched and the swatch
+ * stays square: a look, never something the page depends on.
  */
-const SWATCH_CSS = `
-.shopi-swatch-input:focus-visible + .shopi-swatch {
-  outline: 2px solid #005bd3;
-  outline-offset: 3px;
-}`;
+export function roundSwatch(field: HTMLElement): boolean {
+  try {
+    const root = field.shadowRoot;
+    if (!root) return false;
+    const written = [
+      ...Array.from(root.adoptedStyleSheets ?? []).flatMap((sheet) =>
+        Array.from(sheet.cssRules, (rule) => rule.cssText),
+      ),
+      ...Array.from(root.querySelectorAll("style"), (style) => style.textContent ?? ""),
+    ];
+    for (const text of written) {
+      const name = SWATCH_RADIUS.exec(text)?.[0];
+      if (name) {
+        field.style.setProperty(name, "50%");
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/** How often, and for how long, the field is looked at until Shopify has drawn it. */
+const SWATCH_TRIES = 40;
+const SWATCH_WAIT_MS = 50;
 
 /**
- * A colour picked by eye from a row of swatches, with one more for a colour
- * of the merchant's own. Plain radio buttons drawn as circles: Shopify's own
- * list of choices shows text only.
+ * The chat's colour: Shopify's colour field, with a code to type and a swatch
+ * that opens a colour picker. The swatch is round here (see `roundSwatch`).
  */
-export function Swatches({
+export function ColourField({
   name,
   label,
   value,
-  picked,
-  options,
-  other,
+  error,
 }: {
   name: string;
   label: string;
-  /** The saved pick, which the row starts from. */
+  /** The saved colour, which the field starts from. */
   value: string;
-  /** The pick as it stands now, which gets the ring. */
-  picked: string;
-  options: ReadonlyArray<{ value: string; label: string }>;
-  /** The last swatch: any other colour. */
-  other: { value: string; label: string };
+  error?: string;
 }) {
-  const swatches = [
-    ...options.map((option) => ({ ...option, fill: option.value })),
-    { ...other, fill: ANY_COLOUR },
-  ];
-  return (
-    <s-stack direction="block" gap="small-200">
-      <Css rules={SWATCH_CSS} />
-      <s-text>{label}</s-text>
-      <div role="radiogroup" aria-label={label} style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
-        {swatches.map((swatch) => (
-          <label
-            key={swatch.value}
-            title={swatch.label}
-            style={{ position: "relative", display: "inline-flex", width: 32, height: 32 }}
-          >
-            <input
-              type="radio"
-              className="shopi-swatch-input"
-              name={name}
-              value={swatch.value}
-              aria-label={swatch.label}
-              defaultChecked={swatch.value === value}
-              style={{
-                position: "absolute",
-                inset: 0,
-                width: "100%",
-                height: "100%",
-                margin: 0,
-                opacity: 0,
-                cursor: "pointer",
-              }}
-            />
-            <span
-              className="shopi-swatch"
-              aria-hidden="true"
-              style={{
-                width: "100%",
-                height: "100%",
-                borderRadius: "50%",
-                background: swatch.fill,
-                boxShadow:
-                  swatch.value === picked
-                    ? "0 0 0 2px #ffffff, 0 0 0 4px #303030"
-                    : "inset 0 0 0 1px rgba(0, 0, 0, 0.18)",
-              }}
-            />
-          </label>
-        ))}
-      </div>
-    </s-stack>
-  );
+  const field = useRef<HTMLElementTagNameMap["s-color-field"]>(null);
+  useEffect(() => {
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = () => {
+      if (field.current && roundSwatch(field.current)) return;
+      tries += 1;
+      if (tries < SWATCH_TRIES) timer = setTimeout(look, SWATCH_WAIT_MS);
+    };
+    look();
+    return () => clearTimeout(timer);
+  }, []);
+
+  return <s-color-field ref={field} name={name} label={label} defaultValue={value} {...errorProp(error)} />;
 }
 
 /** Two columns where there is room, one where there is not. */

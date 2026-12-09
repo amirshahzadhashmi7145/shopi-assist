@@ -19,26 +19,6 @@ export const isAccent = (value: unknown): value is string =>
 
 export const DEFAULT_ACCENT = "#1F3D2F";
 
-/**
- * The colours offered as swatches, each with the name read out for it. The
- * first is the default. Any other colour is the merchant's own, picked after
- * "Custom".
- */
-export const ACCENT_PRESETS = [
-  { value: DEFAULT_ACCENT, label: "Forest green" },
-  { value: "#111111", label: "Black" },
-  { value: "#1E3A5F", label: "Navy" },
-  { value: "#2563EB", label: "Blue" },
-  { value: "#6D28D9", label: "Purple" },
-  { value: "#BE123C", label: "Raspberry" },
-  { value: "#C2410C", label: "Burnt orange" },
-  { value: "#0F766E", label: "Teal" },
-] as const;
-
-/** The preset a stored colour is, whatever its letters' case. Undefined: the merchant's own. */
-export const presetFor = (accent: string) =>
-  ACCENT_PRESETS.find((preset) => preset.value.toLowerCase() === accent.toLowerCase());
-
 export const WIDGET_POSITIONS = ["right", "left"] as const;
 export type WidgetPosition = (typeof WIDGET_POSITIONS)[number];
 
