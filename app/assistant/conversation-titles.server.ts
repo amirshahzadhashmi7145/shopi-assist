@@ -29,6 +29,7 @@ import type { LlmProvider } from "./llm/provider";
 import { tokenBudget, type DailyBudget } from "./rate-limit";
 import { readTokenRates, type TokenRates } from "./usage";
 import { recordUsage } from "./usage.server";
+import { chatChanged } from "./live-hub.server";
 
 /** How long the model is given for one title. */
 const TITLE_TIMEOUT_MS = 20_000;
@@ -138,6 +139,8 @@ async function titleOne(db: PrismaClient, shop: string, id: string, deps: TitleD
     create: { conversationId: chat.id, shop, title, messageCount },
     update: { title, messageCount, writtenAt: now },
   });
+  // The Conversations list is headed by it: a page that is listening reads it now.
+  chatChanged(shop, chat.id);
   return title;
 }
 

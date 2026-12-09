@@ -7,6 +7,7 @@
  */
 import type { PrismaClient } from "@prisma/client";
 
+import { chatChanged } from "./live-hub.server";
 import type { Audience, KnownOrder, StoredMessage } from "./types";
 
 export interface ConversationKey {
@@ -62,6 +63,7 @@ export async function rateConversation(
     where: { id: mine.id, shop: key.shop },
     data: { rating, ratedAt: rating ? now : null, updatedAt: current?.updatedAt },
   });
+  if (changed.count > 0) chatChanged(key.shop, mine.id);
   return changed.count > 0;
 }
 
@@ -150,6 +152,8 @@ export async function rememberOrder(
     // itself, back when it took orders, stays "placed" when it is looked up.
     update: {},
   });
+  // The chat's row in the Conversations list names its orders.
+  chatChanged(shop, conversationId);
 }
 
 /** The orders tied to this conversation, newest first. */
@@ -211,6 +215,8 @@ export async function appendExchange(
       },
     }),
   ]);
+  // An admin page that lists or shows this chat is told to read it again.
+  chatChanged(shop, conversationId);
 }
 
 export async function listConversations(

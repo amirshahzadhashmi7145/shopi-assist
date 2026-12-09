@@ -29,6 +29,7 @@ import {
 import { toGraphqlFn } from "../assistant/shopify-clients.server";
 import { appPageInAdmin } from "../components/app-links";
 import { readOpenThread, sendStaffReply } from "../components/conversation-thread";
+import { live as nudges } from "../components/live";
 import { PAGE_WIDTH, PageColumns } from "../components/PageColumns";
 import { readReturnPeek } from "../components/return-peek";
 import { ReturnsBoard } from "../components/ReturnsBoard";
@@ -158,6 +159,7 @@ export default function Returns() {
           readPeek={readReturnPeek}
           // The chat in that panel is kept as it stands and can be written in, as on Conversations.
           readThread={readOpenThread}
+          nudges={nudges}
           sendReply={sendStaffReply}
           // "Open in Conversations" opens in a new tab, which has to be the app inside the admin.
           newTabHref={(path) => appPageInAdmin(shop, apiKey, path)}

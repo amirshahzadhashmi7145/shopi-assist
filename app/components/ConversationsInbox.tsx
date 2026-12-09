@@ -34,6 +34,7 @@ import type { ThreadMessage } from "../assistant/staff-replies";
 import { countMatches, searchPattern } from "../assistant/text-search";
 import type { SentReply } from "./conversation-thread";
 import { Css } from "./Css";
+import type { Live } from "./live";
 import { Reply, REPLY_CSS, THREAD_REFRESH_MS, useLiveThread } from "./StaffReply";
 import { Highlighted, Transcript, TRANSCRIPT_CSS } from "./Transcript";
 
@@ -75,6 +76,8 @@ export interface ConversationsInboxProps {
    * Absent: the chat is shown as it was when the page was drawn.
    */
   readThread?: (id: string) => Promise<ThreadMessage[] | null>;
+  /** The app saying that a chat was written in (`live.ts`): with it the open chat is read when told, not every few seconds. */
+  live?: Live;
   /** Sends a message a person at the store wrote into the open chat. Absent: there is no field to write in. */
   sendReply?: (id: string, text: string) => Promise<SentReply>;
 }
@@ -484,7 +487,9 @@ function Thread({
   onClose,
   readThread,
   sendReply,
+  live,
 }: {
+  live?: Live;
   shop: string;
   open: ConversationDetail;
   pattern: RegExp | null;
@@ -496,7 +501,7 @@ function Thread({
   // The chat as it stands now: as the page was drawn, then as the app says
   // since (the customer's messages, and the ones sent from here).
   const id = open.id;
-  const { shown, joined, send } = useLiveThread({ id, opened: open.messages, thread, readThread, sendReply });
+  const { shown, joined, send } = useLiveThread({ id, opened: open.messages, thread, readThread, sendReply, live });
 
   const hits = pattern
     ? shown.reduce((total, message) => total + countMatches(message.role, message.content, pattern), 0)
@@ -637,6 +642,7 @@ export function ConversationsInbox(props: ConversationsInboxProps) {
             pattern={pattern}
             onClose={onClose}
             readThread={props.readThread}
+            live={props.live}
             sendReply={props.sendReply}
           />
         ) : (
