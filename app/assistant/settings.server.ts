@@ -15,7 +15,10 @@ import {
   SHIPPING_FEES_WITH_AMOUNT,
   cleanTopicAnswers,
   describeReturnConditions,
+  isDeliveryTime,
   isReturnWindow,
+  MAX_DELIVERY_DAYS,
+  readDeliveryDays,
   unsetToEmpty,
   type ReturnCondition,
   type TopicAnswers,
@@ -113,7 +116,13 @@ export const settingsSchema = z.object({
   exchanges: choice(POLICY_CHOICES.exchanges),
   refundMethod: choice(POLICY_CHOICES.refundMethod),
   processingTime: choice(POLICY_CHOICES.processingTime),
-  deliveryTime: choice(POLICY_CHOICES.deliveryTime),
+  // One of the listed ranges, or the merchant's own.
+  deliveryTime: z
+    .string()
+    .refine(
+      isDeliveryTime,
+      `Enter days from 1 to ${MAX_DELIVERY_DAYS}, the shortest first.`,
+    ),
   shipsTo: choice(POLICY_CHOICES.shipsTo),
   shippingFee: choice(POLICY_CHOICES.shippingFee),
   shippingAmount: z
@@ -230,7 +239,7 @@ export async function getSettings(
     exchanges: pick(POLICY_CHOICES.exchanges, row.exchanges),
     refundMethod: pick(POLICY_CHOICES.refundMethod, row.refundMethod),
     processingTime: pick(POLICY_CHOICES.processingTime, row.processingTime),
-    deliveryTime: pick(POLICY_CHOICES.deliveryTime, row.deliveryTime),
+    deliveryTime: isDeliveryTime(row.deliveryTime) ? row.deliveryTime : "",
     shipsTo: pick(POLICY_CHOICES.shipsTo, row.shipsTo),
     shippingFee: pick(POLICY_CHOICES.shippingFee, row.shippingFee),
     shippingAmount: AMOUNT.test(row.shippingAmount ?? "") ? row.shippingAmount : "",
@@ -523,8 +532,13 @@ export function describeShippingPicks(
   } else if (settings.processingTime) {
     picks.dispatch = `Dispatch: orders usually ship within ${DAYS[settings.processingTime]} business days.`;
   }
-  if (settings.deliveryTime) {
-    picks.deliveryTime = `Delivery: usually ${DAYS[settings.deliveryTime]} business days after the order ships.`;
+  const delivery = readDeliveryDays(settings.deliveryTime);
+  if (delivery) {
+    const days =
+      delivery.from === delivery.to
+        ? `${delivery.to} business ${delivery.to === 1 ? "day" : "days"}`
+        : `${delivery.from} to ${delivery.to} business days`;
+    picks.deliveryTime = `Delivery: usually ${days} after the order ships.`;
   }
   return picks;
 }

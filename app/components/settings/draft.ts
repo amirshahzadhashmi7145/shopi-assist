@@ -17,6 +17,7 @@ import {
   RETURN_CONDITIONS,
   TOPICS,
   isReturnDays,
+  readDeliveryDays,
   readTopicAnswer,
   type TopicAnswers,
 } from "../../assistant/setting-options";
@@ -41,6 +42,11 @@ export interface DraftUi {
   returnWindowMode: string;
   /** The merchant's own number of days, as the number field last reported it. */
   returnWindowDays: string;
+  /** How long delivery takes: "" for not set, a listed range, or "custom". */
+  deliveryTimeMode: string;
+  /** The merchant's own shortest and longest number of days, as the number fields last reported them. */
+  deliveryFrom: string;
+  deliveryTo: string;
   /** Per topic: "" for not set, a listed answer's value, or "custom". */
   topicPick: Record<string, string>;
   topicText: Record<string, string>;
@@ -81,6 +87,10 @@ function fromMode(mode: string, text: string, presets: readonly string[]): strin
 export function initialDraft(settings: AssistantSettings): DraftState {
   const greeting = toMode(settings.greeting, GREETING_PRESETS);
   const listedWindow = (POLICY_CHOICES.returnWindow as readonly string[]).includes(settings.returnWindow);
+  const listedDelivery = (POLICY_CHOICES.deliveryTime as readonly string[]).includes(settings.deliveryTime);
+  // "Custom" starts from the range in use, so picking it changes nothing by
+  // itself; from 10 to 20 days where there is none yet.
+  const delivery = readDeliveryDays(settings.deliveryTime) ?? { from: 10, to: 20 };
 
   const topicPick: Record<string, string> = {};
   const topicText: Record<string, string> = {};
@@ -103,6 +113,9 @@ export function initialDraft(settings: AssistantSettings): DraftState {
       // "Custom" starts from the length in use, so picking it changes nothing
       // by itself; from 30 days where there is none yet.
       returnWindowDays: isReturnDays(settings.returnWindow) ? settings.returnWindow : "30",
+      deliveryTimeMode: listedDelivery ? settings.deliveryTime : CUSTOM,
+      deliveryFrom: String(delivery.from),
+      deliveryTo: String(delivery.to),
       topicPick,
       topicText,
       // Shown from the start only where the merchant already wrote something.
@@ -122,8 +135,8 @@ export function initialDraft(settings: AssistantSettings): DraftState {
   };
 }
 
-const UI_TEXT = ["greetingText", "accentText", "returnWindowDays"] as const;
-const UI_MODE = ["greetingMode", "accentMode", "returnWindowMode"] as const;
+const UI_TEXT = ["greetingText", "accentText", "returnWindowDays", "deliveryFrom", "deliveryTo"] as const;
+const UI_MODE = ["greetingMode", "accentMode", "returnWindowMode", "deliveryTimeMode"] as const;
 
 /** The state after one control reported a change. Unknown controls change nothing. */
 export function applyInput(state: DraftState, control: ControlInput): DraftState {
@@ -211,6 +224,21 @@ function returnWindowOf(ui: DraftUi): string {
 }
 
 /**
+ * How long delivery takes: a listed range, or the merchant's own two numbers
+ * of days. Ones that are no range (a field cleared, the longest before the
+ * shortest) are passed on, for the server to refuse by name instead of
+ * quietly saving "not set".
+ */
+function deliveryTimeOf(ui: DraftUi): string {
+  if (ui.deliveryTimeMode !== CUSTOM) return ui.deliveryTimeMode;
+  const days = (typed: string) => {
+    const own = typed.trim();
+    return /^\d+$/.test(own) ? String(Number(own)) : own || "0";
+  };
+  return `${days(ui.deliveryFrom)}_${days(ui.deliveryTo)}`;
+}
+
+/**
  * The settings as they would be saved now. The fields worked out from
  * several controls (a welcome message that is a preset or the merchant's own
  * words, a colour that is a swatch or their own, the answers to common
@@ -228,6 +256,7 @@ export function resolveDraft(state: DraftState): AssistantSettings {
     greeting: fromMode(ui.greetingMode, ui.greetingText, GREETING_PRESETS),
     accentColor: accentOf(ui),
     returnWindow: returnWindowOf(ui),
+    deliveryTime: deliveryTimeOf(ui),
     topics: topicAnswers(ui),
   };
 }

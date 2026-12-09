@@ -82,7 +82,9 @@ export function Reveal({
   children: ReactNode;
 }) {
   return (
-    <div hidden={!open}>
+    // Never wider than the column it is in: as one of two columns, what is
+    // inside must not push its neighbour narrow.
+    <div hidden={!open} style={{ minInlineSize: 0 }}>
       {nested ? (
         <s-box padding="base" background="subdued" borderRadius="base">
           <s-stack direction="block" gap="base">

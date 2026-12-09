@@ -59,6 +59,27 @@ export const isReturnDays = (value: string): boolean =>
 export const isReturnWindow = (value: unknown): value is string =>
   typeof value === "string" && (value === "" || value === "none" || isReturnDays(value));
 
+/**
+ * Delivery time is the other: beside the listed ranges the merchant can give
+ * one of their own. Stored the way the listed ones are, the shortest and the
+ * longest number of business days with a line between: "10_20", or "3_3" for
+ * three days exactly.
+ */
+export const MAX_DELIVERY_DAYS = 90;
+
+/** The two ends of a delivery time, or null when it is not one. */
+export function readDeliveryDays(value: string): { from: number; to: number } | null {
+  const found = /^([1-9]\d?)_([1-9]\d?)$/.exec(value);
+  if (!found) return null;
+  const from = Number(found[1]);
+  const to = Number(found[2]);
+  return from <= to && to <= MAX_DELIVERY_DAYS ? { from, to } : null;
+}
+
+/** Not set, or a range of business days. */
+export const isDeliveryTime = (value: unknown): value is string =>
+  typeof value === "string" && (value === "" || readDeliveryDays(value) !== null);
+
 /** What the merchant reads for each pick. Every choice must have a label. */
 export const POLICY_LABELS: {
   [Field in PolicyField]: Record<(typeof POLICY_CHOICES)[Field][number], string>;

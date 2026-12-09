@@ -484,6 +484,61 @@ describe("a feature's own options appear only once it is on", () => {
     expect(refused.field("ui.returnWindowMode").hasAttribute("error")).toBe(false);
   });
 
+  it("offers a delivery time of the merchant's own, asked for only after Custom", () => {
+    const page = open();
+    const time = page.field("ui.deliveryTimeMode");
+    expect([...time.querySelectorAll("s-option")].map((option) => option.textContent)).toEqual([
+      "Not set",
+      "2 to 4 business days",
+      "3 to 5 business days",
+      "5 to 8 business days",
+      "7 to 14 business days",
+      "Custom",
+    ]);
+    expect(page.isShown("ui.deliveryFrom")).toBe(false);
+    expect(page.isShown("ui.deliveryTo")).toBe(false);
+    expect(page.saved("deliveryTime")).toBe("");
+    expect(page.dirty()).toBe(false);
+
+    page.pick("ui.deliveryTimeMode", "custom");
+    expect(page.isShown("ui.deliveryFrom")).toBe(true);
+    expect(page.isShown("ui.deliveryTo")).toBe(true);
+    for (const name of ["ui.deliveryFrom", "ui.deliveryTo"]) {
+      expect(page.field(name).tagName.toLowerCase()).toBe("s-number-field");
+      expect(given(page.field(name))).toMatchObject({ min: 1, max: 90, step: 1, suffix: "days" });
+    }
+    expect(page.saved("deliveryTime")).toBe("10_20");
+
+    page.type("ui.deliveryFrom", "15");
+    page.type("ui.deliveryTo", "30");
+    expect(page.saved("deliveryTime")).toBe("15_30");
+    expect(page.draft().deliveryTime).toBe("15_30");
+    expect(page.dirty()).toBe(true);
+
+    // Back on a listed range the two boxes go away again.
+    page.pick("ui.deliveryTimeMode", "3_5");
+    expect(page.isShown("ui.deliveryFrom")).toBe(false);
+    expect(page.saved("deliveryTime")).toBe("3_5");
+  });
+
+  it("opens a store's own delivery time as Custom, and puts a refused range's message on the numbers", () => {
+    const own = open({ settings: { ...DEFAULTS, deliveryTime: "10_21" } });
+    expect(own.field("ui.deliveryTimeMode").getAttribute("value")).toBe("custom");
+    expect(given(own.field("ui.deliveryFrom")).defaultValue).toBe("10");
+    expect(given(own.field("ui.deliveryTo")).defaultValue).toBe("21");
+    expect(own.saved("deliveryTime")).toBe("10_21");
+    expect(own.dirty()).toBe(false);
+
+    act(() => root?.unmount());
+    document.body.replaceChildren();
+    const refused = open({
+      settings: { ...DEFAULTS, deliveryTime: "10_21" },
+      errors: { deliveryTime: "Enter days from 1 to 90, the shortest first." },
+    });
+    expect(refused.field("ui.deliveryFrom").getAttribute("error")).toBe("Enter days from 1 to 90, the shortest first.");
+    expect(refused.field("ui.deliveryTimeMode").hasAttribute("error")).toBe(false);
+  });
+
   it("takes an amount only for the shipping picks that have one, in the store's currency", () => {
     const page = open();
     expect(page.isShown("shippingAmount")).toBe(false);
@@ -877,13 +932,24 @@ describe("what Shopify already answers is not asked, and not reported either", (
     expect(live.field("shippingInfo").getAttribute("label")).toBe("Your note on shipping (backup only)");
     // The label says what it is for; no line of explanation under it.
     expect(live.field("shippingInfo").hasAttribute("details")).toBe(false);
+    // An empty box shows what such a note looks like, in the store's currency; it is never a value.
+    expect(live.field("shippingInfo").getAttribute("placeholder")).toMatch(/^Example: We deliver .* business days\./);
+    expect(live.field("shippingInfo").getAttribute("placeholder")).toContain("Shipping is 5 CAD, free on orders over 50 CAD.");
 
     cleanUp();
     const fallback = open({ settings: written });
     expect(fallback.isShown("shippingInfo")).toBe(true);
     expect(fallback.field("shippingInfo").getAttribute("label")).toBe("Your note on shipping");
+    // The example is a placeholder only: nothing of it is a value, so nothing of it is saved.
+    expect(given(fallback.field("shippingInfo")).defaultValue).toBe("We ship to Canada and Mexico too.");
     expect(fallback.field("shippingInfo").hasAttribute("details")).toBe(false);
     expect(fallback.field("returnPolicy").hasAttribute("details")).toBe(false);
+
+    cleanUp();
+    // Where Shopify has not said which currency, the example names none, and never a guessed one.
+    const unknown = open({ facts: { ...FACTS, currencyCode: undefined } });
+    expect(unknown.field("shippingInfo").getAttribute("placeholder")).toContain("Shipping is 5, free on orders over 50.");
+    expect(given(unknown.field("shippingInfo")).defaultValue).toBe("");
 
     // With no note written, it is a button, not a text box.
     cleanUp();
@@ -922,7 +988,7 @@ describe("what Shopify already answers is not asked, and not reported either", (
     // Canada's rate has no delivery time in Shopify, so the pick is still offered: a plain pick.
     const page = open({ shipping: onMarkets([canada, united]) });
     expect(page.isShown("deliveryTime")).toBe(true);
-    expect(page.field("deliveryTime").hasAttribute("details")).toBe(false);
+    expect(page.field("ui.deliveryTimeMode").hasAttribute("details")).toBe(false);
 
     cleanUp();
     // Every rate says how long it takes: nothing to ask, and the earlier pick is kept.

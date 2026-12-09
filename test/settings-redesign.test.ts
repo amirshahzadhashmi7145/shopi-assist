@@ -23,6 +23,7 @@ import {
   describeReturnConditions,
   describeTopics,
   fieldsOf,
+  isDeliveryTime,
   isReturnDays,
   isReturnWindow,
   isSectionKey,
@@ -517,6 +518,16 @@ describe("store policies as picks", () => {
       dispatch: "Dispatch: orders usually ship within 3 to 5 business days.",
       deliveryTime: "Delivery: usually 5 to 8 business days after the order ships.",
     });
+    // A range of the merchant's own reads the same way; one number is not a range.
+    expect(describeShippingPicks({ ...DEFAULT_SETTINGS, deliveryTime: "10_21" })).toEqual({
+      deliveryTime: "Delivery: usually 10 to 21 business days after the order ships.",
+    });
+    expect(describeShippingPicks({ ...DEFAULT_SETTINGS, deliveryTime: "3_3" }).deliveryTime).toBe(
+      "Delivery: usually 3 business days after the order ships.",
+    );
+    expect(describeShippingPicks({ ...DEFAULT_SETTINGS, deliveryTime: "1_1" }).deliveryTime).toBe(
+      "Delivery: usually 1 business day after the order ships.",
+    );
     expect(describeShippingPicks({ ...DEFAULT_SETTINGS, processingTime: "same_day" })).toEqual({
       dispatch: "Dispatch: orders usually ship the same business day.",
     });
@@ -615,6 +626,22 @@ describe("store policies as picks", () => {
     const refused = await saveSettings(SHOP_A, settingsFromForm(form, fields), db);
     expect(refused.ok).toBe(false);
     if (!refused.ok) expect(Object.keys(refused.errors)).toEqual(["exchanges"]);
+  });
+
+  it("takes a delivery time of the merchant's own, and refuses what is no range of days", async () => {
+    for (const listed of POLICY_CHOICES.deliveryTime) expect(isDeliveryTime(listed), listed).toBe(true);
+    expect((await saveSettings(SHOP_A, { deliveryTime: "10_21" }, db)).ok).toBe(true);
+    expect((await getSettings(SHOP_A, db)).deliveryTime).toBe("10_21");
+
+    for (const refused of ["21_10", "0_5", "5_0", "5_91", "05_08", "5", "5_8_9", "a_b", "2.5_4", "custom", "Not set"]) {
+      const result = await saveSettings(SHOP_A, { deliveryTime: refused }, db);
+      expect(result.ok, refused).toBe(false);
+      if (!result.ok) expect(result.errors.deliveryTime).toBe("Enter days from 1 to 90, the shortest first.");
+    }
+    // Nothing refused was stored, and a row holding something else reads as not set.
+    expect((await getSettings(SHOP_A, db)).deliveryTime).toBe("10_21");
+    await db.shopSettings.update({ where: { shop: SHOP_A }, data: { deliveryTime: "soon" } });
+    expect((await getSettings(SHOP_A, db)).deliveryTime).toBe("");
   });
 
   it("keeps which way an address change is made: on the order unless the merchant picks otherwise", async () => {
@@ -1340,6 +1367,50 @@ describe("the merchant's unsaved picks", () => {
     for (const refused of ["0", "4.5"]) expect(isReturnWindow(refused)).toBe(false);
     expect(isReturnDays("365")).toBe(true);
     expect(isReturnDays("366")).toBe(false);
+  });
+
+  it("work out the delivery time from the list, or from the merchant's own two numbers of days", () => {
+    const from = (settings: AssistantSettings) => {
+      let state = initialDraft(settings);
+      return {
+        ui: () => state.ui,
+        set: (name: string, tag: string, value: string) => {
+          state = applyInput(state, control(name, tag, { value }));
+          return resolveDraft(state).deliveryTime;
+        },
+        time: () => resolveDraft(state).deliveryTime,
+      };
+    };
+
+    // A listed range is itself; nothing is changed by opening the page.
+    for (const listed of POLICY_CHOICES.deliveryTime) {
+      const draft = from({ ...DEFAULT_SETTINGS, deliveryTime: listed });
+      expect(draft.ui().deliveryTimeMode).toBe(listed);
+      expect(draft.time()).toBe(listed);
+    }
+
+    // One of the merchant's own shows as Custom, with its two numbers.
+    const own = from({ ...DEFAULT_SETTINGS, deliveryTime: "10_21" });
+    expect(own.ui()).toMatchObject({ deliveryTimeMode: "custom", deliveryFrom: "10", deliveryTo: "21" });
+    expect(own.time()).toBe("10_21");
+    expect(own.set("ui.deliveryFrom", "s-number-field", "012")).toBe("12_21");
+    expect(own.set("ui.deliveryTo", "s-number-field", "30")).toBe("12_30");
+    // Back to the list, and the numbers are kept for a change of mind.
+    expect(own.set("ui.deliveryTimeMode", "s-select", "3_5")).toBe("3_5");
+    expect(own.set("ui.deliveryTimeMode", "s-select", "custom")).toBe("12_30");
+
+    // Picking Custom starts from the range in use, so it changes nothing by itself...
+    const listed = from({ ...DEFAULT_SETTINGS, deliveryTime: "5_8" });
+    expect(listed.set("ui.deliveryTimeMode", "s-select", "custom")).toBe("5_8");
+    // ...and from 10 to 20 days where there was none.
+    const unset = from(DEFAULT_SETTINGS);
+    expect(unset.set("ui.deliveryTimeMode", "s-select", "custom")).toBe("10_20");
+
+    // No range of days: passed on for the server to refuse, never saved as "not set".
+    expect(unset.set("ui.deliveryFrom", "s-number-field", "")).toBe("0_20");
+    expect(unset.set("ui.deliveryFrom", "s-number-field", "25")).toBe("25_20");
+    expect(unset.set("ui.deliveryTo", "s-number-field", "4.5")).toBe("25_4.5");
+    for (const refused of ["0_20", "25_20", "25_4.5"]) expect(isDeliveryTime(refused)).toBe(false);
   });
 
   it("follow each kind of control", () => {
