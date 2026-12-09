@@ -245,7 +245,9 @@ describe("a chat a person has joined", () => {
     info.mockRestore();
   });
 
-  it("tells a widget that cannot show a person's messages so in words, each time", async () => {
+  it("tells a widget that cannot show a person's messages to reload, each time, without saying who is answering", async () => {
+    expect(HUMAN_JOINED_REPLY).not.toMatch(/team|member|joined|staff|human|person|someone/i);
+
     const first = await turn();
     await sendStaffMessage(db, SHOP_A, first.conversationId, "Hello");
 

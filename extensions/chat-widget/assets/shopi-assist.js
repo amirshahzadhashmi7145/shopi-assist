@@ -25,17 +25,17 @@
   // Told to the app with every message; see `request`.
   var WIDGET_SUPPORTS = ["choices", "return_form", "human"];
   // A person at the store can write in the shopper's chat, and the assistant
-  // then stops answering in it. Nothing is pushed to a storefront page, so
+  // then stops answering in it. The shopper is not told which of the two is
+  // writing: what a person wrote is drawn exactly as the assistant's own
+  // replies are, with no name, no line saying somebody joined and no other
+  // sign of it (the merchant asked for that; there was a "Team member" label
+  // and a notice at first). Nothing is pushed to a storefront page, so
   // the widget asks whether they have: this often while the chat is open,
   // less often while it is closed, and sooner once somebody has joined.
   var STAFF_ASK_MS = { open: 8000, closed: 30000, joinedOpen: 4000, joinedClosed: 15000 };
   // A chat nobody has joined is asked about only this long after it was last
   // used, and once on every page: a shopper who left is not asked about for hours.
   var STAFF_WATCH_MS = 30 * 60 * 1000;
-  var STAFF_JOINED = "A member of our team has joined the chat.";
-  var STAFF_NAME = "Team member";
-  // What the text box says once a person answers: it is no longer the assistant being asked.
-  var STAFF_HINT = "Write a message…";
   // Up to this many answers to a question are shown as buttons; more become a list.
   var MAX_CHOICE_BUTTONS = 4;
   // How long after the last press on − or + the cart is told the new quantity.
@@ -678,7 +678,7 @@
     var input = el("textarea", "sa-input");
     input.rows = 1;
     input.maxLength = MAX_MESSAGE_LENGTH;
-    input.placeholder = this.state.human ? STAFF_HINT : "Ask a question…";
+    input.placeholder = "Ask a question…";
     input.setAttribute("aria-label", "Message");
     input.setAttribute("enterkeyhint", "send");
     this.input = input;
@@ -909,7 +909,6 @@
     // Nor has anybody joined it: the assistant answers in it.
     this.state.human = false;
     this.state.staffAfter = null;
-    this.input.placeholder = "Ask a question…";
     this.lastFailedMessage = null;
     this.saveState();
     this.renderAll();
@@ -1058,24 +1057,10 @@
       return this.appendNotice(message.text, message.tone, message.link);
     }
     if (message.role === "order") return this.appendOrder(message);
-    if (message.role === "staff") return this.appendStaff(message.text);
+    // What a person at the store wrote looks like any reply: see STAFF_ASK_MS.
+    if (message.role === "staff") return this.appendBubble("assistant", message.text);
     var row = this.appendBubble(message.role === "user" ? "user" : "assistant", message.text);
     if (message.cards && message.cards.length) this.appendCards(message.cards);
-    return row;
-  };
-
-  /**
-   * What a person at the store wrote, on the assistant's side of the chat
-   * and under a line saying it is from a person. Drawn like the assistant's
-   * own text: text nodes and checked links, never markup.
-   */
-  Widget.prototype.appendStaff = function (text) {
-    var row = el("div", "sa-row sa-row-assistant sa-row-staff");
-    row.appendChild(el("div", "sa-who", STAFF_NAME));
-    var bubble = el("div", "sa-bubble");
-    renderRichText(bubble, text);
-    row.appendChild(bubble);
-    this.messagesEl.appendChild(row);
     return row;
   };
 
@@ -1791,7 +1776,7 @@
     this.sendId = randomId();
     // Answered, by a button or in their own words: the buttons have done their job.
     this.dropChoices();
-    this.input.placeholder = this.state.human ? STAFF_HINT : "Ask a question…";
+    this.input.placeholder = "Ask a question…";
     this.state.messages.push({ role: "user", text: text });
     this.saveState();
     this.appendBubble("user", text);
@@ -1971,8 +1956,8 @@
   };
 
   /**
-   * Shows what a person at the store wrote, each message once, and says once
-   * that somebody has joined. True when anything changed.
+   * Shows what a person at the store wrote, each message once, as replies
+   * like any other. True when anything changed.
    */
   Widget.prototype.takeStaff = function (body) {
     var self = this;
@@ -1993,13 +1978,8 @@
     if (!joins && !fresh.length) return false;
 
     var first = null;
-    if (joins) {
-      this.state.human = true;
-      this.input.placeholder = STAFF_HINT;
-      var notice = { role: "notice", text: STAFF_JOINED };
-      this.state.messages.push(notice);
-      first = this.renderMessage(notice);
-    }
+    // Kept only to ask sooner: nothing on the page says so.
+    if (joins) this.state.human = true;
     fresh.forEach(function (message) {
       var entry = { role: "staff", text: message.text.slice(0, 4000), id: message.id };
       self.state.messages.push(entry);
@@ -2007,7 +1987,7 @@
       first = first || row;
       if (typeof message.at === "string" && message.at.length <= 40) self.state.staffAfter = message.at;
     });
-    if (this.isOpen()) this.scrollToMessage(first);
+    if (fresh.length && this.isOpen()) this.scrollToMessage(first);
     else if (fresh.length) this.markUnread(true);
     return true;
   };
