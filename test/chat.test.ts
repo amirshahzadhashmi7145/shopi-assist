@@ -1330,15 +1330,15 @@ describe("handleChatTurn", () => {
     await settle();
     expect(asked).toEqual([{ shop: SHOP_A, id: first.conversationId, saved: 2 }]);
 
-    // Asked again while the chat is at its start (a greeting is titled from what comes next), then left alone.
-    for (let index = 0; index < 5; index += 1) {
+    // Once: a chat that goes on is not titled again.
+    for (let index = 0; index < 3; index += 1) {
       await turn(
         { visitorId: "visitor-title-0001", conversationId: first.conversationId, message: `and ${index}` },
         { titleChat },
       );
     }
     await settle();
-    expect(asked.map((one) => one.saved)).toEqual([2, 4, 6]);
+    expect(asked.map((one) => one.saved)).toEqual([2]);
 
     // Never the merchant's own test chat or the store assistant's.
     asked.length = 0;

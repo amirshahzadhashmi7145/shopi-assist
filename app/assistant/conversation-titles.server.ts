@@ -16,14 +16,12 @@
 import type { PrismaClient } from "@prisma/client";
 
 import {
-  NO_TITLE_YET,
   TITLES_PER_REQUEST,
   TITLE_INSTRUCTIONS,
   TITLE_MESSAGES,
   cleanTitle,
   isConversationId,
   needsTitle,
-  saysNothingToTitle,
   titleTranscript,
 } from "./conversation-titles";
 import { getLlmProvider, getLlmStatus } from "./llm/index.server";
@@ -112,7 +110,7 @@ async function titleOne(db: PrismaClient, shop: string, id: string, deps: TitleD
   const messages = await db.message.findMany({
     where: { conversationId: chat.id, conversation: { shop } },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    // How the chat starts, and no more of it: that is what it is titled from.
+    // The first message and its answer, and no more of the chat: that is what it is titled from.
     take: TITLE_MESSAGES,
     select: { role: true, content: true },
   });
@@ -132,18 +130,15 @@ async function titleOne(db: PrismaClient, shop: string, id: string, deps: TitleD
       failed("could not record usage for a conversation title", shop, error),
     );
   }
-  // Nothing asked in it yet (a greeting): noted, so that the chat is asked about
-  // again only once more has been said, and not at every look at the list.
-  const nothingYet = saysNothingToTitle(response.content);
-  const title = nothingYet ? NO_TITLE_YET : cleanTitle(response.content);
+  const title = cleanTitle(response.content);
   // An answer that is no title: the chat is asked about again another time.
-  if (title === null) return had;
+  if (!title) return had;
   await db.conversationTitle.upsert({
     where: { conversationId: chat.id },
     create: { conversationId: chat.id, shop, title, messageCount },
     update: { title, messageCount, writtenAt: now },
   });
-  return title || null;
+  return title;
 }
 
 /**
