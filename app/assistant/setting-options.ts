@@ -208,6 +208,12 @@ const RETURN_CONDITION_SAYS: Record<ReturnCondition, string> = {
  * list: what a returned item must be, and what can't be returned. Kept with
  * the picked ones, each as its list's name, a colon and the merchant's words
  * ("must:In a resaleable state", "never:Clearance items").
+ *
+ * One of its own is a tick box like a listed one, and stays in its list when
+ * it is unticked, to be ticked again later. A listed one that is unticked is
+ * simply not kept; the store's own has to be, or its words would be lost. It
+ * is kept with "-off" after its list's name ("must-off:In a resaleable
+ * state"), and such an entry is no condition: the assistant is never told it.
  */
 export const OWN_CONDITION_GROUPS = ["must", "never"] as const;
 export type OwnConditionGroup = (typeof OWN_CONDITION_GROUPS)[number];
@@ -215,19 +221,31 @@ export type OwnConditionGroup = (typeof OWN_CONDITION_GROUPS)[number];
 export const MAX_OWN_CONDITIONS = 5;
 export const MAX_OWN_CONDITION = 80;
 
-/** A condition in the merchant's own words: which list it is in, and the words, tidied. */
-export function readOwnCondition(value: unknown): { group: OwnConditionGroup; text: string } | null {
-  const found = typeof value === "string" ? /^(must|never):([\s\S]*)$/.exec(value) : null;
+/** A condition in the merchant's own words: which list it is in, the words, tidied, and whether it is ticked. */
+export function readOwnCondition(
+  value: unknown,
+): { group: OwnConditionGroup; text: string; on: boolean } | null {
+  const found = typeof value === "string" ? /^(must|never)(-off)?:([\s\S]*)$/.exec(value) : null;
   if (!found) return null;
-  return { group: found[1] as OwnConditionGroup, text: found[2].replace(/\s+/g, " ").trim() };
+  return {
+    group: found[1] as OwnConditionGroup,
+    text: found[3].replace(/\s+/g, " ").trim(),
+    on: !found[2],
+  };
 }
 
-export const ownCondition = (group: OwnConditionGroup, text: string): string => `${group}:${text}`;
+export const ownCondition = (group: OwnConditionGroup, text: string, on = true): string =>
+  `${group}${on ? "" : "-off"}:${text}`;
+
+/** The conditions that hold: the listed ones picked, and the store's own that are ticked. */
+export const conditionsInForce = (conditions: readonly string[]): string[] =>
+  conditions.filter((entry) => readOwnCondition(entry)?.on !== false);
 
 /**
  * The conditions as they are kept: the listed ones in the list's own order,
- * then the store's own, list by list, in the order they were added. One left
- * empty is no condition, and the same words twice in a list are one.
+ * then the store's own, ticked or not, list by list, in the order they were
+ * added. One left empty is no condition, and the same words twice in a list
+ * are one (the first, ticked or not).
  * Anything else is left out: check with `returnConditionsError` first where
  * that should be refused instead.
  */
@@ -242,7 +260,7 @@ export function cleanReturnConditions(raw: readonly unknown[]): string[] {
       const key = read.text.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      own.push(ownCondition(group, read.text));
+      own.push(ownCondition(group, read.text, read.on));
     }
   }
   return [...listed, ...own];
@@ -274,7 +292,8 @@ export function describeReturnConditions(conditions: readonly string[]): string 
   const own = (group: OwnConditionGroup) =>
     cleanReturnConditions(conditions)
       .map(readOwnCondition)
-      .filter((read) => read?.group === group)
+      // One the store has unticked is kept for later, and is no condition now.
+      .filter((read) => read?.group === group && read.on)
       .map((read) => read!.text.replace(/[.;,\s]+$/, ""))
       .filter(Boolean);
   const mustOwn = own("must");

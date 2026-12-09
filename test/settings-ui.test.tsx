@@ -785,52 +785,97 @@ describe("a text box appears only for Custom, or when asked for", () => {
     expect(page.draft().returnConditions).toEqual(["packaging", "no_gift_cards", "faulty_ok"]);
   });
 
-  it("lets a store add return conditions of its own to either list, a box only once it is asked for", () => {
+  /** The two lists of return conditions, as the page draws them. */
+  const conditionLists = (page: ReturnType<typeof open>) =>
+    [...page.find('[data-section="policies"]')!.querySelectorAll("s-stack")].filter((stack) =>
+      ["Returned items must be", "Can't be returned"].includes(stack.querySelector(":scope > s-text")?.textContent ?? ""),
+    );
+  const pressIn = (list: Element, label: string) =>
+    act(() => {
+      [...list.querySelectorAll("s-button")]
+        .find((button) => button.textContent?.trim() === label)!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+  /** The store's own conditions in a list: its tick boxes, and the text box of one being typed. */
+  const ownBoxes = (list: Element) => [...list.querySelectorAll('s-checkbox[name^="ui.ownConditionOn."]')];
+  const typingBoxes = (root: Element) => [...root.querySelectorAll('s-text-field[name^="ui.ownCondition."]')];
+  const setTick = (box: Element, checked: boolean) =>
+    act(() => {
+      Object.assign(box, { checked });
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const key = (box: Element, name: string) => {
+    const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true });
+    act(() => {
+      box.dispatchEvent(event);
+    });
+    return event;
+  };
+
+  it("lets a store add return conditions of its own to either list: typed once, then a tick box like the others", () => {
     const page = open();
-    const own = () => [...page.host.querySelectorAll('s-text-field[name^="ui.ownCondition."]')];
+    const lists = () => conditionLists(page);
     const sent = () => JSON.parse(page.saved("returnConditionsOwn")) as string[];
     // Nothing to type until the merchant asks: one button under each list.
-    expect(own()).toHaveLength(0);
+    expect(typingBoxes(page.host)).toHaveLength(0);
     expect(sent()).toEqual([]);
-    const lists = () =>
-      [...page.find('[data-section="policies"]')!.querySelectorAll("s-stack")].filter((stack) =>
-        ["Returned items must be", "Can't be returned"].includes(stack.querySelector(":scope > s-text")?.textContent ?? ""),
-      );
     expect(lists().map((list) => [...list.querySelectorAll("s-button")].map((b) => b.textContent?.trim()))).toEqual([
       ["Add your own"],
       ["Add your own"],
     ]);
-    const add = (list: number) =>
-      act(() => {
-        [...lists()[list].querySelectorAll("s-button")]
-          .find((button) => button.textContent?.trim() === "Add your own")!
-          .dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      });
 
-    add(1);
-    expect(own()).toHaveLength(1);
-    // The box is in the list it was added to, after its tick boxes, with an example and a way to take it away.
-    expect(lists()[1].contains(own()[0])).toBe(true);
-    expect(own()[0].getAttribute("placeholder")).toBe("e.g. Clearance items");
-    // No counter in so narrow a box: one that runs long is told so at once.
-    expect(own()[0].hasAttribute("maxLength")).toBe(false);
-    page.type(own()[0].getAttribute("name")!, "x".repeat(81));
-    expect(own()[0].getAttribute("error")).toBe("Keep it under 80 characters.");
-    page.type(own()[0].getAttribute("name")!, "");
-    expect(own()[0].hasAttribute("error")).toBe(false);
+    pressIn(lists()[1], "Add your own");
+    const typing = () => typingBoxes(page.host)[0];
+    expect(typingBoxes(page.host)).toHaveLength(1);
+    // The text box is in the list it was asked for, after its tick boxes, with an example.
+    expect(lists()[1].contains(typing())).toBe(true);
+    expect(typing().getAttribute("placeholder")).toBe("e.g. Clearance items");
+    // One at a time: while it is open its list offers "Add", not another "Add your own".
+    expect([...lists()[1].querySelectorAll("s-button")].map((b) => b.textContent?.trim())).toEqual(["Add"]);
+    // No counter in so narrow a box: one that runs long is told so at once, and is not added.
+    expect(typing().hasAttribute("maxLength")).toBe(false);
+    page.type(typing().getAttribute("name")!, "x".repeat(81));
+    expect(typing().getAttribute("error")).toBe("Keep it under 80 characters.");
+    pressIn(lists()[1], "Add");
+    expect(typingBoxes(page.host)).toHaveLength(1);
+    page.type(typing().getAttribute("name")!, "");
+    expect(typing().hasAttribute("error")).toBe(false);
     // An empty box changes nothing.
     expect(page.dirty()).toBe(false);
     expect(sent()).toEqual([]);
 
-    page.type(own()[0].getAttribute("name")!, "Opened software, games and films");
+    // Typed and not yet added, it already counts, so saving now loses nothing.
+    page.type(typing().getAttribute("name")!, "Opened software, games and films");
     expect(sent()).toEqual(["never:Opened software, games and films"]);
-    expect(page.draft().returnConditions).toEqual(["never:Opened software, games and films"]);
     expect(page.dirty()).toBe(true);
 
-    add(0);
-    const must = own().find((box) => lists()[0].contains(box))!;
-    expect(must.getAttribute("placeholder")).toBe("e.g. In resaleable condition");
-    page.type(must.getAttribute("name")!, "In a resaleable state");
+    // Added: a tick box in the style of the listed ones, ticked, with the merchant's words on it.
+    pressIn(lists()[1], "Add");
+    expect(typingBoxes(page.host)).toHaveLength(0);
+    const added = () => ownBoxes(lists()[1])[0];
+    expect(added().tagName).toBe("S-CHECKBOX");
+    expect(added().getAttribute("label")).toBe("Opened software, games and films");
+    expect(given(added()).defaultChecked).toBe(true);
+    expect(page.draft().returnConditions).toEqual(["never:Opened software, games and films"]);
+    // Its list offers another again.
+    expect([...lists()[1].querySelectorAll("s-button")].map((b) => b.textContent?.trim())).toContain("Add your own");
+
+    // Unticked: it stays in its list, is kept as unticked, and is ticked again the same way.
+    setTick(added(), false);
+    expect(ownBoxes(lists()[1])).toHaveLength(1);
+    expect(sent()).toEqual(["never-off:Opened software, games and films"]);
+    expect(page.draft().returnConditions).toEqual(["never-off:Opened software, games and films"]);
+    setTick(added(), true);
+    expect(page.draft().returnConditions).toEqual(["never:Opened software, games and films"]);
+
+    // The other list, added with the Enter key, which is kept from saving the form.
+    pressIn(lists()[0], "Add your own");
+    expect(typing().getAttribute("placeholder")).toBe("e.g. In resaleable condition");
+    page.type(typing().getAttribute("name")!, "In a resaleable state");
+    const enter = key(typing(), "Enter");
+    expect(enter.defaultPrevented).toBe(true);
+    expect(typingBoxes(page.host)).toHaveLength(0);
+    expect(ownBoxes(lists()[0]).map((box) => box.getAttribute("label"))).toEqual(["In a resaleable state"]);
     page.tick("returnConditions", "tags", true);
     expect(page.draft().returnConditions).toEqual([
       "tags",
@@ -838,29 +883,46 @@ describe("a text box appears only for Custom, or when asked for", () => {
       "never:Opened software, games and films",
     ]);
 
-    // Its own button takes a condition away again.
+    // Asked for and not wanted after all: the Escape key, or Add with nothing typed, takes the text box away.
+    pressIn(lists()[0], "Add your own");
+    page.type(typing().getAttribute("name")!, "half a thou");
+    key(typing(), "Escape");
+    expect(typingBoxes(page.host)).toHaveLength(0);
+    pressIn(lists()[0], "Add your own");
+    pressIn(lists()[0], "Add");
+    expect(typingBoxes(page.host)).toHaveLength(0);
+    expect(ownBoxes(lists()[0])).toHaveLength(1);
+
+    // Its own button takes a condition out for good.
     act(() => {
       lists()[1]
-        .querySelector('s-button[accessibilityLabel="Remove this condition"]')!
+        .querySelector('s-button[accessibilityLabel="Remove: Opened software, games and films"]')!
         .dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     expect(page.draft().returnConditions).toEqual(["tags", "must:In a resaleable state"]);
-    expect(own()).toHaveLength(1);
+    expect(ownBoxes(lists()[1])).toHaveLength(0);
   });
 
-  it("opens a store's own return conditions in their lists, and offers no sixth", () => {
-    const five = ["1", "2", "3", "4", "5"].map((n) => `never:Thing ${n}`);
+  it("opens a store's own return conditions as tick boxes in their lists, ticked or not, and offers no sixth", () => {
+    const five = ["1", "2", "3", "4"].map((n) => `never:Thing ${n}`).concat("never-off:Thing 5");
     const page = open({ settings: { ...DEFAULTS, returnConditions: ["tags", "must:In a resaleable state", ...five] } });
-    const lists = [...page.find('[data-section="policies"]')!.querySelectorAll("s-stack")].filter((stack) =>
-      ["Returned items must be", "Can't be returned"].includes(stack.querySelector(":scope > s-text")?.textContent ?? ""),
-    );
+    const lists = conditionLists(page);
     const boxes = (list: Element) =>
-      [...list.querySelectorAll('s-text-field[name^="ui.ownCondition."]')].map((box) => given(box).defaultValue);
-    expect(boxes(lists[0])).toEqual(["In a resaleable state"]);
-    expect(boxes(lists[1])).toEqual(["Thing 1", "Thing 2", "Thing 3", "Thing 4", "Thing 5"]);
+      ownBoxes(list).map((box) => [box.getAttribute("label"), given(box).defaultChecked === true]);
+    expect(boxes(lists[0])).toEqual([["In a resaleable state", true]]);
+    expect(boxes(lists[1])).toEqual([
+      ["Thing 1", true],
+      ["Thing 2", true],
+      ["Thing 3", true],
+      ["Thing 4", true],
+      // Unticked when it was saved: still there, to tick again.
+      ["Thing 5", false],
+    ]);
+    // Nothing to type for what is already saved.
+    expect(typingBoxes(page.host)).toHaveLength(0);
     expect(JSON.parse(page.saved("returnConditionsOwn"))).toEqual(["must:In a resaleable state", ...five]);
     expect(page.dirty()).toBe(false);
-    // A full list has no button for another.
+    // A full list has no button for another, counting the unticked one.
     const adds = (list: Element) =>
       [...list.querySelectorAll("s-button")].filter((button) => button.textContent?.trim() === "Add your own");
     expect(adds(lists[0])).toHaveLength(1);

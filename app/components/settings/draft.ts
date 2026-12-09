@@ -12,6 +12,7 @@
 import {
   CUSTOM_PREFIX,
   GREETING_PRESETS,
+  MAX_OWN_CONDITION,
   MAX_OWN_CONDITIONS,
   ORDER_FORM_CHOICES,
   POLICY_CHOICES,
@@ -35,12 +36,21 @@ import { isAccent } from "../../assistant/widget-look";
  */
 export type OpenKey = "returnPolicy" | "shippingInfo" | "faq" | "instructions" | "addressForm";
 
-/** A return condition in the merchant's own words, as its text box last reported it. */
+/**
+ * A return condition in the merchant's own words. While it is being typed it
+ * is a text box; once added it is a tick box like the listed ones, ticked or
+ * not, and stays in its list until it is taken out.
+ */
 export interface OwnCondition {
   /** Its own for as long as the page is open, so taking one away leaves the others' boxes alone. */
   id: string;
   group: OwnConditionGroup;
+  /** The words, as the text box last reported them. */
   text: string;
+  /** Ticked: it holds. Unticked, it is kept for later and the assistant is not told it. */
+  on: boolean;
+  /** Still a text box: asked for with "Add your own" and not added yet. */
+  typing: boolean;
 }
 
 export interface DraftUi {
@@ -129,7 +139,7 @@ export function initialDraft(settings: AssistantSettings): DraftState {
       deliveryTo: String(delivery.to),
       ownConditions: settings.returnConditions.flatMap((entry, index) => {
         const own = readOwnCondition(entry);
-        return own ? [{ id: `saved${index}`, ...own }] : [];
+        return own ? [{ id: `saved${index}`, ...own, typing: false }] : [];
       }),
       topicPick,
       topicText,
@@ -163,6 +173,17 @@ export function applyInput(state: DraftState, control: ControlInput): DraftState
     const [, key, topic] = name.split(".");
     if ((UI_TEXT as readonly string[]).includes(key) || (UI_MODE as readonly string[]).includes(key)) {
       return { ...state, ui: { ...state.ui, [key]: single } };
+    }
+    if (key === "ownConditionOn" && topic) {
+      return {
+        ...state,
+        ui: {
+          ...state.ui,
+          ownConditions: state.ui.ownConditions.map((own) =>
+            own.id === topic ? { ...own, on: control.checked } : own,
+          ),
+        },
+      };
     }
     if (key === "ownCondition" && topic) {
       return {
@@ -209,14 +230,45 @@ export function openBox(state: DraftState, key: OpenKey): DraftState {
   return { ...state, ui: { ...state.ui, open: { ...state.ui.open, [key]: true } } };
 }
 
-/** An empty box for one more condition of the store's own, while its list has room for one. */
+/**
+ * An empty text box for one more condition of the store's own, while its list
+ * has room for one and none is being typed there already.
+ */
 export function addOwnCondition(state: DraftState, group: OwnConditionGroup): DraftState {
   const own = state.ui.ownConditions;
-  if (own.filter((entry) => entry.group === group).length >= MAX_OWN_CONDITIONS) return state;
+  const inList = own.filter((entry) => entry.group === group);
+  if (inList.length >= MAX_OWN_CONDITIONS || inList.some((entry) => entry.typing)) return state;
   const taken = new Set(own.map((entry) => entry.id));
   let number = own.length;
   while (taken.has(`added${number}`)) number += 1;
-  return { ...state, ui: { ...state.ui, ownConditions: [...own, { id: `added${number}`, group, text: "" }] } };
+  return {
+    ...state,
+    ui: {
+      ...state.ui,
+      ownConditions: [...own, { id: `added${number}`, group, text: "", on: true, typing: true }],
+    },
+  };
+}
+
+/**
+ * Turns what was typed into a tick box, ticked. Nothing typed: the text box
+ * is taken away. Words already in the list: that one is ticked, and no second
+ * one made. Too long: it stays a text box, which says so.
+ */
+export function commitOwnCondition(state: DraftState, id: string): DraftState {
+  const own = state.ui.ownConditions;
+  const typed = own.find((entry) => entry.id === id && entry.typing);
+  if (!typed) return state;
+  const text = typed.text.replace(/\s+/g, " ").trim();
+  if (!text) return removeOwnCondition(state, id);
+  if (text.length > MAX_OWN_CONDITION) return state;
+  const same = own.find(
+    (entry) => entry.id !== id && entry.group === typed.group && entry.text.toLowerCase() === text.toLowerCase(),
+  );
+  const next = same
+    ? own.filter((entry) => entry.id !== id).map((entry) => (entry.id === same.id ? { ...entry, on: true } : entry))
+    : own.map((entry) => (entry.id === id ? { ...entry, text, on: true, typing: false } : entry));
+  return { ...state, ui: { ...state.ui, ownConditions: next } };
 }
 
 export function removeOwnCondition(state: DraftState, id: string): DraftState {
@@ -286,11 +338,12 @@ export function resolveDraft(state: DraftState): AssistantSettings {
   return {
     ...values,
     // In the list's own order, however the boxes were ticked: ticking one off
-    // and on again is not a change. Then the store's own, as its boxes stand:
-    // an empty one is no condition.
+    // and on again is not a change. Then the store's own, as its boxes stand,
+    // ticked or not: an empty one is no condition, and one still being typed
+    // counts as it stands, so saving before pressing Add loses nothing.
     returnConditions: cleanReturnConditions([
       ...RETURN_CONDITIONS.filter((condition) => values.returnConditions.includes(condition)),
-      ...ui.ownConditions.map((own) => ownCondition(own.group, own.text)),
+      ...ui.ownConditions.map((own) => ownCondition(own.group, own.text, own.on)),
     ]),
     greeting: fromMode(ui.greetingMode, ui.greetingText, GREETING_PRESETS),
     accentColor: accentOf(ui),

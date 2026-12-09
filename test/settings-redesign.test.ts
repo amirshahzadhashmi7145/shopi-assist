@@ -20,6 +20,7 @@ import {
   TOPICS,
   UNSET,
   cleanTopicAnswers,
+  conditionsInForce,
   describeReturnConditions,
   describeTopics,
   fieldsOf,
@@ -27,6 +28,8 @@ import {
   isReturnDays,
   isReturnWindow,
   isSectionKey,
+  ownCondition,
+  readOwnCondition,
   sectionsWithErrors,
   unsetToEmpty,
 } from "../app/assistant/setting-options";
@@ -57,6 +60,7 @@ import {
 } from "../app/assistant/store-facts.server";
 import {
   addOwnCondition,
+  commitOwnCondition,
   applyInput,
   initialDraft,
   openBox,
@@ -467,6 +471,60 @@ describe("store policies as picks", () => {
     });
     const read = (await getSettings(SHOP_A, db)).returnConditions;
     expect(read).toEqual(["tags", `must:${"y".repeat(80)}`, ...["1", "2", "3", "4", "5"].map((n) => `never:Thing ${n}`)]);
+  });
+
+  it("keeps one of the store's own that is unticked, and never tells the assistant it", async () => {
+    const picked = [
+      "tags",
+      "must:In a resaleable state",
+      "must-off:Not opened",
+      "never-off:Clearance items",
+      // The same words twice in a list are one, ticked or not: the first stands.
+      "never-off:clearance items",
+      "never:Final sale items",
+    ];
+    expect((await saveSettings(SHOP_A, { returnConditions: picked }, db)).ok).toBe(true);
+    const kept = [
+      "tags",
+      "must:In a resaleable state",
+      "must-off:Not opened",
+      "never-off:Clearance items",
+      "never:Final sale items",
+    ];
+    // Kept, so its tick box is still there to tick again.
+    expect((await getSettings(SHOP_A, db)).returnConditions).toEqual(kept);
+    expect(readOwnCondition("must-off:Not opened")).toEqual({ group: "must", text: "Not opened", on: false });
+    expect(readOwnCondition("must:Not opened")).toEqual({ group: "must", text: "Not opened", on: true });
+    expect(ownCondition("never", "Clearance items", false)).toBe("never-off:Clearance items");
+    expect(conditionsInForce(kept)).toEqual(["tags", "must:In a resaleable state", "never:Final sale items"]);
+
+    // The assistant hears only what holds.
+    const told = describeReturnConditions(kept);
+    expect(told).toBe(
+      "Return conditions: Tags must still be attached. Returned items must also be: In a resaleable state. " +
+        "These cannot be returned either: Final sale items.",
+    );
+    expect(told).not.toMatch(/Not opened|Clearance/);
+    // Nothing but unticked ones is no condition at all.
+    expect(describeReturnConditions(["must-off:Not opened", "never-off:Clearance items"])).toBe("");
+
+    // An unticked one counts towards how many a list may hold, and its length is checked the same.
+    const refuse = async (returnConditions: unknown[]) => {
+      const result = await saveSettings(SHOP_A, { returnConditions }, db);
+      return result.ok ? "" : result.errors.returnConditions;
+    };
+    expect(await refuse(["1", "2", "3", "4", "5", "6"].map((n) => `never-off:Thing ${n}`))).toBe(
+      "Add up to 5 of your own to each list.",
+    );
+    expect(await refuse([`must-off:${"x".repeat(81)}`])).toBe("Keep each of your own conditions under 80 characters.");
+    expect(await refuse(["must-on:Not opened"])).toBe("Choose from the listed conditions.");
+
+    // Read back from the page's own post like the ticked ones.
+    const form = new FormData();
+    form.set("returnConditionsOwn", JSON.stringify(["must-off:Not opened", "never:Final sale items"]));
+    expect(settingsFromForm(form, ["returnConditions"])).toEqual({
+      returnConditions: ["must-off:Not opened", "never:Final sale items"],
+    });
   });
 
   it("saves every return condition, and refuses one that is not on the list", async () => {
@@ -1240,6 +1298,7 @@ describe("the settings pages on the server", () => {
           handleInput: () => {},
           open: () => {},
           addCondition: () => {},
+          commitCondition: () => {},
           removeCondition: () => {},
           reset: () => {},
         },
@@ -1411,16 +1470,56 @@ describe("the merchant's unsaved picks", () => {
     });
     const saved = () => resolveDraft(state).returnConditions;
     const boxes = () => state.ui.ownConditions.map((own) => `${own.group}:${own.text}`);
-    // Opening the page changes nothing.
+    const typing = () => state.ui.ownConditions.filter((own) => own.typing).map((own) => own.id);
+    // Opening the page changes nothing: the saved ones are tick boxes, ticked.
     expect(saved()).toEqual(["tags", "must:In a resaleable state", "never:Clearance items"]);
+    expect(state.ui.ownConditions.map((own) => [own.on, own.typing])).toEqual([
+      [true, false],
+      [true, false],
+    ]);
 
-    // A new box is empty, and an empty box is no condition.
+    // A new one is an empty text box, and an empty box is no condition.
     state = addOwnCondition(state, "never");
     expect(boxes()).toEqual(["must:In a resaleable state", "never:Clearance items", "never:"]);
     expect(saved()).toEqual(["tags", "must:In a resaleable state", "never:Clearance items"]);
     const added = state.ui.ownConditions.at(-1)!.id;
+    expect(typing()).toEqual([added]);
+    // One at a time in a list: asking again while it is open adds nothing.
+    expect(addOwnCondition(state, "never")).toBe(state);
     state = applyInput(state, control(`ui.ownCondition.${added}`, "s-text-field", { value: " Final sale items " }));
+    // Typed and not yet added, it already counts: saving now loses nothing.
     expect(saved()).toEqual(["tags", "must:In a resaleable state", "never:Clearance items", "never:Final sale items"]);
+    // Added: a tick box, ticked, with its words tidied.
+    state = commitOwnCondition(state, added);
+    expect(typing()).toEqual([]);
+    expect(state.ui.ownConditions.at(-1)).toMatchObject({ text: "Final sale items", on: true, typing: false });
+    expect(commitOwnCondition(state, added)).toBe(state);
+
+    // Unticked, it stays in its list and is kept as such; ticked again, it is as it was.
+    state = applyInput(state, control(`ui.ownConditionOn.${added}`, "s-checkbox", { checked: false }));
+    expect(saved()).toEqual(["tags", "must:In a resaleable state", "never:Clearance items", "never-off:Final sale items"]);
+    expect(boxes()).toContain("never:Final sale items");
+    state = applyInput(state, control(`ui.ownConditionOn.${added}`, "s-checkbox", { checked: true }));
+    expect(saved()).toEqual(["tags", "must:In a resaleable state", "never:Clearance items", "never:Final sale items"]);
+
+    // Added with nothing typed: the text box goes away.
+    state = addOwnCondition(state, "must");
+    state = commitOwnCondition(state, typing()[0]);
+    expect(boxes()).toEqual(["must:In a resaleable state", "never:Clearance items", "never:Final sale items"]);
+    // Words the list already has: no second box, and the one there is ticked.
+    const there = state.ui.ownConditions.find((own) => own.text === "In a resaleable state")!.id;
+    state = applyInput(state, control(`ui.ownConditionOn.${there}`, "s-checkbox", { checked: false }));
+    state = addOwnCondition(state, "must");
+    state = applyInput(state, control(`ui.ownCondition.${typing()[0]}`, "s-text-field", { value: "in a RESALEABLE state" }));
+    state = commitOwnCondition(state, typing()[0]);
+    expect(boxes()).toEqual(["must:In a resaleable state", "never:Clearance items", "never:Final sale items"]);
+    expect(state.ui.ownConditions.find((own) => own.id === there)).toMatchObject({ on: true, typing: false });
+    // Too long: it stays a text box, for the page to say so.
+    state = addOwnCondition(state, "must");
+    const long = typing()[0];
+    state = applyInput(state, control(`ui.ownCondition.${long}`, "s-text-field", { value: "x".repeat(81) }));
+    expect(commitOwnCondition(state, long)).toBe(state);
+    state = removeOwnCondition(state, long);
 
     // Taking one away leaves the others as they are, each still its own box.
     const first = state.ui.ownConditions.find((own) => own.text === "Clearance items")!.id;
@@ -1432,8 +1531,15 @@ describe("the merchant's unsaved picks", () => {
     expect(saved()).toEqual(["must:In a resaleable state", "never:Final sale items"]);
 
     // No more boxes than a list may hold, and never two with one id.
-    for (let i = 0; i < 10; i += 1) state = addOwnCondition(state, "must");
+    for (let i = 0; i < 10; i += 1) {
+      state = addOwnCondition(state, "must");
+      const open = state.ui.ownConditions.find((own) => own.typing);
+      if (!open) continue;
+      state = applyInput(state, control(`ui.ownCondition.${open.id}`, "s-text-field", { value: `Thing ${i}` }));
+      state = commitOwnCondition(state, open.id);
+    }
     expect(state.ui.ownConditions.filter((own) => own.group === "must")).toHaveLength(5);
+    expect(state.ui.ownConditions.some((own) => own.typing)).toBe(false);
     expect(new Set(state.ui.ownConditions.map((own) => own.id)).size).toBe(state.ui.ownConditions.length);
   });
 
