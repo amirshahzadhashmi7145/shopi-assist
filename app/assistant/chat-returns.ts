@@ -170,6 +170,80 @@ export interface ChatReturnRow {
   conversation: { id: string; startedAt: string; messages: number } | "gone" | null;
 }
 
+/** What a return's side panel can show: the order it is for, or the chat it was sent from. */
+export const PEEK_KINDS = ["order", "chat"] as const;
+export type PeekKind = (typeof PEEK_KINDS)[number];
+export const isPeekKind = (value: unknown): value is PeekKind =>
+  typeof value === "string" && (PEEK_KINDS as readonly string[]).includes(value);
+
+/** One parcel of an order: how far it is, and how to follow it. */
+export interface OrderShipment {
+  /** Shopify's own word for where it is ("DELIVERED", "IN_TRANSIT"); empty when it gives none. */
+  status: string;
+  sentAt: string | null;
+  deliveredAt: string | null;
+  tracking: Array<{ company: string; number: string; /** Only ever an https address. */ url: string }>;
+}
+
+/**
+ * The order a return is for, as the side panel shows it: read from Shopify
+ * when the panel is opened and kept nowhere. Who it is going to is not here:
+ * the return's own Customer card says that.
+ */
+export interface OrderPeek {
+  /** "#1010" */
+  name: string;
+  placedAt: string | null;
+  cancelledAt: string | null;
+  payment: string;
+  fulfillment: string;
+  items: ReturnItem[];
+  /** Whether the order holds more lines than are listed. */
+  moreItems: boolean;
+  subtotal: Money | null;
+  shipping: Money | null;
+  /** The delivery option the customer picked at the checkout. */
+  shippingMethod: string;
+  discounts: Money | null;
+  tax: Money | null;
+  total: Money | null;
+  refunded: Money | null;
+  shipments: OrderShipment[];
+  /** How it was paid, in the payment providers' own names. */
+  paidWith: string[];
+}
+
+/** The chat a return was sent from, as the side panel shows it. */
+export interface ChatPeek {
+  startedAt: string;
+  updatedAt: string;
+  signedIn: boolean;
+  rating: "up" | "down" | null;
+  messages: Array<{ id: string; role: "user" | "assistant"; content: string; at: string }>;
+}
+
+/** Shopify's words for where a parcel is. */
+const SHIPMENT_LABELS: Record<string, string> = {
+  ATTEMPTED_DELIVERY: "Delivery attempted",
+  CANCELED: "Cancelled",
+  CONFIRMED: "Confirmed",
+  DELAYED: "Delayed",
+  DELIVERED: "Delivered",
+  FAILURE: "Delivery failed",
+  FULFILLED: "Sent",
+  IN_TRANSIT: "In transit",
+  LABEL_PRINTED: "Label printed",
+  LABEL_PURCHASED: "Label bought",
+  LABEL_VOIDED: "Label voided",
+  MARKED_AS_FULFILLED: "Sent",
+  NOT_DELIVERED: "Not delivered",
+  OUT_FOR_DELIVERY: "Out for delivery",
+  PICKED_UP: "Picked up",
+  READY_FOR_PICKUP: "Ready for pickup",
+  SUBMITTED: "Sent to the carrier",
+};
+export const shipmentLabel = (code: string) => SHIPMENT_LABELS[code] ?? plain(code);
+
 /** Waiting first, then the rest, each newest first. */
 export function splitReturns(rows: ChatReturnRow[]): { waiting: ChatReturnRow[]; answered: ChatReturnRow[] } {
   return {

@@ -9,7 +9,7 @@
  * page hands it the rows and is told what was picked and what was pressed.
  * Everything a customer wrote is drawn as text, never as markup.
  */
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
 import {
   DECLINE_NOTE_MAX,
@@ -19,14 +19,21 @@ import {
   formatMoney,
   fulfillmentLabel,
   paymentLabel,
+  shipmentLabel,
   splitReturns,
+  type ChatPeek,
   type ChatReturnRow,
   type DeclineReason,
+  type OrderPeek,
+  type PeekKind,
   type ReturnItem,
   type ReturnState,
 } from "../assistant/chat-returns";
 import { CountDot } from "./CountDot";
 import { Css } from "./Css";
+import type { ReturnPeek } from "./return-peek";
+import { SidePanel } from "./SidePanel";
+import { Transcript, TRANSCRIPT_CSS } from "./Transcript";
 
 export interface ReturnsBoardProps {
   /** The shop's domain, for links to its orders in the Shopify admin. */
@@ -45,7 +52,17 @@ export interface ReturnsBoardProps {
   error: string;
   onApprove: (id: string) => void;
   onDecline: (id: string, reason: DeclineReason, note: string) => void;
+  /**
+   * Reads a request's order or chat for the side panel. With it, the links
+   * to the order and to the chat open a panel beside the request and the
+   * merchant stays on this page; without it they are plain links, as before.
+   * Never throws: null when it could not be had.
+   */
+  readPeek?: (id: string, show: PeekKind) => Promise<ReturnPeek | null>;
 }
+
+/** How long what was read for a panel is shown again without asking: long enough for a second look, no longer. */
+const PEEK_FRESH_MS = 30_000;
 
 const TONES: Record<ReturnState, "warning" | "success" | "critical" | "neutral"> = {
   REQUESTED: "warning",
@@ -402,7 +419,85 @@ const RETURNS_CSS = `
     margin: -4px;
     padding: 4px;
   }
-}`;
+}
+.shopi-peek-link {
+  color: #005bd3;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.shopi-peek-link:hover {
+  text-decoration: underline;
+}
+.shopi-peek-link:focus-visible {
+  outline: 2px solid #005bd3;
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.shopi-return-actions .shopi-peek-link,
+.shopi-panel-tools .shopi-peek-link {
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.shopi-peek-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 24px 4px;
+  color: #616161;
+  font-size: 13px;
+  line-height: 20px;
+}
+.shopi-sums {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 0;
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+.shopi-sums dt {
+  color: #303030;
+}
+.shopi-sums dt small {
+  color: #616161;
+  font-size: inherit;
+}
+.shopi-sums dd {
+  margin: 0;
+  padding-inline-start: 16px;
+  text-align: end;
+  white-space: nowrap;
+}
+.shopi-sums .shopi-sums-total {
+  padding-top: 8px;
+  border-top: 1px solid #ebebeb;
+  font-weight: 650;
+}
+.shopi-sums + .shopi-plain {
+  margin-top: 10px;
+  color: #616161;
+}
+.shopi-parcel + .shopi-parcel {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #ebebeb;
+}
+.shopi-parcel {
+  font-size: 13px;
+  line-height: 20px;
+}
+.shopi-parcel-more {
+  color: #616161;
+  overflow-wrap: anywhere;
+}
+.shopi-peek-chat {
+  border: 1px solid #e3e3e3;
+  border-radius: 12px;
+  background: #ffffff;
+}
+${TRANSCRIPT_CSS}`;
 
 function formatWhen(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -497,6 +592,172 @@ function timeline(row: ChatReturnRow): Array<{ what: string; when: string }> {
     .sort((one, other) => Date.parse(other.when) - Date.parse(one.when));
 }
 
+/**
+ * A link that opens the side panel where the page has one, and is a plain
+ * link where it has none. Still a real link either way: a press that asks
+ * for a new tab or window is left to the browser.
+ */
+function PeekLink({
+  href,
+  top,
+  kind,
+  onPeek,
+  onWarm,
+  children,
+}: {
+  href: string;
+  /** The address is outside the app: Shopify's own admin. */
+  top?: boolean;
+  kind: PeekKind;
+  onPeek?: (kind: PeekKind) => void;
+  onWarm?: (kind: PeekKind) => void;
+  children: ReactNode;
+}) {
+  if (!onPeek) {
+    return (
+      <s-link href={href} {...(top ? { target: "_top" as const } : {})}>
+        {children}
+      </s-link>
+    );
+  }
+  const open = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    onPeek(kind);
+  };
+  return (
+    <a
+      className="shopi-peek-link"
+      href={href}
+      {...(top ? { target: "_top" } : {})}
+      onClick={open}
+      // Asked for as the pointer arrives, so the panel is filled by the time it opens.
+      onMouseEnter={() => onWarm?.(kind)}
+      onFocus={() => onWarm?.(kind)}
+      data-peek={kind}
+    >
+      {children}
+    </a>
+  );
+}
+
+/** The order a return is for, as the side panel shows it. */
+function OrderView({ order }: { order: OrderPeek }) {
+  const sums: Array<{ label: string; note?: string; sum: string; total?: boolean }> = [
+    { label: "Subtotal", sum: formatMoney(order.subtotal) },
+    { label: "Shipping", note: order.shippingMethod, sum: formatMoney(order.shipping) },
+    { label: "Discounts", sum: order.discounts ? `−${formatMoney(order.discounts)}` : "" },
+    { label: "Tax", sum: formatMoney(order.tax) },
+    { label: "Total", sum: formatMoney(order.total), total: true },
+    { label: "Refunded", sum: formatMoney(order.refunded) },
+  ].filter((line) => line.sum);
+  return (
+    <>
+      <s-section accessibilityLabel="How the order stands" data-peek-card="state">
+        <div className="shopi-facts-badges">
+          {order.cancelledAt && <s-badge tone="critical">Cancelled</s-badge>}
+          {order.payment && (
+            <s-badge tone={PAYMENT_TONES[order.payment] ?? "neutral"}>{paymentLabel(order.payment)}</s-badge>
+          )}
+          {order.fulfillment && (
+            <s-badge tone={FULFILLMENT_TONES[order.fulfillment] ?? "neutral"}>
+              {fulfillmentLabel(order.fulfillment)}
+            </s-badge>
+          )}
+        </div>
+        {order.placedAt && <div className="shopi-plain">Placed {formatWhen(order.placedAt)}</div>}
+        {order.cancelledAt && <div className="shopi-plain">Cancelled {formatWhen(order.cancelledAt)}</div>}
+      </s-section>
+
+      {order.items.length > 0 && (
+        <s-section heading="Items" data-peek-card="items">
+          <div className="shopi-lines">
+            {order.items.map((item, index) => (
+              <Line key={index} item={item} />
+            ))}
+            {order.moreItems && <div className="shopi-lines-total">The order holds more items than are listed here.</div>}
+          </div>
+        </s-section>
+      )}
+
+      {sums.length > 0 && (
+        <s-section heading="Payment" data-peek-card="payment">
+          <dl className="shopi-sums">
+            {sums.map((line) => (
+              <div key={line.label} style={{ display: "contents" }}>
+                <dt className={line.total ? "shopi-sums-total" : undefined}>
+                  {line.label}
+                  {line.note && <small> · {line.note}</small>}
+                </dt>
+                <dd className={line.total ? "shopi-sums-total" : undefined}>{line.sum}</dd>
+              </div>
+            ))}
+          </dl>
+          {order.paidWith.length > 0 && <div className="shopi-plain">Paid with {order.paidWith.join(", ")}</div>}
+        </s-section>
+      )}
+
+      {order.shipments.length > 0 && (
+        <s-section heading="Delivery" data-peek-card="delivery">
+          {order.shipments.map((parcel, index) => (
+            <div key={index} className="shopi-parcel">
+              <div>
+                {parcel.status ? shipmentLabel(parcel.status) : "Sent"}
+                {parcel.deliveredAt
+                  ? ` · ${formatWhen(parcel.deliveredAt)}`
+                  : parcel.sentAt
+                    ? ` · sent ${formatWhen(parcel.sentAt)}`
+                    : ""}
+              </div>
+              {parcel.tracking.length === 0 && <div className="shopi-parcel-more">No tracking number</div>}
+              {parcel.tracking.map((track, at) => {
+                const words = [track.company, track.number].filter(Boolean).join(" ") || "Track the parcel";
+                return (
+                  <div key={at} className="shopi-parcel-more">
+                    {track.url ? (
+                      <a className="shopi-peek-link" href={track.url} target="_blank" rel="noopener noreferrer">
+                        {words}
+                      </a>
+                    ) : (
+                      words
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </s-section>
+      )}
+    </>
+  );
+}
+
+/** The chat a return was sent from, as the side panel shows it. */
+function ChatView({ chat }: { chat: ChatPeek }) {
+  const count = chat.messages.length;
+  return (
+    <>
+      <s-section accessibilityLabel="About the chat" data-peek-card="about">
+        <div className="shopi-plain">
+          Started {formatWhen(chat.startedAt)} · {count} {count === 1 ? "message" : "messages"}
+        </div>
+        <div className="shopi-facts-badges">
+          <s-badge tone={chat.signedIn ? "info" : "neutral"}>{chat.signedIn ? "Signed in" : "Guest"}</s-badge>
+          {chat.rating && (
+            <s-badge tone={chat.rating === "up" ? "success" : "critical"}>
+              {chat.rating === "up" ? "Thumbs up" : "Thumbs down"}
+            </s-badge>
+          )}
+        </div>
+      </s-section>
+      {/* What a customer wrote is drawn as text, never as markup. */}
+      <div className="shopi-peek-chat" data-peek-card="chat">
+        <Transcript messages={chat.messages} />
+      </div>
+    </>
+  );
+}
+
 function Detail({
   shop,
   row,
@@ -504,6 +765,8 @@ function Detail({
   locked,
   onApprove,
   onDecline,
+  onPeek,
+  onWarm,
 }: {
   shop: string;
   row: ChatReturnRow;
@@ -512,6 +775,9 @@ function Detail({
   locked: boolean;
   onApprove: ReturnsBoardProps["onApprove"];
   onDecline: ReturnsBoardProps["onDecline"];
+  /** Opens the side panel on the order or the chat; without it the links are plain. */
+  onPeek?: (kind: PeekKind) => void;
+  onWarm?: (kind: PeekKind) => void;
 }) {
   const [declining, setDeclining] = useState(false);
   // Approve is asked twice: a press on it only asks, and the answer is sent by the press that confirms.
@@ -551,9 +817,9 @@ function Detail({
           </div>
         </div>
         <div className="shopi-return-actions">
-          <s-link href={orderUrl} target="_top">
-            Open order in Shopify
-          </s-link>
+          <PeekLink href={orderUrl} top kind="order" onPeek={onPeek} onWarm={onWarm}>
+            {onPeek ? "View order" : "Open order in Shopify"}
+          </PeekLink>
           {waiting && !declining && !approving && (
             <>
               <s-button onClick={() => setDeclining(true)} {...(busy || locked ? { disabled: true } : {})}>
@@ -692,9 +958,9 @@ function Detail({
             <dl className="shopi-facts">
               <div className="shopi-facts-row">
                 <dd>
-                  <s-link href={orderUrl} target="_top">
+                  <PeekLink href={orderUrl} top kind="order" onPeek={onPeek} onWarm={onWarm}>
                     {row.orderName}
-                  </s-link>
+                  </PeekLink>
                 </dd>
                 {row.order?.total && <dd>{formatMoney(row.order.total)}</dd>}
               </div>
@@ -748,10 +1014,15 @@ function Detail({
                 {row.conversation === "gone" ? (
                   "No longer on record"
                 ) : (
-                  <s-link href={`/app/conversations?id=${row.conversation.id}`}>
+                  <PeekLink
+                    href={`/app/conversations?id=${row.conversation.id}`}
+                    kind="chat"
+                    onPeek={onPeek}
+                    onWarm={onWarm}
+                  >
                     Read the chat ({row.conversation.messages}{" "}
                     {row.conversation.messages === 1 ? "message" : "messages"})
-                  </s-link>
+                  </PeekLink>
                 )}
               </div>
             </s-section>
@@ -773,6 +1044,7 @@ export function ReturnsBoard({
   error,
   onApprove,
   onDecline,
+  readPeek,
 }: ReturnsBoardProps) {
   const { waiting, answered } = splitReturns(rows);
   // Without an address to keep the pick in (a test, a page that gives none), it is kept here.
@@ -786,6 +1058,36 @@ export function ReturnsBoard({
     const current = list.current?.querySelector<HTMLElement>('[aria-current="true"]');
     current?.scrollIntoView?.({ block: "nearest" });
   }, [open?.id]);
+
+  // The side panel: which request it is for and what it shows. `data` is
+  // undefined while it is being read and null when it could not be.
+  const [peek, setPeek] = useState<{ id: string; kind: PeekKind; data: ReturnPeek | null | undefined } | null>(null);
+  const asked = useRef(new Map<string, { at: number; answer: Promise<ReturnPeek | null> }>());
+  const ask = useCallback(
+    (id: string, kind: PeekKind): Promise<ReturnPeek | null> => {
+      if (!readPeek) return Promise.resolve(null);
+      const key = `${kind}:${id}`;
+      const had = asked.current.get(key);
+      if (had && Date.now() - had.at < PEEK_FRESH_MS) return had.answer;
+      const answer = readPeek(id, kind).catch(() => null);
+      asked.current.set(key, { at: Date.now(), answer });
+      // What could not be read is asked for again the next time.
+      void answer.then((data) => {
+        if (!data && asked.current.get(key)?.answer === answer) asked.current.delete(key);
+      });
+      return answer;
+    },
+    [readPeek],
+  );
+  const showPeek = (id: string, kind: PeekKind) => {
+    setPeek({ id, kind, data: undefined });
+    void ask(id, kind).then((data) =>
+      setPeek((now) => (now && now.id === id && now.kind === kind ? { ...now, data } : now)),
+    );
+  };
+  const closePeek = useCallback(() => setPeek(null), []);
+  // A panel belongs to the request beside it: it is not drawn over another.
+  const peeked = peek && peek.id === open?.id ? open : null;
 
   const row = (one: ChatReturnRow) => (
     <ListRow
@@ -852,8 +1154,66 @@ export function ReturnsBoard({
             locked={!live || (busyId !== null && busyId !== open.id)}
             onApprove={onApprove}
             onDecline={onDecline}
+            {...(readPeek
+              ? {
+                  onPeek: (kind: PeekKind) => showPeek(open.id, kind),
+                  onWarm: (kind: PeekKind) => void ask(open.id, kind),
+                }
+              : {})}
           />
         </div>
+      )}
+
+      {peek && peeked && (
+        <SidePanel
+          title={
+            peek.kind === "order"
+              ? `Order ${peek.data?.kind === "order" ? peek.data.order.name : peeked.orderName}`
+              : `Chat for ${peeked.returnName || `order ${peeked.orderName}`}`
+          }
+          onClose={closePeek}
+          tools={
+            // The whole of it is one press away, for what the panel does not do.
+            peek.kind === "order" ? (
+              <a
+                className="shopi-peek-link"
+                href={`https://${shop}/admin/orders/${peeked.orderAdminId}`}
+                target="_top"
+                data-peek-full
+              >
+                Open in Shopify
+              </a>
+            ) : peeked.conversation && peeked.conversation !== "gone" ? (
+              <s-link href={`/app/conversations?id=${peeked.conversation.id}`} data-peek-full>
+                Open in Conversations
+              </s-link>
+            ) : null
+          }
+        >
+          {peek.data === undefined ? (
+            <div className="shopi-peek-wait" data-peek-state="loading">
+              <s-spinner size="base" accessibilityLabel="Loading" />
+              {peek.kind === "order" ? "Reading the order from Shopify" : "Opening the chat"}
+            </div>
+          ) : peek.data === null ? (
+            <s-section data-peek-state="failed">
+              <s-stack direction="block" gap="small-200">
+                <s-paragraph>
+                  {peek.kind === "order"
+                    ? "The order couldn't be read from Shopify just now."
+                    : "The chat couldn't be opened. It may have been deleted since."}
+                </s-paragraph>
+                <s-stack direction="inline">
+                  <s-button onClick={() => showPeek(peek.id, peek.kind)}>Try again</s-button>
+                </s-stack>
+              </s-stack>
+            </s-section>
+          ) : peek.data.kind === "order" ? (
+            <OrderView order={peek.data.order} />
+          ) : (
+            <ChatView chat={peek.data.chat} />
+          )}
+        </SidePanel>
       )}
     </>
   );

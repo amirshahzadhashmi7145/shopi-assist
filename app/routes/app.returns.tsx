@@ -28,6 +28,7 @@ import {
 } from "../assistant/chat-returns.server";
 import { toGraphqlFn } from "../assistant/shopify-clients.server";
 import { PAGE_WIDTH, PageColumns } from "../components/PageColumns";
+import { readReturnPeek } from "../components/return-peek";
 import { ReturnsBoard } from "../components/ReturnsBoard";
 import db from "../db.server";
 import { authenticate } from "../shopify.server";
@@ -150,6 +151,8 @@ export default function Returns() {
           onDecline={(id, reason, note) => {
             if (!busy) answer.submit({ intent: "decline", id, reason, note }, { method: "POST" });
           }}
+          // The order and the chat open in a panel beside the request: the merchant stays here.
+          readPeek={readReturnPeek}
         />
       </PageColumns>
     </s-page>
