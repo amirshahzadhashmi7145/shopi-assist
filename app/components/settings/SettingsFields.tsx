@@ -65,10 +65,6 @@ import type { StoreFacts } from "../../assistant/store-facts";
 import { Css } from "../Css";
 import { CardColumn, Cards } from "../PageColumns";
 import {
-  WIDGET_POSITIONS,
-  WIDGET_POSITION_LABELS,
-} from "../../assistant/widget-look";
-import {
   AddOwnWords,
   ColourField,
   Columns,
@@ -278,21 +274,6 @@ function AssistantSection({ settings, errors, draft }: SectionProps) {
               error={errors.accentColor}
             />
             <input type="hidden" name="accentColor" value={draft.draft.accentColor} />
-            <s-choice-list
-              name="widgetPosition"
-              label="Position on the page"
-              {...errorProp(errors.widgetPosition)}
-            >
-              {WIDGET_POSITIONS.map((position) => (
-                <s-choice
-                  key={position}
-                  value={position}
-                  {...selected(settings.widgetPosition === position)}
-                >
-                  {WIDGET_POSITION_LABELS[position]}
-                </s-choice>
-              ))}
-            </s-choice-list>
           </s-stack>
         </s-section>
 

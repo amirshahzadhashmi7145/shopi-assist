@@ -5,7 +5,8 @@
  *
  *   npm run widget:preview     then open http://localhost:4010
  *
- * Query options:  ?accent=%23B4532A  ?position=left  ?demo=1 (opens the chat
+ * Query options:  ?accent=%23B4532A  ?locale=ar (the page's language: the chat
+ * sits bottom left for one written from right to left)  ?demo=1 (opens the chat
  * and asks a question automatically; used for screenshots).
  *
  * Nothing here ships to Shopify; only extensions/chat-widget is deployed.
@@ -144,9 +145,9 @@ const productImage = (hue) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" fill="hsl(${hue} 30% 88%)"/><circle cx="64" cy="64" r="34" fill="hsl(${hue} 35% 55%)"/><rect x="40" y="72" width="48" height="26" rx="6" fill="hsl(${hue} 40% 35%)"/></svg>`;
 
 /**
- * The colour and corner asked for in a page's address. The widget is told
- * them the way the app tells it, with the rest of its settings, so they are
- * read off the address of the page that asks for those.
+ * The colour asked for in a page's address. The widget is told it the way the
+ * app tells it, with the rest of its settings, so it is read off the address
+ * of the page that asks for those.
  */
 function look(address) {
   let params = new URLSearchParams();
@@ -157,12 +158,14 @@ function look(address) {
   }
   return {
     accent: /^#[0-9a-f]{6}$/i.test(params.get("accent") || "") ? params.get("accent") : "#1F3D2F",
-    position: params.get("position") === "left" ? "left" : "right",
   };
 }
 
 function page(url) {
   const demo = url.searchParams.get("demo");
+  // The page's language, as Shopify would name it on the block.
+  const asked = url.searchParams.get("locale") || "";
+  const locale = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(asked) ? asked : "en";
 
   return `<!doctype html>
 <html lang="en">
@@ -206,7 +209,7 @@ function page(url) {
   data-suggestion-2="What's your return policy?"
   data-suggestion-3="Help me find a gift"
   data-country="US"
-  data-locale="en"
+  data-locale="${locale}"
   data-cart-url="/cart"
   data-cart-add-url="/cart/add"
   data-cart-count="${[...cartLines.values()].reduce((sum, quantity) => sum + quantity, 0)}"

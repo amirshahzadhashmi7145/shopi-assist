@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DEFAULT_ACCENT, readableOn } from "../app/assistant/widget-look";
+import { DEFAULT_ACCENT, positionFor, readableOn } from "../app/assistant/widget-look";
 
 /** Colours a merchant might pick, dark and light: the app offers every colour, so these stand for them. */
 const ACCENT_PRESETS = [
@@ -207,25 +207,66 @@ describe("chat widget", () => {
     };
   };
 
-  it("draws itself in the color and corner picked in the app, and waits to be told them", async () => {
-    configMock.mockImplementation(() => appConfig({ accent: "#FFE680", position: "left" }));
+  it("draws itself in the color picked in the app, and waits to be told it", async () => {
+    configMock.mockImplementation(() => appConfig({ accent: "#FFE680" }));
     const widget = mountWidget();
-    // Until the app has answered it is the app's own defaults, and out of
-    // sight: shown now, the bubble would jump to another corner and colour.
+    // Until the app has answered it is the app's own default, and out of
+    // sight: shown now, the bubble would change colour.
     expect(look(widget)).toEqual({ accent: DEFAULT_ACCENT, text: "#ffffff", position: "right", hidden: true });
 
     await flush();
     // Dark text on a light colour, so it can be read.
-    expect(look(widget)).toEqual({ accent: "#FFE680", text: "#111111", position: "left", hidden: false });
+    expect(look(widget)).toEqual({ accent: "#FFE680", text: "#111111", position: "right", hidden: false });
   });
 
-  it("takes nothing about its look from the page: the theme editor no longer says", async () => {
+  it("takes no color and no corner from the theme editor: neither is set there", async () => {
     const widget = mountWidget({ accent: "#FF0000", position: "left" });
     await flush();
     expect(look(widget)).toMatchObject({ accent: DEFAULT_ACCENT, position: "right" });
   });
 
-  it("keeps the color and corner it has when the app sends something that is neither", async () => {
+  it("sits where the language of the shopper's page puts it, and moves when they switch language", async () => {
+    // Shopify names the page's language on the block. Known at once: nothing to wait for.
+    for (const locale of ["ar", "ur", "he", "fa", "ar-EG", "ur-PK"]) {
+      expect(look(mountWidget({ locale })).position, locale).toBe("left");
+    }
+    for (const locale of ["en", "fr", "de", "hi", "pt-BR", "zh-CN", "ja"]) {
+      expect(look(mountWidget({ locale })).position, locale).toBe("right");
+    }
+    // The same store, the shopper switching language: each page by its own.
+    expect(look(mountWidget({ locale: "en" })).position).toBe("right");
+    expect(look(mountWidget({ locale: "ar" })).position).toBe("left");
+    expect(look(mountWidget({ locale: "en" })).position).toBe("right");
+
+    // A theme that does not say: the page's own language, and the usual corner without one.
+    document.documentElement.lang = "he";
+    expect(look(mountWidget({ locale: "" })).position).toBe("left");
+    document.documentElement.lang = "";
+    expect(look(mountWidget({ locale: "" })).position).toBe("right");
+    // Not a language: the usual corner, and nothing of it on the page.
+    const odd = mountWidget({ locale: "left; top: 0" });
+    expect(look(odd).position).toBe("right");
+  });
+
+  it("is not told its corner by the app: what the app says for older widgets is left unread", async () => {
+    configMock.mockImplementation(() => appConfig({ accent: "#2563EB", position: "left" }));
+    const english = mountWidget({ locale: "en" });
+    await flush();
+    expect(look(english)).toEqual({ accent: "#2563EB", text: "#ffffff", position: "right", hidden: false });
+
+    configMock.mockImplementation(() => appConfig({ accent: "#2563EB", position: "right" }));
+    const arabic = mountWidget({ locale: "ar" });
+    await flush();
+    expect(look(arabic)).toMatchObject({ position: "left", hidden: false });
+  });
+
+  it("puts the chat in the same corner as the app's own rule, language by language", () => {
+    for (const locale of ["ar", "ckb", "dv", "fa", "he", "ks", "ps", "sd", "ug", "ur", "yi", "en", "fr", "tr", "id", "ru", "el", "th", "ko", "AR", "PT_BR", "x", ""]) {
+      expect(look(mountWidget({ locale })).position, locale).toBe(positionFor(locale));
+    }
+  });
+
+  it("keeps the color it has when the app sends something that is not one", async () => {
     configMock.mockImplementation(() =>
       appConfig({ accent: "red; background:url(x)", position: "top: 0; left" }),
     );
@@ -236,15 +277,18 @@ describe("chat widget", () => {
     expect(widget.$(".sa").getAttribute("style")).not.toMatch(/url|red|top/);
   });
 
-  it("shows straight away on the next page, as it looked on the last", async () => {
+  it("shows straight away on the next page, in the color it had on the last and the corner of this page's language", async () => {
     configMock.mockImplementation(() => appConfig({ accent: "#2563EB", position: "left" }));
-    mountWidget();
+    mountWidget({ locale: "ar" });
     await flush();
 
     // A new page in the same visit. The app is slow to answer this time.
     configMock.mockImplementation(() => new Promise<Response>(() => {}));
-    const next = mountWidget();
+    const next = mountWidget({ locale: "ar" });
     expect(look(next)).toEqual({ accent: "#2563EB", text: "#ffffff", position: "left", hidden: false });
+    // The shopper switches to English: the colour is remembered, the corner is this page's.
+    const switched = mountWidget({ locale: "en" });
+    expect(look(switched)).toEqual({ accent: "#2563EB", text: "#ffffff", position: "right", hidden: false });
   });
 
   it("does not wait for ever: with no answer from the app it shows as it is", async () => {

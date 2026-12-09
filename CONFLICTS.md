@@ -72,7 +72,7 @@ Every place in Shopi Assist where two things can disagree, and which one wins. E
 | A shipping amount typed, then a pick chosen that takes no amount | The amount is dropped on save. |
 | Chat paused vs. the merchant testing it | Shoppers do not see the chat. Staff can still try it in the admin. |
 | Unsaved changes on the Settings page vs. uploading a document | The document is saved (or refused) at once, on its own. The unsaved changes stay as they are. |
-| A widget corner never picked vs. the store's language | It follows the language: bottom left for right-to-left languages, bottom right otherwise. A pick overrides it. |
+| The store's own language vs. the language of the page the shopper is reading, for the corner the widget sits in | The page's language: bottom left for right-to-left languages, bottom right otherwise, worked out by the widget on each page. The store's own language decides only the admin's preview and what a widget from before this is told. Nobody picks a corner. |
 | The widget's look set in the theme vs. in the app | The app only. The widget takes nothing about its look from the page. |
 
 ## 5. Versions, limits and cost

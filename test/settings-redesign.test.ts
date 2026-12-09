@@ -204,91 +204,48 @@ describe("which corner the chat sits in", () => {
     }
   });
 
-  const storeIn = async (shop: string, language: string | undefined) =>
-    storeFacts(shop, { syncedAt: "2026-11-26T10:00:00.000Z", ...(language ? { language } : {}) });
-  const corner = async (shop: string) => (await getSettings(shop, db)).widgetPosition;
+  it("is nobody's pick: no setting holds it, and one that is posted is not read", async () => {
+    // It was a setting once. Now it follows the language of the page the
+    // shopper is reading, which only the widget knows.
+    expect(DEFAULT_SETTINGS).not.toHaveProperty("widgetPosition");
+    expect(await getSettings(SHOP_A, db)).not.toHaveProperty("widgetPosition");
+    expect(Object.values(SECTION_FIELDS).flat()).not.toContain("widgetPosition");
 
-  it("is bottom right by default, and bottom left for a store in Arabic or Urdu", async () => {
-    // Nothing known about the store yet.
-    expect(await corner(SHOP_A)).toBe("right");
-
-    await storeIn(SHOP_A, "EN");
-    expect(await corner(SHOP_A)).toBe("right");
-    for (const language of ["AR", "UR", "HE", "FA"]) {
-      await storeIn(SHOP_A, language);
-      expect(await corner(SHOP_A), language).toBe("left");
-    }
-    // Each store by its own language.
-    await storeIn(SHOP_B, "FR");
-    expect([await corner(SHOP_A), await corner(SHOP_B)]).toEqual(["left", "right"]);
-    // Nothing is stored for it: a corner not picked is an empty one.
-    const row = await db.shopSettings.findUnique({ where: { shop: SHOP_A } });
-    expect(row!.widgetPosition).toBe("");
-  });
-
-  it("stays the merchant's own pick once they make one, whatever the language", async () => {
-    await storeIn(SHOP_A, "AR");
-    expect(await corner(SHOP_A)).toBe("left");
-
-    // Saving something else is not a pick: the corner still follows the language.
-    await saveSettings(SHOP_A, { assistantName: "Mia" }, db);
-    await storeIn(SHOP_A, "EN");
-    expect(await corner(SHOP_A)).toBe("right");
-    await storeIn(SHOP_A, "AR");
-    expect(await corner(SHOP_A)).toBe("left");
-
-    // An Arabic store that wants it on the right keeps it there...
-    expect((await saveSettings(SHOP_A, { widgetPosition: "right" }, db)).ok).toBe(true);
-    expect(await corner(SHOP_A)).toBe("right");
-    // ...and an English one that picked the left keeps that.
-    await saveSettings(SHOP_A, { widgetPosition: "left" }, db);
-    await storeIn(SHOP_A, "EN");
-    expect(await corner(SHOP_A)).toBe("left");
-  });
-
-  it("is what Settings shows picked, so saving the page keeps what the store already had", async () => {
-    await storeIn(SHOP_A, "UR");
-    const shown = await getSettings(SHOP_A, db);
-    expect(shown.widgetPosition).toBe("left");
-    // The whole form is saved as it stands, the corner with it.
-    expect((await saveSettings(SHOP_A, shown, db)).ok).toBe(true);
-    const row = await db.shopSettings.findUnique({ where: { shop: SHOP_A } });
-    expect(row!.widgetPosition).toBe("left");
-    expect(await corner(SHOP_A)).toBe("left");
+    // A page left open from before still posts it: the rest is saved, and it goes nowhere.
+    const form = new FormData();
+    form.set("accentColor", "#0F766E");
+    form.set("widgetPosition", "left");
+    const read = settingsFromForm(form, SECTION_FIELDS.assistant);
+    expect(read).toMatchObject({ accentColor: "#0F766E" });
+    expect(read).not.toHaveProperty("widgetPosition");
+    const saved = await saveSettings(SHOP_A, { accentColor: "#0F766E", widgetPosition: "left" } as never, db);
+    expect(saved.ok).toBe(true);
+    expect(await getSettings(SHOP_A, db)).not.toHaveProperty("widgetPosition");
+    expect(await db.shopSettings.findUnique({ where: { shop: SHOP_A } })).not.toHaveProperty("widgetPosition");
   });
 });
 
 describe("how the chat looks", () => {
-  it("is the app's own color, bottom right, until the merchant picks", async () => {
-    expect(DEFAULT_SETTINGS).toMatchObject({ accentColor: DEFAULT_ACCENT, widgetPosition: "right" });
-    expect(await getSettings(SHOP_A, db)).toMatchObject({
-      accentColor: DEFAULT_ACCENT,
-      widgetPosition: "right",
-    });
+  it("is the app's own color until the merchant picks", async () => {
+    expect(DEFAULT_SETTINGS).toMatchObject({ accentColor: DEFAULT_ACCENT });
+    expect(await getSettings(SHOP_A, db)).toMatchObject({ accentColor: DEFAULT_ACCENT });
     expect(isAccent(DEFAULT_ACCENT)).toBe(true);
   });
 
   it("is saved as picked, for this shop only", async () => {
-    const saved = await saveSettings(SHOP_A, { accentColor: " #ab12cd ", widgetPosition: "left" }, db);
+    const saved = await saveSettings(SHOP_A, { accentColor: " #ab12cd " }, db);
     expect(saved.ok).toBe(true);
     // One spelling of a color, whatever was typed.
-    expect(await getSettings(SHOP_A, db)).toMatchObject({ accentColor: "#AB12CD", widgetPosition: "left" });
-    expect(await getSettings(SHOP_B, db)).toMatchObject({
-      accentColor: DEFAULT_ACCENT,
-      widgetPosition: "right",
-    });
+    expect(await getSettings(SHOP_A, db)).toMatchObject({ accentColor: "#AB12CD" });
+    expect(await getSettings(SHOP_B, db)).toMatchObject({ accentColor: DEFAULT_ACCENT });
     // Read from the form like any other pick.
     const form = new FormData();
     form.set("accentColor", "#0F766E");
-    form.set("widgetPosition", "right");
-    expect(settingsFromForm(form, ["accentColor", "widgetPosition"])).toEqual({
-      accentColor: "#0F766E",
-      widgetPosition: "right",
-    });
+    expect(settingsFromForm(form, ["accentColor"])).toEqual({ accentColor: "#0F766E" });
   });
 
-  it("refuses what is not a color or a corner, and keeps what the store had", async () => {
-    await saveSettings(SHOP_A, { accentColor: "#2563EB", widgetPosition: "left" }, db);
+  it("refuses what is not a color, and keeps what the store had", async () => {
+    await saveSettings(SHOP_A, { accentColor: "#2563EB" }, db);
     for (const accentColor of ["", "red", "#12", "#GGGGGG", "#2563EB; background: url(x)", "rgb(1, 2, 3)"]) {
       const refused = await saveSettings(SHOP_A, { accentColor }, db);
       expect(refused, accentColor).toEqual({
@@ -296,19 +253,14 @@ describe("how the chat looks", () => {
         errors: { accentColor: "Pick a colour, or enter one like #1F3D2F." },
       });
     }
-    const corner = await saveSettings(SHOP_A, { widgetPosition: "top" }, db);
-    expect(corner).toMatchObject({ ok: false, errors: { widgetPosition: expect.any(String) } });
-    expect(await getSettings(SHOP_A, db)).toMatchObject({ accentColor: "#2563EB", widgetPosition: "left" });
+    expect(await getSettings(SHOP_A, db)).toMatchObject({ accentColor: "#2563EB" });
 
-    // Something in the database that is neither is read as the default, never passed on.
+    // Something in the database that is not one is read as the default, never passed on.
     await db.shopSettings.update({
       where: { shop: SHOP_A },
-      data: { accentColor: "javascript:alert(1)", widgetPosition: "middle" },
+      data: { accentColor: "javascript:alert(1)" },
     });
-    expect(await getSettings(SHOP_A, db)).toMatchObject({
-      accentColor: DEFAULT_ACCENT,
-      widgetPosition: "right",
-    });
+    expect(await getSettings(SHOP_A, db)).toMatchObject({ accentColor: DEFAULT_ACCENT });
   });
 });
 
@@ -663,7 +615,6 @@ describe("store policies as picks", () => {
       assistantName: "Ava",
       greeting: "Hi there!",
       accentColor: "#1F3D2F",
-      widgetPosition: "right",
       chatRatings: "on",
       retentionDays: "30",
       orderLookupEnabled: "on",
@@ -1405,8 +1356,6 @@ describe("the merchant's unsaved picks", () => {
     // going through with a color nobody picked.
     apply(control("ui.accentText", "input", { value: "" }));
     expect(resolveDraft(state).accentColor).toBe("");
-    apply(control("widgetPosition", "s-choice-list", { values: ["left"] }));
-    expect(resolveDraft(state).widgetPosition).toBe("left");
   });
 
   it("work out the return window from the list, or from the merchant's own number of days", () => {

@@ -1,12 +1,16 @@
 /**
  * How the chat widget looks on the storefront: its colour and the corner of
- * the page it sits in. The merchant picks both in the app's Settings; the
- * widget is told them with the rest of its settings, and the admin's preview
- * draws them. Until a corner is picked it follows the store's language.
+ * the page it sits in. The merchant picks the colour in the app's Settings;
+ * the widget is told it with the rest of its settings, and the admin's
+ * preview draws it. The corner is nobody's pick: it follows the language of
+ * the page the shopper is reading, bottom left where that language is written
+ * from right to left and bottom right otherwise. The widget works that out
+ * itself, from the language Shopify says the page is in, so a shopper who
+ * switches language sees it move. The admin's preview has no storefront page:
+ * it follows the store's own language.
  *
- * The widget carries the same defaults and the same rule for the text on the
- * colour, for the moment before it has heard from the app. Tests keep the
- * two copies equal.
+ * The widget carries the same default colour, the same rule for the text on
+ * the colour and the same rule for the corner. Tests keep the copies equal.
  *
  * Nothing here touches Shopify, the database or an LLM.
  */
@@ -19,13 +23,7 @@ export const isAccent = (value: unknown): value is string =>
 
 export const DEFAULT_ACCENT = "#1F3D2F";
 
-export const WIDGET_POSITIONS = ["right", "left"] as const;
-export type WidgetPosition = (typeof WIDGET_POSITIONS)[number];
-
-export const WIDGET_POSITION_LABELS: Record<WidgetPosition, string> = {
-  right: "Bottom right",
-  left: "Bottom left",
-};
+export type WidgetPosition = "right" | "left";
 
 /**
  * Languages written from right to left, for a runtime that cannot say which
@@ -55,9 +53,9 @@ export function isRightToLeft(language: string | undefined): boolean {
 }
 
 /**
- * The corner the widget sits in until the merchant picks one: bottom right,
- * and bottom left for a store whose language runs from right to left, where
- * a page is laid out the other way round.
+ * The corner the widget sits in: bottom right, and bottom left for a language
+ * that runs from right to left, where a page is laid out the other way round.
+ * The widget has the same rule (`positionFor` in shopi-assist.js).
  */
 export const positionFor = (language: string | undefined): WidgetPosition =>
   isRightToLeft(language) ? "left" : "right";

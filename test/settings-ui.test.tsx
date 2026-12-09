@@ -43,7 +43,6 @@ const DEFAULTS: AssistantSettings = {
   assistantName: "Ava",
   greeting: "Hi there! 👋 Welcome! How can I help you today?",
   accentColor: "#1F3D2F",
-  widgetPosition: "right",
   allowReturns: false,
   allowOrderCancel: false,
   allowAddressChange: false,
@@ -643,18 +642,14 @@ describe("how the chat looks is picked in the app", () => {
     expect(codeField(page).getAttribute("error")).toBe(refused.accentColor);
   });
 
-  it("picks the corner of the page from two", () => {
+  it("does not ask which corner of the page: the chat follows the language of the customer's page", () => {
     const page = open();
-    const choices = [...page.field("widgetPosition").querySelectorAll("s-choice")];
-    expect(choices.map((choice) => [choice.getAttribute("value"), choice.textContent])).toEqual([
-      ["right", "Bottom right"],
-      ["left", "Bottom left"],
-    ]);
-    expect(choices.map((choice) => given(choice).defaultSelected === true)).toEqual([true, false]);
-
-    page.choose("widgetPosition", "left");
-    expect(page.draft().widgetPosition).toBe("left");
-    expect(page.dirty()).toBe(true);
+    expect(page.host.querySelector('[name="widgetPosition"]')).toBeNull();
+    const look = page.find('[data-section="assistant"]')!;
+    for (const words of ["Position on the page", "Bottom right", "Bottom left"]) {
+      expect(look.textContent, words).not.toContain(words);
+    }
+    expect(page.draft()).not.toHaveProperty("widgetPosition");
   });
 });
 

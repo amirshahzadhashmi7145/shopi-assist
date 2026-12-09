@@ -520,7 +520,6 @@ export const SECTION_FIELDS = {
     "assistantName",
     "greeting",
     "accentColor",
-    "widgetPosition",
     "chatRatings",
     "retentionDays",
   ],

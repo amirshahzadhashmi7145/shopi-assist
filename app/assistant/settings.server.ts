@@ -28,8 +28,8 @@ import {
   type TopicAnswers,
 } from "./setting-options";
 import type { ShippingPicks } from "./shipping";
-import { NO_FACTS, readStoreFacts, type StoreFacts } from "./store-facts";
-import { DEFAULT_ACCENT, WIDGET_POSITIONS, isAccent, positionFor } from "./widget-look";
+import { NO_FACTS, type StoreFacts } from "./store-facts";
+import { DEFAULT_ACCENT, isAccent } from "./widget-look";
 
 // The lists themselves live in setting-options.ts, which the settings pages
 // share. Re-exported for the code that has always found them here.
@@ -94,7 +94,6 @@ export const settingsSchema = z.object({
     .trim()
     .refine(isAccent, "Pick a colour, or enter one like #1F3D2F.")
     .transform((colour) => colour.toUpperCase()),
-  widgetPosition: choice(WIDGET_POSITIONS),
   // What the assistant may do with an order that already exists.
   allowReturns: z.boolean(),
   allowOrderCancel: z.boolean(),
@@ -156,7 +155,6 @@ export const DEFAULT_SETTINGS: AssistantSettings = {
   assistantName: DEFAULT_ASSISTANT_NAME,
   greeting: DEFAULT_GREETING,
   accentColor: DEFAULT_ACCENT,
-  widgetPosition: "right",
   allowReturns: false,
   allowOrderCancel: false,
   allowAddressChange: false,
@@ -245,12 +243,6 @@ export async function getSettings(
     assistantName: row.assistantName || DEFAULT_ASSISTANT_NAME,
     greeting: row.greeting || DEFAULT_GREETING,
     accentColor: isAccent(row.accentColor) ? row.accentColor.toUpperCase() : DEFAULT_ACCENT,
-    // The corner the merchant picked. Until they pick one it follows the
-    // store's language, as last read from Shopify and kept in the same row:
-    // bottom left where the language runs from right to left.
-    widgetPosition:
-      pick(WIDGET_POSITIONS, row.widgetPosition) ||
-      positionFor(readStoreFacts(row.storeFacts).language),
     allowReturns: row.allowReturns,
     allowOrderCancel: row.allowOrderCancel,
     allowAddressChange: row.allowAddressChange,
