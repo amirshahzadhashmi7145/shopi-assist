@@ -12,6 +12,8 @@ import { WHEN_HOURS, type ConversationFilters } from "./conversation-filters";
 import { needsTitle } from "./conversation-titles";
 import { readTitles, titlesAvailable } from "./conversation-titles.server";
 import type { Outcome } from "./resolution-ledger";
+import { speakerOf, type Speaker, type ThreadMessage } from "./staff-replies";
+import { staffJoinedAmong } from "./staff-replies.server";
 import { readLedger, readVerdicts, type LedgerLine } from "./resolution-ledger.server";
 import { excerpt, searchPattern } from "./text-search";
 
@@ -41,8 +43,10 @@ export interface ConversationSummary {
   outcome: Outcome | null;
   /** Why, in a few of the model's words. */
   outcomeReason: string;
+  /** A person at the store has written in the chat: the assistant no longer replies in it. */
+  staff: boolean;
   /** While searching: the first place the words were said, and by whom. */
-  match?: { from: "user" | "assistant"; text: string };
+  match?: { from: Speaker; text: string };
 }
 
 /** The most messages looked through for one search. */
@@ -74,7 +78,7 @@ async function chatsSaying(
   for (const message of said) {
     if (found.has(message.conversationId)) continue;
     const text = excerpt(message.role, message.content, pattern);
-    if (text) found.set(message.conversationId, { from: message.role === "user" ? "user" : "assistant", text });
+    if (text) found.set(message.conversationId, { from: speakerOf(message.role), text });
   }
   return found;
 }
@@ -158,6 +162,11 @@ export async function findConversations(
     shop,
     found.map((row) => row.id),
   );
+  const staff = await staffJoinedAmong(
+    db,
+    shop,
+    found.map((row) => row.id),
+  );
 
   return {
     rows: found.map((row) => ({
@@ -176,6 +185,7 @@ export async function findConversations(
       returns: (returns.get(row.id) ?? []).map((sent) => sent.name),
       outcome: verdicts.get(row.id)?.outcome ?? null,
       outcomeReason: verdicts.get(row.id)?.reason ?? "",
+      staff: staff.has(row.id),
       ...(saying?.has(row.id) ? { match: saying.get(row.id) } : {}),
     })),
     matching,
@@ -223,7 +233,7 @@ export interface ConversationDetail {
   returns: Array<{ id: string; name: string }>;
   /** What the resolution ledger holds for the chat, the latest line first. Empty: not judged (yet). */
   verdicts: LedgerLine[];
-  messages: Array<{ id: string; role: "user" | "assistant"; content: string; at: string }>;
+  messages: ThreadMessage[];
 }
 
 /** One customer chat of this shop in full, or null when it has none by that id. */
@@ -260,7 +270,7 @@ export async function readConversation(
     returns: (await readReturnsSent(db, shop, [found.id])).get(found.id) ?? [],
     messages: found.messages.map((message) => ({
       id: message.id,
-      role: message.role === "user" ? "user" : "assistant",
+      role: speakerOf(message.role),
       content: message.content,
       at: message.createdAt.toISOString(),
     })),

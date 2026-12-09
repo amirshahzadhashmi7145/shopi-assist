@@ -113,6 +113,8 @@ let configMock: FetchMock;
 let cartMock: FetchMock;
 /** The app's order endpoint: GET for the address form, POST for a checkout or a change to an order. */
 let orderMock: FetchMock;
+/** The app asked whether a person at the store has written in the chat. Nobody has, unless a test says so. */
+let staffMock: FetchMock;
 
 /** A storefront cart as /cart.js returns it; prices are in cents. */
 const cartLine = (variantId: number, quantity: number, title: string, price: number) => ({
@@ -171,8 +173,10 @@ beforeEach(() => {
   configMock = vi.fn<FetchHandler>(() => appConfig());
   cartMock = vi.fn<FetchHandler>(() => jsonResponse({ error: "not found" }, 404));
   orderMock = vi.fn<FetchHandler>(() => jsonResponse({ ok: true, countries: [] }));
+  staffMock = vi.fn<FetchHandler>(() => jsonResponse({ ok: true, human: false, messages: [] }));
   window.fetch = ((url: string, init?: RequestInit) => {
     if (url.startsWith("/apps/shopi-assist/order")) return orderMock(url, init);
+    if (url === "/apps/shopi-assist/messages") return staffMock(url, init);
     if ((init?.method ?? "GET") !== "GET") return fetchMock(url, init);
     return url.endsWith("/cart.js") ? cartMock(url, init) : configMock(url, init);
   }) as unknown as typeof window.fetch;
@@ -806,7 +810,7 @@ describe("chat widget", () => {
     expect(lastBody(fetchMock).message).toBe("Damaged or defective");
     expect(widget.bubbles().slice(-2)).toEqual(["Damaged or defective", "Thanks."]);
     // Every message says this widget can draw answer buttons.
-    expect(lastBody(fetchMock).supports).toEqual(["choices", "return_form"]);
+    expect(lastBody(fetchMock).supports).toEqual(["choices", "return_form", "human"]);
 
     // Other hands over the text box instead of sending anything.
     const sent = fetchMock.mock.calls.length;
@@ -3372,5 +3376,266 @@ describe("chat widget", () => {
 
     getItem.mockRestore();
     setItem.mockRestore();
+  });
+});
+
+describe("a person at the store writing in the chat", () => {
+  const staffSays = (...messages: Array<{ id: string; text: string; at?: string }>) =>
+    jsonResponse({
+      ok: true,
+      human: true,
+      messages: messages.map((message, index) => ({ at: `2026-12-08T12:00:0${index + 1}.000Z`, ...message })),
+    });
+  /** A widget with a chat under way, the panel open. */
+  const chatting = async () => {
+    const widget = mountWidget();
+    widget.launcher.click();
+    widget.send("Do you have mugs?");
+    await flush();
+    return widget;
+  };
+  const staffRows = (widget: ReturnType<typeof mountWidget>) =>
+    widget.all(".sa-row-staff").map((row) => [row.querySelector(".sa-who")!.textContent, row.querySelector(".sa-bubble")!.textContent]);
+  const notices = (widget: ReturnType<typeof mountWidget>) => widget.all(".sa-notice").map((notice) => notice.textContent);
+
+  it("asks about the shopper's own chat, and about nothing while there is none", async () => {
+    const fresh = mountWidget();
+    fresh.launcher.click();
+    await flush();
+    expect(staffMock).not.toHaveBeenCalled();
+
+    fresh.send("Do you have mugs?");
+    await flush();
+    // On the next page the chat is still theirs: asked about as the page is drawn.
+    mountWidget();
+    await flush();
+    expect(staffMock).toHaveBeenCalledTimes(1);
+    const [url, init] = staffMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/apps/shopi-assist/messages");
+    expect(init.method).toBe("POST");
+    expect(init.credentials).toBe("same-origin");
+    expect(JSON.parse(init.body as string)).toEqual({
+      visitorId: lastBody(fetchMock).visitorId,
+      conversationId: "conv12345678",
+      after: null,
+    });
+  });
+
+  it("shows what they wrote under their own name, says once that somebody joined, and never as markup", async () => {
+    await chatting();
+    staffMock.mockImplementation(() =>
+      staffSays(
+        { id: "s1", text: "Hi, Sam here. <img src=x onerror=alert(1)>" },
+        { id: "s2", text: "See [our page](https://shop.example/pages/help) or javascript:alert(1)" },
+      ),
+    );
+    const widget = mountWidget();
+    widget.launcher.click();
+    await flush();
+
+    expect(notices(widget)).toEqual(["A member of our team has joined the chat."]);
+    expect(staffRows(widget)).toEqual([
+      ["Team member", "Hi, Sam here. <img src=x onerror=alert(1)>"],
+      ["Team member", expect.stringContaining("our page")],
+    ]);
+    expect(widget.root.querySelector("img")).toBeNull();
+    const links = widget.all(".sa-row-staff a").map((link) => link.getAttribute("href"));
+    expect(links).toEqual(["https://shop.example/pages/help"]);
+
+    // Asked again, it names the newest it has, and what it is given twice is drawn once.
+    widget.launcher.click();
+    widget.launcher.click();
+    await flush();
+    expect(lastBody(staffMock).after).toBe("2026-12-08T12:00:02.000Z");
+    expect(staffRows(widget)).toHaveLength(2);
+    expect(notices(widget)).toHaveLength(1);
+
+    // On the next page they are still there, in their place in the chat.
+    staffMock.mockImplementation(() => jsonResponse({ ok: true, human: true, messages: [] }));
+    const next = mountWidget();
+    await flush();
+    expect(staffRows(next)).toHaveLength(2);
+    expect(next.bubbles().slice(0, 3)).toEqual(["Welcome! Ask me anything.", "Do you have mugs?", "Hello!"]);
+  });
+
+  it("draws no reply of the assistant's once a person has joined, and asks at once for theirs", async () => {
+    const widget = await chatting();
+    const asked = staffMock.mock.calls.length;
+    fetchMock.mockImplementation(() => reply("", { human: true }));
+    staffMock.mockImplementation(() => staffSays({ id: "s1", text: "Sam here, one moment." }));
+
+    widget.send("is anyone there?");
+    await flush();
+
+    expect(widget.bubbles()).toEqual([
+      "Welcome! Ask me anything.",
+      "Do you have mugs?",
+      "Hello!",
+      "is anyone there?",
+      "Sam here, one moment.",
+    ]);
+    expect(notices(widget)).toEqual(["A member of our team has joined the chat."]);
+    // The text box no longer says a question is being asked of the assistant.
+    expect(widget.input.placeholder).toBe("Write a message…");
+    expect(staffMock.mock.calls.length).toBe(asked + 1);
+    // Nothing went wrong: no error, no "Try again".
+    expect(widget.all(".sa-retry")).toHaveLength(0);
+    expect(widget.all(".sa-typing")).toHaveLength(0);
+  });
+
+  it("marks the chat's button while their message waits to be read", async () => {
+    await chatting();
+    staffMock.mockImplementation(() => staffSays({ id: "s1", text: "Hi, Sam here." }));
+    const widget = mountWidget();
+    await flush();
+
+    expect(widget.panel.hidden).toBe(true);
+    expect(widget.launcher.classList.contains("sa-unread")).toBe(true);
+    expect(widget.launcher.getAttribute("aria-label")).toBe("Open chat: Shop helper (new message)");
+
+    widget.launcher.click();
+    expect(widget.launcher.classList.contains("sa-unread")).toBe(false);
+    widget.launcher.click();
+    expect(widget.launcher.getAttribute("aria-label")).toBe("Open chat: Shop helper");
+  });
+
+  it("starts the next chat with nobody in it", async () => {
+    const widget = await chatting();
+    fetchMock.mockImplementation(() => reply("", { human: true }));
+    staffMock.mockImplementation(() => staffSays({ id: "s1", text: "Hi, Sam here." }));
+    widget.send("hello?");
+    await flush();
+    expect(staffRows(widget)).toHaveLength(1);
+
+    widget.$<HTMLButtonElement>('[aria-label="Start a new chat"]').click();
+    expect(widget.bubbles()).toEqual(["Welcome! Ask me anything."]);
+    expect(widget.input.placeholder).toBe("Ask a question…");
+    fetchMock.mockImplementation(() => reply("Hello again!", { conversationId: "conv87654321" }));
+    staffMock.mockImplementation(() => jsonResponse({ ok: true, human: false, messages: [] }));
+    widget.send("a new question");
+    await flush();
+    expect(widget.bubbles()).toEqual(["Welcome! Ask me anything.", "a new question", "Hello again!"]);
+    expect(notices(widget)).toEqual([]);
+
+    widget.launcher.click();
+    widget.launcher.click();
+    await flush();
+    expect(lastBody(staffMock)).toMatchObject({ conversationId: "conv87654321", after: null });
+  });
+
+  it("takes nothing meant for a chat the shopper has left, and nothing from an answer it cannot read", async () => {
+    const widget = await chatting();
+    let answer: (response: Response) => void = () => {};
+    staffMock.mockImplementation(() => new Promise<Response>((resolve) => (answer = resolve)));
+    widget.launcher.click();
+    widget.launcher.click();
+    await flush();
+    widget.$<HTMLButtonElement>('[aria-label="Start a new chat"]').click();
+    answer(await staffSays({ id: "s1", text: "For the chat before." }));
+    await flush();
+    expect(staffRows(widget)).toEqual([]);
+    expect(notices(widget)).toEqual([]);
+
+    const again = await chatting();
+    for (const broken of [
+      () => jsonResponse({ ok: false, human: true, messages: [{ id: "s1", text: "no" }] }),
+      () => jsonResponse({ error: { code: "rate_limited" } }, 429),
+      () => jsonResponse({ ok: true, human: false, messages: [{ id: 7, text: "no" }, { id: "s2" }, { id: "s3", text: "  " }, null] }),
+      () => Promise.reject(new Error("offline")),
+    ]) {
+      staffMock.mockImplementation(broken);
+      again.launcher.click();
+      again.launcher.click();
+      await flush();
+    }
+    expect(staffRows(again)).toEqual([]);
+    expect(notices(again)).toEqual([]);
+  });
+
+  it("asks every few seconds while a chat is under way, sooner once somebody has joined, and never from a page nobody looks at", async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "visibilityState", "get");
+    try {
+      const widget = mountWidget();
+      widget.launcher.click();
+      widget.send("Do you have mugs?");
+      await vi.advanceTimersByTimeAsync(50);
+      expect(widget.bubbles().at(-1)).toBe("Hello!");
+      const asked = () => staffMock.mock.calls.length;
+      expect(asked()).toBe(0);
+
+      // Open: every eight seconds.
+      await vi.advanceTimersByTimeAsync(7900);
+      expect(asked()).toBe(0);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(asked()).toBe(1);
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(asked()).toBe(2);
+
+      // Closed: every thirty.
+      widget.launcher.click();
+      await vi.advanceTimersByTimeAsync(8100);
+      expect(asked()).toBe(3);
+      await vi.advanceTimersByTimeAsync(29000);
+      expect(asked()).toBe(3);
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(asked()).toBe(4);
+
+      // Somebody joined: every fifteen closed, every four open.
+      staffMock.mockImplementation(() => staffSays({ id: "s1", text: "Hi, Sam here." }));
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(asked()).toBe(5);
+      await vi.advanceTimersByTimeAsync(15000);
+      expect(asked()).toBe(6);
+      widget.launcher.click();
+      await vi.advanceTimersByTimeAsync(10);
+      const open = asked();
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(asked()).toBe(open + 1);
+
+      // A page in a tab nobody is looking at asks nothing, and asks as it is looked at again.
+      hidden.mockReturnValue("hidden");
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(asked()).toBe(open + 2 - 1);
+      hidden.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(asked()).toBe(open + 2);
+
+      // Taken off the page: nothing more.
+      document.body.replaceChildren();
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(asked()).toBe(open + 2);
+    } finally {
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops asking about a chat that has gone quiet with nobody in it", async () => {
+    vi.useFakeTimers();
+    try {
+      const widget = mountWidget();
+      widget.launcher.click();
+      widget.send("Do you have mugs?");
+      await vi.advanceTimersByTimeAsync(50);
+      await vi.advanceTimersByTimeAsync(29 * 60 * 1000);
+      const asked = staffMock.mock.calls.length;
+      expect(asked).toBeGreaterThan(100);
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+      // The minute that was left of its half hour, and no more.
+      expect(staffMock.mock.calls.length).toBeLessThanOrEqual(asked + 10);
+      const quiet = staffMock.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+      expect(staffMock.mock.calls.length).toBe(quiet);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is told by the page's address where to ask, like the chat itself", () => {
+    expect(WIDGET_SOURCE).toContain('.replace(/chat$/, "messages")');
+    // It only ever asks: the widget cannot write as a person at the store.
+    expect(WIDGET_SOURCE).not.toContain("conversation-thread");
   });
 });

@@ -260,7 +260,7 @@ export interface ChatPeek {
   updatedAt: string;
   signedIn: boolean;
   rating: "up" | "down" | null;
-  messages: Array<{ id: string; role: "user" | "assistant"; content: string; at: string }>;
+  messages: Array<{ id: string; role: "user" | "assistant" | "staff"; content: string; at: string }>;
 }
 
 /** Shopify's words for where a parcel is. */

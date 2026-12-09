@@ -23,7 +23,19 @@
   var MAX_ORDER_ITEMS = 10;
   var MAX_ITEM_QUANTITY = 10;
   // Told to the app with every message; see `request`.
-  var WIDGET_SUPPORTS = ["choices", "return_form"];
+  var WIDGET_SUPPORTS = ["choices", "return_form", "human"];
+  // A person at the store can write in the shopper's chat, and the assistant
+  // then stops answering in it. Nothing is pushed to a storefront page, so
+  // the widget asks whether they have: this often while the chat is open,
+  // less often while it is closed, and sooner once somebody has joined.
+  var STAFF_ASK_MS = { open: 8000, closed: 30000, joinedOpen: 4000, joinedClosed: 15000 };
+  // A chat nobody has joined is asked about only this long after it was last
+  // used, and once on every page: a shopper who left is not asked about for hours.
+  var STAFF_WATCH_MS = 30 * 60 * 1000;
+  var STAFF_JOINED = "A member of our team has joined the chat.";
+  var STAFF_NAME = "Team member";
+  // What the text box says once a person answers: it is no longer the assistant being asked.
+  var STAFF_HINT = "Write a message…";
   // Up to this many answers to a question are shown as buttons; more become a list.
   var MAX_CHOICE_BUTTONS = 4;
   // How long after the last press on − or + the cart is told the new quantity.
@@ -445,6 +457,8 @@
         data.orderEndpoint || (data.endpoint || "/apps/shopi-assist/chat").replace(/chat$/, "order"),
       ratingEndpoint:
         data.ratingEndpoint || (data.endpoint || "/apps/shopi-assist/chat").replace(/chat$/, "rating"),
+      messagesEndpoint:
+        data.messagesEndpoint || (data.endpoint || "/apps/shopi-assist/chat").replace(/chat$/, "messages"),
     };
     // True when the merchant lets shoppers rate the chat.
     this.ratings = false;
@@ -501,6 +515,11 @@
       messages: Array.isArray(stored.messages) ? stored.messages : [],
       // What the shopper said of this chat: "up", "down", or nothing yet.
       rating: stored.rating === "up" || stored.rating === "down" ? stored.rating : null,
+      // True once a person at the store has written in this chat.
+      human: stored.human === true,
+      // When the newest of their messages shown here was written, as the app said it.
+      staffAfter:
+        typeof stored.staffAfter === "string" && stored.staffAfter.length <= 40 ? stored.staffAfter : null,
       updatedAt: Number(stored.updatedAt) || 0,
     };
     // A stale conversation is confusing; start fresh after a day of silence.
@@ -508,6 +527,8 @@
       state.conversationId = null;
       state.messages = [];
       state.rating = null;
+      state.human = false;
+      state.staffAfter = null;
     }
     return state;
   };
@@ -657,7 +678,7 @@
     var input = el("textarea", "sa-input");
     input.rows = 1;
     input.maxLength = MAX_MESSAGE_LENGTH;
-    input.placeholder = "Ask a question…";
+    input.placeholder = this.state.human ? STAFF_HINT : "Ask a question…";
     input.setAttribute("aria-label", "Message");
     input.setAttribute("enterkeyhint", "send");
     this.input = input;
@@ -706,6 +727,7 @@
     this.renderAll();
     this.loadRemoteConfig();
     this.watchCart();
+    this.watchStaff();
 
     // Keep the chat open across page loads on larger screens, so following a
     // product link does not close the conversation.
@@ -852,6 +874,9 @@
     this.launcher.setAttribute("aria-expanded", "true");
     this.launcher.setAttribute("aria-label", "Close chat");
     setIcon(this.launcher, "close");
+    // Opened: what a person at the store wrote is being read, and is asked for sooner.
+    this.markUnread(false);
+    this.askStaff();
     try {
       window.sessionStorage.setItem(OPEN_KEY, "1");
     } catch (error) {
@@ -881,6 +906,10 @@
     this.state.messages = [];
     // A new chat has not been rated.
     this.state.rating = null;
+    // Nor has anybody joined it: the assistant answers in it.
+    this.state.human = false;
+    this.state.staffAfter = null;
+    this.input.placeholder = "Ask a question…";
     this.lastFailedMessage = null;
     this.saveState();
     this.renderAll();
@@ -1029,8 +1058,24 @@
       return this.appendNotice(message.text, message.tone, message.link);
     }
     if (message.role === "order") return this.appendOrder(message);
+    if (message.role === "staff") return this.appendStaff(message.text);
     var row = this.appendBubble(message.role === "user" ? "user" : "assistant", message.text);
     if (message.cards && message.cards.length) this.appendCards(message.cards);
+    return row;
+  };
+
+  /**
+   * What a person at the store wrote, on the assistant's side of the chat
+   * and under a line saying it is from a person. Drawn like the assistant's
+   * own text: text nodes and checked links, never markup.
+   */
+  Widget.prototype.appendStaff = function (text) {
+    var row = el("div", "sa-row sa-row-assistant sa-row-staff");
+    row.appendChild(el("div", "sa-who", STAFF_NAME));
+    var bubble = el("div", "sa-bubble");
+    renderRichText(bubble, text);
+    row.appendChild(bubble);
+    this.messagesEl.appendChild(row);
     return row;
   };
 
@@ -1746,7 +1791,7 @@
     this.sendId = randomId();
     // Answered, by a button or in their own words: the buttons have done their job.
     this.dropChoices();
-    this.input.placeholder = "Ask a question…";
+    this.input.placeholder = this.state.human ? STAFF_HINT : "Ask a question…";
     this.state.messages.push({ role: "user", text: text });
     this.saveState();
     this.appendBubble("user", text);
@@ -1815,9 +1860,23 @@
 
         var body = result.body;
         if (typeof body.conversationId === "string") {
-          // Another chat than the one that was rated: its rating starts empty.
-          if (body.conversationId !== self.state.conversationId) self.state.rating = null;
+          // Another chat than the one that was rated: its rating starts empty,
+          // and nobody has joined it.
+          if (body.conversationId !== self.state.conversationId) {
+            self.state.rating = null;
+            self.state.human = false;
+            self.state.staffAfter = null;
+          }
           self.state.conversationId = body.conversationId;
+        }
+        if (body.human === true) {
+          // A person at the store answers in this chat now. The assistant
+          // said nothing: the message was kept for them, and what they
+          // write is asked for at once.
+          self.takeStaff({ human: true, messages: [] });
+          self.saveState();
+          self.askStaff();
+          return;
         }
         var cards = Array.isArray(body.cards) ? body.cards : [];
         var entry = { role: "assistant", text: body.reply, cards: cards };
@@ -1830,6 +1889,7 @@
         // the reply failed, so nothing here reaches the handler below.
         self.runActions(Array.isArray(body.actions) ? body.actions : []).catch(function () {});
         if (!self.remoteLoaded) self.loadRemoteConfig();
+        self.planStaff();
       })
       .catch(function () {
         window.clearTimeout(timer);
@@ -1837,6 +1897,130 @@
         self.setPending(false);
         self.fail(text, "Couldn't reach the assistant. Check your connection and try again.");
       });
+  };
+
+  // ----------------------------------------------------- a person's messages
+
+  /**
+   * Asks, now and then, whether a person at the store has written in this
+   * chat. Only for a chat that exists, on a page that is being looked at.
+   */
+  Widget.prototype.watchStaff = function () {
+    var self = this;
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState !== "hidden") self.askStaff();
+    });
+    this.askStaff();
+  };
+
+  /** How long until the next ask; nought when there is nothing to ask for. */
+  Widget.prototype.staffWait = function () {
+    var open = this.isOpen();
+    if (this.state.human) return open ? STAFF_ASK_MS.joinedOpen : STAFF_ASK_MS.joinedClosed;
+    if (Date.now() - (this.state.updatedAt || 0) > STAFF_WATCH_MS) return 0;
+    return open ? STAFF_ASK_MS.open : STAFF_ASK_MS.closed;
+  };
+
+  Widget.prototype.planStaff = function () {
+    var self = this;
+    window.clearTimeout(this.staffTimer);
+    this.staffTimer = null;
+    // A widget taken off the page asks for nothing more.
+    if (this.host.isConnected === false || !this.state.conversationId) return;
+    var wait = this.staffWait();
+    if (!wait) return;
+    this.staffTimer = window.setTimeout(function () {
+      self.askStaff();
+    }, wait);
+  };
+
+  Widget.prototype.askStaff = function () {
+    var self = this;
+    window.clearTimeout(this.staffTimer);
+    this.staffTimer = null;
+    var chat = this.state.conversationId;
+    if (!chat || this.staffAsking || this.host.isConnected === false) return;
+    // Asked again when the page is looked at: see watchStaff.
+    if (document.visibilityState === "hidden") return;
+    this.staffAsking = true;
+    window
+      .fetch(this.config.messagesEndpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          visitorId: this.state.visitorId,
+          conversationId: chat,
+          after: this.state.staffAfter || null,
+        }),
+      })
+      .then(function (response) {
+        return response.ok ? response.json() : null;
+      })
+      .catch(function () {
+        return null;
+      })
+      .then(function (body) {
+        self.staffAsking = false;
+        // Nothing is taken for another chat than the one that was asked about.
+        if (body && body.ok === true && self.state.conversationId === chat) {
+          if (self.takeStaff(body)) self.saveState();
+        }
+        self.planStaff();
+      });
+  };
+
+  /**
+   * Shows what a person at the store wrote, each message once, and says once
+   * that somebody has joined. True when anything changed.
+   */
+  Widget.prototype.takeStaff = function (body) {
+    var self = this;
+    var shown = {};
+    this.state.messages.forEach(function (message) {
+      if (message && message.role === "staff" && message.id) shown[message.id] = true;
+    });
+    var fresh = (Array.isArray(body.messages) ? body.messages : []).filter(function (message) {
+      return (
+        message &&
+        typeof message.id === "string" &&
+        typeof message.text === "string" &&
+        message.text.trim() &&
+        !shown[message.id]
+      );
+    });
+    var joins = !this.state.human && (body.human === true || fresh.length > 0);
+    if (!joins && !fresh.length) return false;
+
+    var first = null;
+    if (joins) {
+      this.state.human = true;
+      this.input.placeholder = STAFF_HINT;
+      var notice = { role: "notice", text: STAFF_JOINED };
+      this.state.messages.push(notice);
+      first = this.renderMessage(notice);
+    }
+    fresh.forEach(function (message) {
+      var entry = { role: "staff", text: message.text.slice(0, 4000), id: message.id };
+      self.state.messages.push(entry);
+      var row = self.renderMessage(entry);
+      first = first || row;
+      if (typeof message.at === "string" && message.at.length <= 40) self.state.staffAfter = message.at;
+    });
+    if (this.isOpen()) this.scrollToMessage(first);
+    else if (fresh.length) this.markUnread(true);
+    return true;
+  };
+
+  /** A dot on the chat's button while a person's message waits to be read. */
+  Widget.prototype.markUnread = function (unread) {
+    this.launcher.classList.toggle("sa-unread", unread);
+    if (!this.isOpen()) {
+      this.launcher.setAttribute(
+        "aria-label",
+        "Open chat: " + this.config.title + (unread ? " (new message)" : ""),
+      );
+    }
   };
 
   /** Shows an error with a retry button. The failed message stays visible. */
