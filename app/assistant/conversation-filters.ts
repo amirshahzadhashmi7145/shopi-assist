@@ -1,6 +1,9 @@
 /**
  * What the Conversations page can be narrowed by, as it travels in the
- * page's address: a few words to look for, and five picks from lists.
+ * page's address: a few words to look for, and seven picks from lists.
+ * There is a pick for every tag a chat's row can carry (how it came out, a
+ * return request, a person's reply, the rating, signed in, an order): the
+ * merchant asked for that.
  * Anything not on a list counts as "all", so an address typed or kept from
  * an older version of the page can never ask for something else.
  */
@@ -10,13 +13,19 @@ export const CUSTOMER_FILTERS = ["all", "signed_in", "guest"] as const;
 export const WHEN_FILTERS = ["all", "day", "week", "month"] as const;
 export const ORDER_FILTERS = ["all", "with_order"] as const;
 /** How the chat came out, as the model judged it: see resolution-ledger.ts. */
-export const OUTCOME_FILTERS = ["all", "resolved", "unresolved", "unjudged"] as const;
+export const OUTCOME_FILTERS = ["all", "resolved", "unresolved", "none", "unjudged"] as const;
+/** Whether a return request was sent from the chat. */
+export const RETURN_FILTERS = ["all", "requested", "none"] as const;
+/** Whether a person at the store wrote in the chat: see staff-replies.ts. */
+export const STAFF_FILTERS = ["all", "replied", "assistant"] as const;
 
 export type RatingFilter = (typeof RATING_FILTERS)[number];
 export type CustomerFilter = (typeof CUSTOMER_FILTERS)[number];
 export type WhenFilter = (typeof WHEN_FILTERS)[number];
 export type OrderFilter = (typeof ORDER_FILTERS)[number];
 export type OutcomeFilter = (typeof OUTCOME_FILTERS)[number];
+export type ReturnFilter = (typeof RETURN_FILTERS)[number];
+export type StaffFilter = (typeof STAFF_FILTERS)[number];
 
 export const RATING_FILTER_LABELS: Record<RatingFilter, string> = {
   all: "Any rating",
@@ -44,7 +53,18 @@ export const OUTCOME_FILTER_LABELS: Record<OutcomeFilter, string> = {
   all: "Any outcome",
   resolved: "Resolved",
   unresolved: "Not resolved",
+  none: "Nothing asked",
   unjudged: "Not judged yet",
+};
+export const RETURN_FILTER_LABELS: Record<ReturnFilter, string> = {
+  all: "Any return",
+  requested: "Return requested",
+  none: "No return",
+};
+export const STAFF_FILTER_LABELS: Record<StaffFilter, string> = {
+  all: "Any reply",
+  replied: "Staff replied",
+  assistant: "Assistant only",
 };
 
 /** How far back each pick of time reaches, in hours. */
@@ -64,6 +84,8 @@ export interface ConversationFilters {
   when: WhenFilter;
   order: OrderFilter;
   outcome: OutcomeFilter;
+  returns: ReturnFilter;
+  staff: StaffFilter;
   /** How many to list. */
   show: number;
 }
@@ -75,6 +97,8 @@ export const NO_FILTERS: ConversationFilters = {
   when: "all",
   order: "all",
   outcome: "all",
+  returns: "all",
+  staff: "all",
   show: LIST_STEP,
 };
 
@@ -90,6 +114,8 @@ export function readFilters(params: URLSearchParams): ConversationFilters {
     when: pick(WHEN_FILTERS, params.get("when")),
     order: pick(ORDER_FILTERS, params.get("order")),
     outcome: pick(OUTCOME_FILTERS, params.get("outcome")),
+    returns: pick(RETURN_FILTERS, params.get("returns")),
+    staff: pick(STAFF_FILTERS, params.get("staff")),
     show:
       Number.isInteger(show) && show > LIST_STEP
         ? Math.min(LIST_MAX, Math.ceil(show / LIST_STEP) * LIST_STEP)
@@ -105,7 +131,9 @@ export function isFiltered(filters: ConversationFilters): boolean {
     filters.customer !== "all" ||
     filters.when !== "all" ||
     filters.order !== "all" ||
-    filters.outcome !== "all"
+    filters.outcome !== "all" ||
+    filters.returns !== "all" ||
+    filters.staff !== "all"
   );
 }
 
@@ -113,7 +141,7 @@ export function isFiltered(filters: ConversationFilters): boolean {
 export function filterQuery(filters: ConversationFilters, id?: string | null): string {
   const params = new URLSearchParams();
   if (filters.q) params.set("q", filters.q);
-  for (const name of ["rating", "customer", "when", "order", "outcome"] as const) {
+  for (const name of ["rating", "customer", "when", "order", "outcome", "returns", "staff"] as const) {
     if (filters[name] !== "all") params.set(name, filters[name]);
   }
   if (filters.show > LIST_STEP) params.set("show", String(filters.show));
