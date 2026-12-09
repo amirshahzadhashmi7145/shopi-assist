@@ -9,6 +9,8 @@ import type { PrismaClient } from "@prisma/client";
 
 import prisma from "../db.server";
 import { dropListedCards } from "./card-list";
+import { TITLE_MESSAGES } from "./conversation-titles";
+import { titleChat } from "./conversation-titles.server";
 import { rememberChatReturn } from "./chat-returns.server";
 import { runAssistantTurn } from "./engine";
 import { getLlmProvider, getLlmStatus } from "./llm/index.server";
@@ -176,6 +178,8 @@ export interface ChatDeps {
   /** What tokens cost, for the shop's record of its usage. null: not known. */
   tokenRates: TokenRates | null;
   now: () => Date;
+  /** Has a chat that was just answered titled, without being waited for. Absent: no titles are asked for. */
+  titleChat?: (db: PrismaClient, shop: string, conversationId: string) => void;
 }
 
 function envNumber(name: string, fallback: number): number {
@@ -241,6 +245,8 @@ export async function handleChatTurn(
     tools: overrides.tools ?? allTools,
     tokenRates: "tokenRates" in overrides ? overrides.tokenRates! : readTokenRates(getLlmStatus().model),
     now: overrides.now ?? (() => new Date()),
+    // Only where the app's own model answers: one handed in (a test's) is asked for no titles.
+    titleChat: "titleChat" in overrides ? overrides.titleChat : "provider" in overrides ? undefined : titleChat,
   };
   const now = deps.now();
   const startedAt = Date.now();
@@ -731,6 +737,19 @@ export async function handleChatTurn(
   console.info(
     `[shopi-assist] chat turn shop=${input.shop} audience=${input.audience} steps=${turn.steps} tools=${turn.toolsUsed.join(",") || "-"} tokens=${turn.usage.inputTokens}+${turn.usage.outputTokens} cached=${turn.usage.cachedInputTokens ?? 0} cart=${context.cart ? context.cart.length : "-"} ms=${Date.now() - startedAt}`,
   );
+
+  // A customer chat is titled from how it starts, once its first answers are
+  // given, the way a chat app names a conversation. Asked for after the
+  // reply is made and never waited for: no reply is held up or lost for it.
+  if (input.audience === "shopper" && !input.preview && history.length < TITLE_MESSAGES) {
+    try {
+      deps.titleChat?.(deps.db, input.shop, conversation.id);
+    } catch (error) {
+      console.error(
+        `[shopi-assist] could not ask for a conversation title shop=${input.shop} error=${error instanceof Error ? error.name : "unknown"}`,
+      );
+    }
+  }
 
   startRetentionSweeper(deps.db);
   // Only where the app's own model answers: one handed in (a test's) is asked for no verdicts.

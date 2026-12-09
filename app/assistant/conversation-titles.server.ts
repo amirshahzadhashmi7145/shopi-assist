@@ -1,6 +1,9 @@
 /**
  * Reads and writes the titles of a shop's customer chats (see
- * conversation-titles.ts for what a title is and which chats get one).
+ * conversation-titles.ts for what a title is and which chats get one). A
+ * title is written when the chat's first answer has been given (`titleChat`,
+ * called by the chat itself and never waited for) and, for a chat that has
+ * none by then, when the merchant's list of chats asks for it.
  *
  * Every query filters by the shop, which the caller takes from the
  * authenticated admin session, and only a customer chat of that shop is ever
@@ -13,11 +16,14 @@
 import type { PrismaClient } from "@prisma/client";
 
 import {
+  NO_TITLE_YET,
   TITLES_PER_REQUEST,
   TITLE_INSTRUCTIONS,
+  TITLE_MESSAGES,
   cleanTitle,
   isConversationId,
   needsTitle,
+  saysNothingToTitle,
   titleTranscript,
 } from "./conversation-titles";
 import { getLlmProvider, getLlmStatus } from "./llm/index.server";
@@ -92,21 +98,22 @@ async function titleOne(db: PrismaClient, shop: string, id: string, deps: TitleD
     where: { id, shop, audience: "shopper", isPreview: false },
     select: {
       id: true,
-      updatedAt: true,
       _count: { select: { messages: true } },
       title: { select: { title: true, messageCount: true } },
     },
   });
   if (!chat) return null;
-  const had = chat.title?.title ?? null;
+  const had = chat.title?.title || null;
   const messageCount = chat._count.messages;
-  if (!needsTitle({ messageCount, updatedAt: chat.updatedAt }, chat.title, deps.now())) return had;
+  if (!needsTitle({ messageCount }, chat.title)) return had;
   // Replies to customers come first: with the day's tokens used up, no title is written.
   if (!deps.provider || deps.tokenBudget.spent(deps.now()) >= deps.dailyTokenBudget) return had;
 
   const messages = await db.message.findMany({
     where: { conversationId: chat.id, conversation: { shop } },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    // How the chat starts, and no more of it: that is what it is titled from.
+    take: TITLE_MESSAGES,
     select: { role: true, content: true },
   });
   const response = await deps.provider.complete({
@@ -125,15 +132,18 @@ async function titleOne(db: PrismaClient, shop: string, id: string, deps: TitleD
       failed("could not record usage for a conversation title", shop, error),
     );
   }
-  const title = cleanTitle(response.content);
-  // An answer that is no title: the one it had stays, and the chat is asked about again another time.
-  if (!title) return had;
+  // Nothing asked in it yet (a greeting): noted, so that the chat is asked about
+  // again only once more has been said, and not at every look at the list.
+  const nothingYet = saysNothingToTitle(response.content);
+  const title = nothingYet ? NO_TITLE_YET : cleanTitle(response.content);
+  // An answer that is no title: the chat is asked about again another time.
+  if (title === null) return had;
   await db.conversationTitle.upsert({
     where: { conversationId: chat.id },
     create: { conversationId: chat.id, shop, title, messageCount },
     update: { title, messageCount, writtenAt: now },
   });
-  return title;
+  return title || null;
 }
 
 /**
@@ -168,4 +178,17 @@ export async function writeTitles(
     }),
   );
   return titles;
+}
+
+/**
+ * Titles a chat that has just been answered, if it is due a title. Called by
+ * the chat once the reply is on its way, and never waited for: a reply is
+ * never held up or lost for a title. Never throws.
+ */
+export function titleChat(db: PrismaClient, shop: string, id: string): void {
+  try {
+    void writeTitles(db, shop, [id]).catch((error: unknown) => failed("could not write a conversation title", shop, error));
+  } catch (error) {
+    failed("could not write a conversation title", shop, error);
+  }
 }
