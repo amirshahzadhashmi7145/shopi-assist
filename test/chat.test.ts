@@ -1318,6 +1318,65 @@ describe("handleChatTurn", () => {
     expect(result.cards[0]).toMatchObject({ title: "Trail Mug", variantId: "101" });
   });
 
+  it("takes a list of products off the reply when the cards under it say the same, and keeps it in the transcript", async () => {
+    const product = (number: number, title: string, amount: string) => ({
+      id: `gid://shopify/Product/${number}`,
+      title,
+      handle: title.toLowerCase().replace(/ /g, "-"),
+      vendor: "",
+      productType: "",
+      availableForSale: true,
+      onlineStoreUrl: null,
+      description: "",
+      featuredImage: null,
+      priceRange: {
+        minVariantPrice: { amount, currencyCode: "USD" },
+        maxVariantPrice: { amount, currencyCode: "USD" },
+      },
+      compareAtPriceRange: { maxVariantPrice: { amount: "0.0", currencyCode: "USD" } },
+      variants: { nodes: [{ id: `gid://shopify/ProductVariant/${number}01`, availableForSale: true }] },
+    });
+    const nodes = [product(1, "Trail Mug", "18.0"), product(2, "Camp Blanket", "40.5"), product(3, "Tent Peg", "2.0")];
+    const written = [
+      "Here are two of our best sellers:",
+      "",
+      "- **Camp Blanket** — $40.50",
+      "- **Trail Mug** — $18.00",
+      "",
+      "Would you like to know more about either of them?",
+    ].join("\n");
+    const ask = (reply: string, visitorId: string) =>
+      turn(
+        { visitorId, message: "what sells best?", storefront: fakeGraphql({ products: { nodes } }) },
+        {
+          provider: scriptedProvider([
+            { content: null, toolCalls: [{ id: "c1", name: "get_best_sellers", arguments: "{}" }] },
+            text(reply),
+          ]),
+        },
+      );
+
+    // A widget that named nothing it can draw: every widget draws the cards.
+    const result = await ask(written, "visitor-cards-0001");
+    expect(result.reply).toBe(
+      "Here are two of our best sellers:\n\nWould you like to know more about either of them?",
+    );
+    // In the order the reply named them, so "the first one" is the same product to both.
+    expect(result.cards.map((card) => card.title)).toEqual(["Camp Blanket", "Trail Mug"]);
+    // The transcript keeps the reply as written: the model still knows what it named.
+    const saved = await db.message.findMany({
+      where: { conversationId: result.conversationId, role: "assistant" },
+      select: { content: true },
+    });
+    expect(saved.map((message) => message.content)).toEqual([written]);
+
+    // A line that says more than its card does keeps the list where it is.
+    const more = written.replace("— $18.00", "— $18.00, the last few");
+    const kept = await ask(more, "visitor-cards-0002");
+    expect(kept.reply).toBe(more);
+    expect(kept.cards.map((card) => card.title)).toEqual(["Trail Mug", "Camp Blanket"]);
+  });
+
   it("runs a staff preview as a shopper but keeps it out of the conversation log", async () => {
     await saveSettings(SHOP_A, { enabled: false }, db);
     const provider = scriptedProvider([text("Preview answer.")]);

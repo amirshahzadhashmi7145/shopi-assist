@@ -12,7 +12,8 @@
  * Nothing here touches Shopify, the database or an LLM.
  */
 
-const LIST_ITEM = /^\s*(?:[-*•]|\d{1,2}[.)])\s+(.+?)\s*$/;
+/** A line of a list, "- Too big" or "2. Too big", with what it says. */
+export const LIST_ITEM = /^\s*(?:[-*•]|\d{1,2}[.)])\s+(.+?)\s*$/;
 const MAX_CHOICES = 8;
 const MAX_CHOICE_LENGTH = 50;
 

@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 
 import prisma from "../db.server";
+import { dropListedCards } from "./card-list";
 import { rememberChatReturn } from "./chat-returns.server";
 import { runAssistantTurn } from "./engine";
 import { getLlmProvider, getLlmStatus } from "./llm/index.server";
@@ -799,10 +800,19 @@ export async function handleChatTurn(
             ? ["Yes", "No"]
             : null;
 
+  // A list of products that says no more than the cards under the reply
+  // (each title and its price) is taken off the reply that is sent: the
+  // shopper was shown everything twice. The saved transcript keeps it, so
+  // the model still knows what it named, and the cards follow its order.
+  const shown =
+    input.audience === "shopper"
+      ? dropListedCards(turn.reply, turn.cards)
+      : { text: turn.reply, cards: turn.cards };
+
   return {
     conversationId: conversation.id,
-    reply: lifted ? lifted.text : turn.reply,
-    cards: turn.cards,
+    reply: lifted ? lifted.text : shown.text,
+    cards: shown.cards,
     // The server's own answers win over ones read out of the reply.
     actions: quick
       ? [{ type: "choices", options: quick, other: true }]
