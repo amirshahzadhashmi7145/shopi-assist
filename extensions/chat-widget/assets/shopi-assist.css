@@ -88,7 +88,7 @@
   position: relative;
 }
 
-/* A person at the store wrote while the chat was closed. */
+/* A reply came while the chat was closed. */
 .sa-launcher.sa-unread::after {
   content: "";
   position: absolute;
@@ -284,25 +284,6 @@
   background: var(--sa-accent);
   color: var(--sa-on-accent);
   white-space: pre-wrap;
-}
-
-/* What a person at the store wrote: named, so it is not taken for the assistant's. */
-.sa-row-staff {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-}
-
-.sa-who {
-  padding-inline-start: 6px;
-  color: var(--sa-ink-soft);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.sa-row-staff .sa-bubble {
-  border: 1px solid var(--sa-line);
-  background: var(--sa-surface);
 }
 
 .sa-bubble p,

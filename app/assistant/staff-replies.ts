@@ -22,10 +22,11 @@ export const HUMAN = "human";
 /**
  * What a widget too old to show a person's messages is answered with in a
  * chat a person has joined: it can neither ask for their messages nor draw
- * them, and a reloaded page runs the current widget, which can.
+ * them, and a reloaded page runs the current widget, which can. It does not
+ * say that a person is answering: a shopper is not told whether a reply is
+ * the assistant's or a person's.
  */
-export const HUMAN_JOINED_REPLY =
-  "A member of our team has joined this chat and will answer you here. Please reload the page to see their messages.";
+export const HUMAN_JOINED_REPLY = "Please reload this page to see new messages in this chat.";
 
 /** The most of a person's messages given to a widget at once. */
 export const STAFF_MESSAGES_AT_ONCE = 30;

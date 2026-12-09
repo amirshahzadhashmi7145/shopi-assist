@@ -3394,8 +3394,15 @@ describe("a person at the store writing in the chat", () => {
     await flush();
     return widget;
   };
-  const staffRows = (widget: ReturnType<typeof mountWidget>) =>
-    widget.all(".sa-row-staff").map((row) => [row.querySelector(".sa-who")!.textContent, row.querySelector(".sa-bubble")!.textContent]);
+  /** What is said after the chat's own first exchange: there, what a person at the store wrote. */
+  const staffRows = (widget: ReturnType<typeof mountWidget>) => widget.bubbles().slice(3);
+  /** Every reply's row as it is drawn, less its words: the assistant's and a person's have to be the same. */
+  const drawn = (widget: ReturnType<typeof mountWidget>) =>
+    widget.all(".sa-row-assistant").map((row) => {
+      const copy = row.cloneNode(true) as HTMLElement;
+      copy.querySelector(".sa-bubble")!.textContent = "";
+      return copy.outerHTML;
+    });
   const notices = (widget: ReturnType<typeof mountWidget>) => widget.all(".sa-notice").map((notice) => notice.textContent);
 
   it("asks about the shopper's own chat, and about nothing while there is none", async () => {
@@ -3421,7 +3428,7 @@ describe("a person at the store writing in the chat", () => {
     });
   });
 
-  it("shows what they wrote under their own name, says once that somebody joined, and never as markup", async () => {
+  it("shows what they wrote as a reply like any other, with no sign of who wrote it, and never as markup", async () => {
     await chatting();
     staffMock.mockImplementation(() =>
       staffSays(
@@ -3433,13 +3440,19 @@ describe("a person at the store writing in the chat", () => {
     widget.launcher.click();
     await flush();
 
-    expect(notices(widget)).toEqual(["A member of our team has joined the chat."]);
     expect(staffRows(widget)).toEqual([
-      ["Team member", "Hi, Sam here. <img src=x onerror=alert(1)>"],
-      ["Team member", expect.stringContaining("our page")],
+      "Hi, Sam here. <img src=x onerror=alert(1)>",
+      expect.stringContaining("our page"),
     ]);
+    // The shopper is not told whether a reply is the assistant's or a person's:
+    // no line saying somebody joined, no name, and the same row for both.
+    expect(notices(widget)).toEqual([]);
+    expect(new Set(drawn(widget)).size).toBe(1);
+    expect(drawn(widget)).toHaveLength(4);
+    expect(widget.root.textContent).not.toMatch(/team|member|joined|staff|human|person/i);
+    expect(widget.input.placeholder).toBe("Ask a question…");
     expect(widget.root.querySelector("img")).toBeNull();
-    const links = widget.all(".sa-row-staff a").map((link) => link.getAttribute("href"));
+    const links = widget.all(".sa-row-assistant a").map((link) => link.getAttribute("href"));
     expect(links).toEqual(["https://shop.example/pages/help"]);
 
     // Asked again, it names the newest it has, and what it is given twice is drawn once.
@@ -3448,7 +3461,6 @@ describe("a person at the store writing in the chat", () => {
     await flush();
     expect(lastBody(staffMock).after).toBe("2026-12-08T12:00:02.000Z");
     expect(staffRows(widget)).toHaveLength(2);
-    expect(notices(widget)).toHaveLength(1);
 
     // On the next page they are still there, in their place in the chat.
     staffMock.mockImplementation(() => jsonResponse({ ok: true, human: true, messages: [] }));
@@ -3474,9 +3486,9 @@ describe("a person at the store writing in the chat", () => {
       "is anyone there?",
       "Sam here, one moment.",
     ]);
-    expect(notices(widget)).toEqual(["A member of our team has joined the chat."]);
-    // The text box no longer says a question is being asked of the assistant.
-    expect(widget.input.placeholder).toBe("Write a message…");
+    // Nothing says that it is a person answering now.
+    expect(notices(widget)).toEqual([]);
+    expect(widget.input.placeholder).toBe("Ask a question…");
     expect(staffMock.mock.calls.length).toBe(asked + 1);
     // Nothing went wrong: no error, no "Try again".
     expect(widget.all(".sa-retry")).toHaveLength(0);
@@ -3505,7 +3517,7 @@ describe("a person at the store writing in the chat", () => {
     staffMock.mockImplementation(() => staffSays({ id: "s1", text: "Hi, Sam here." }));
     widget.send("hello?");
     await flush();
-    expect(staffRows(widget)).toHaveLength(1);
+    expect(widget.bubbles().at(-1)).toBe("Hi, Sam here.");
 
     widget.$<HTMLButtonElement>('[aria-label="Start a new chat"]').click();
     expect(widget.bubbles()).toEqual(["Welcome! Ask me anything."]);
@@ -3533,8 +3545,7 @@ describe("a person at the store writing in the chat", () => {
     widget.$<HTMLButtonElement>('[aria-label="Start a new chat"]').click();
     answer(await staffSays({ id: "s1", text: "For the chat before." }));
     await flush();
-    expect(staffRows(widget)).toEqual([]);
-    expect(notices(widget)).toEqual([]);
+    expect(widget.bubbles()).toEqual(["Welcome! Ask me anything."]);
 
     const again = await chatting();
     for (const broken of [
@@ -3549,7 +3560,6 @@ describe("a person at the store writing in the chat", () => {
       await flush();
     }
     expect(staffRows(again)).toEqual([]);
-    expect(notices(again)).toEqual([]);
   });
 
   it("asks every few seconds while a chat is under way, sooner once somebody has joined, and never from a page nobody looks at", async () => {
