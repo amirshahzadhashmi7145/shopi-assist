@@ -816,11 +816,13 @@ describe("the Returns page's side panel", () => {
     expect(page.card("risk")!.querySelector("s-badge")!.textContent).toBe("Low");
     expect([...page.card("tags")!.querySelectorAll("s-badge")].map((tag) => tag.textContent)).toEqual(["vip", "chat-order"]);
 
-    // Shopify's own page of the order is one press away, out of the app's frame.
+    // Shopify's own page of the order is one press away, in a new tab: the merchant
+    // asked for that, so the request and its panel stay where they are.
     const full = panel.querySelector<HTMLAnchorElement>("[data-peek-full]")!;
     expect(full.textContent).toBe("Open in Shopify");
     expect(full.getAttribute("href")).toBe("https://alpine.myshopify.com/admin/orders/100500");
-    expect(full.getAttribute("target")).toBe("_top");
+    expect(full.getAttribute("target")).toBe("_blank");
+    expect(full.getAttribute("rel")).toBe("noopener noreferrer");
   });
 
   it("says what the order no longer is, what was taken off or given back, and leaves out what Shopify did not say", async () => {

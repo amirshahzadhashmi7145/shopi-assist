@@ -1549,7 +1549,9 @@ export function ReturnsBoard({
                   <a
                     className="shopi-peek-link"
                     href={`https://${shop}/admin/orders/${open.orderAdminId}`}
-                    target="_top"
+                    // In a new tab: the merchant keeps the request, and the panel, where they are.
+                    target="_blank"
+                    rel="noopener noreferrer"
                     data-peek-full
                   >
                     Open in Shopify
