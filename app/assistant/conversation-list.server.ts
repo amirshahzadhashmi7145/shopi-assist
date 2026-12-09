@@ -12,7 +12,7 @@ import { WHEN_HOURS, type ConversationFilters } from "./conversation-filters";
 import { needsTitle } from "./conversation-titles";
 import { readTitles, titlesAvailable } from "./conversation-titles.server";
 import type { Outcome } from "./resolution-ledger";
-import { speakerOf, type Speaker, type ThreadMessage } from "./staff-replies";
+import { STAFF_ROLE, speakerOf, type Speaker, type ThreadMessage } from "./staff-replies";
 import { staffJoinedAmong } from "./staff-replies.server";
 import { readLedger, readVerdicts, type LedgerLine } from "./resolution-ledger.server";
 import { excerpt, searchPattern } from "./text-search";
@@ -102,6 +102,9 @@ export async function findConversations(
 ): Promise<ConversationList> {
   const base: Prisma.ConversationWhereInput = { shop, audience: "shopper", isPreview: false };
   const saying = filters.q ? await chatsSaying(db, base, filters.q) : null;
+  // A return request names its chat without being tied to it in the database
+  // (it outlives the chat), so the chats that sent one are read first.
+  const returned = filters.returns === "all" ? null : await chatsWithReturn(db, shop);
   const where: Prisma.ConversationWhereInput = {
     ...base,
     ...(filters.rating === "none" ? { rating: null } : {}),
@@ -113,11 +116,19 @@ export async function findConversations(
       : {}),
     ...(filters.order === "with_order" ? { orders: { some: {} } } : {}),
     // By the verdict that stands for the chat: an earlier one that was replaced does not count.
-    ...(filters.outcome === "resolved" || filters.outcome === "unresolved"
+    ...(filters.outcome === "resolved" || filters.outcome === "unresolved" || filters.outcome === "none"
       ? { resolutions: { some: { shop, superseded: false, outcome: filters.outcome } } }
       : {}),
     ...(filters.outcome === "unjudged" ? { resolutions: { none: { shop, superseded: false } } } : {}),
-    ...(saying ? { id: { in: [...saying.keys()] } } : {}),
+    // A person at the store wrote in the chat, or nobody did.
+    ...(filters.staff === "replied" ? { messages: { some: { role: STAFF_ROLE } } } : {}),
+    ...(filters.staff === "assistant" ? { messages: { none: { role: STAFF_ROLE } } } : {}),
+    // Each of these names chats by id, and a chat has to pass every one of them.
+    AND: [
+      ...(saying ? [{ id: { in: [...saying.keys()] } }] : []),
+      ...(returned && filters.returns === "requested" ? [{ id: { in: returned } }] : []),
+      ...(returned && filters.returns === "none" ? [{ id: { notIn: returned } }] : []),
+    ],
   };
 
   const [found, matching, total] = await Promise.all([
@@ -191,6 +202,25 @@ export async function findConversations(
     matching,
     total,
   };
+}
+
+/**
+ * The shop's chats a return request was sent from, for narrowing the list
+ * to them or to the rest. One that cannot be read counts as none sent, and
+ * says so in the log: the list is not failed for it.
+ */
+async function chatsWithReturn(db: PrismaClient, shop: string): Promise<string[]> {
+  try {
+    const rows = await db.chatReturn.findMany({
+      where: { shop, conversationId: { not: null } },
+      distinct: ["conversationId"],
+      select: { conversationId: true },
+    });
+    return rows.map((row) => row.conversationId).filter((id): id is string => Boolean(id));
+  } catch (error) {
+    console.error("[conversations] could not read which chats sent a return request", error instanceof Error ? error.name : "");
+    return [];
+  }
 }
 
 /**

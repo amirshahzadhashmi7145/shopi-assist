@@ -398,6 +398,7 @@ describe("the ledger", () => {
       (await findConversations(db, SHOP_A, readFilters(new URLSearchParams({ outcome })), NOW)).rows.map((row) => row.id);
     expect(await narrowed("resolved")).toEqual([solved]);
     expect(await narrowed("unresolved")).toEqual([open]);
+    expect(await narrowed("none")).toEqual([greeting]);
     expect(await narrowed("unjudged")).toEqual([fresh]);
     // Anything not on the list is "all".
     expect((await narrowed("drop table")).sort()).toEqual([solved, open, greeting, fresh].sort());

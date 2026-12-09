@@ -41,7 +41,7 @@ describe("the filters in the page's address", () => {
 
   it("are all off for a plain address, and for anything not on a list", () => {
     expect(read("")).toEqual(NO_FILTERS);
-    expect(read("rating=five&customer=vip&when=never&order=maybe&show=abc")).toEqual(NO_FILTERS);
+    expect(read("rating=five&customer=vip&when=never&order=maybe&returns=all%20of%20them&staff=sam&show=abc")).toEqual(NO_FILTERS);
     expect(isFiltered(NO_FILTERS)).toBe(false);
   });
 
@@ -54,6 +54,8 @@ describe("the filters in the page's address", () => {
       when: "week",
       order: "with_order",
       outcome: "all",
+      returns: "all",
+      staff: "all",
       // Rounded up to a whole step, and never past the most that is listed.
       show: 150,
     });
@@ -61,6 +63,26 @@ describe("the filters in the page's address", () => {
     expect(read(`q=${"x".repeat(300)}`).q).toHaveLength(80);
     expect(read("show=100000").show).toBe(200);
     expect(read("show=-5").show).toBe(50);
+  });
+
+  it("have a pick for every tag a chat's row can carry", () => {
+    // Asked for by the merchant: the tags are how it came out, a return request,
+    // a person's reply, the rating, signed in, and an order.
+    const filters = read("outcome=none&returns=requested&staff=replied&rating=up&customer=signed_in&order=with_order");
+    expect(filters).toMatchObject({
+      outcome: "none",
+      returns: "requested",
+      staff: "replied",
+      rating: "up",
+      customer: "signed_in",
+      order: "with_order",
+    });
+    expect(read("returns=none&staff=assistant")).toMatchObject({ returns: "none", staff: "assistant" });
+    for (const one of ["returns=requested", "staff=assistant", "outcome=none"]) {
+      expect(isFiltered(read(one)), one).toBe(true);
+      // There and back again.
+      expect(filterQuery(read(one))).toBe(`?${one}`);
+    }
   });
 
   it("are written back to the address without what is off", () => {
@@ -256,6 +278,64 @@ describe("finding conversations", () => {
     // Together they all have to hold.
     expect(await said({ rating: "up", when: "week", customer: "guest" })).toEqual(["liked it"]);
     expect(await said({ rating: "up", customer: "signed_in" })).toEqual([]);
+  });
+
+  it("narrows to the chats a return request was sent from, or to the rest, for its own shop only", async () => {
+    const asked = await chat("I want to return order 1005", { hoursAgo: 3 });
+    const other = await chat("What is your return window?", { hoursAgo: 2 });
+    await chat("Do you sell tents?", { hoursAgo: 1 });
+    const sent = (shop: string, conversationId: string | null, number: number) =>
+      db.chatReturn.create({
+        data: {
+          shop,
+          returnId: `gid://shopify/Return/${number}`,
+          returnName: `#1005-R${number}`,
+          orderId: "gid://shopify/Order/100500",
+          orderName: "#1005",
+          conversationId,
+        },
+      });
+    await sent(SHOP_A, asked, 1);
+    await sent(SHOP_A, asked, 2);
+    // Another shop's request that names a chat of this shop, and one whose chat is gone.
+    await sent(SHOP_B, other, 3);
+    await sent(SHOP_A, null, 4);
+
+    expect(await said({ returns: "requested" })).toEqual(["I want to return order 1005"]);
+    expect(await said({ returns: "none" })).toEqual(["Do you sell tents?", "What is your return window?"]);
+    expect((await findConversations(db, SHOP_A, { ...NO_FILTERS, returns: "requested" }, NOW)).matching).toBe(1);
+    // With a search, a chat has to pass both.
+    expect(await said({ returns: "requested", q: "return" })).toEqual(["I want to return order 1005"]);
+    expect(await said({ returns: "none", q: "return" })).toEqual(["What is your return window?"]);
+    expect(await said({ returns: "requested", q: "tents" })).toEqual([]);
+    await db.chatReturn.deleteMany();
+    expect(await said({ returns: "requested" })).toEqual([]);
+
+    // A table that cannot be read counts as no request sent, and the list is still given.
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const broken = new Proxy(db, {
+      get: (target, key) =>
+        key === "chatReturn" ? { findMany: async () => Promise.reject(new Error("no such table")) } : Reflect.get(target, key),
+    });
+    expect((await findConversations(broken, SHOP_A, { ...NO_FILTERS, returns: "none" }, NOW)).rows).toHaveLength(3);
+    expect((await findConversations(broken, SHOP_A, { ...NO_FILTERS, returns: "requested" }, NOW)).rows).toHaveLength(0);
+    error.mockRestore();
+  });
+
+  it("narrows to the chats a person at the store wrote in, or to the ones only the assistant answered", async () => {
+    const joined = await chat("Is the blue one in stock?", { hoursAgo: 3 });
+    await chat("Do you sell tents?", { hoursAgo: 2 });
+    const theirs = await chat("Another shop's chat", { shop: SHOP_B, hoursAgo: 1 });
+    await db.message.create({ data: { conversationId: joined, role: "staff", content: "Sam here. Yes, two left." } });
+    await db.message.create({ data: { conversationId: theirs, role: "staff", content: "Hello from the other shop." } });
+
+    expect(await said({ staff: "replied" })).toEqual(["Is the blue one in stock?"]);
+    expect(await said({ staff: "assistant" })).toEqual(["Do you sell tents?"]);
+    expect(await said({ staff: "replied", q: "two left" })).toEqual(["Is the blue one in stock?"]);
+    expect(await said({ staff: "assistant", q: "two left" })).toEqual([]);
+    // Every row it lists carries the tag it was narrowed by.
+    const rows = (await findConversations(db, SHOP_A, { ...NO_FILTERS, staff: "replied" }, NOW)).rows;
+    expect(rows.map((row) => row.staff)).toEqual([true]);
   });
 
   it("searches what the customer and the assistant said, in this shop's chats only", async () => {
@@ -651,16 +731,37 @@ describe("the Conversations page", () => {
     ]);
   });
 
-  it("offers a search and five lists to narrow by, none with an empty option", () => {
+  it("offers a search and seven lists to narrow by, one for every tag, none with an empty option", () => {
     const page = draw();
     const bar = page.host.querySelector("[data-filters]")!;
     expect(bar.querySelector("s-search-field")!.getAttribute("name")).toBe("q");
     const picks = [...bar.querySelectorAll("s-select")];
-    expect(picks.map((pick) => pick.getAttribute("name"))).toEqual(["when", "rating", "customer", "order", "outcome"]);
+    expect(picks.map((pick) => pick.getAttribute("name"))).toEqual([
+      "when",
+      "rating",
+      "customer",
+      "order",
+      "outcome",
+      "returns",
+      "staff",
+    ]);
+    const options = (pick: Element) =>
+      [...pick.querySelectorAll("s-option")].map((option) => [option.getAttribute("value"), option.textContent]);
+    expect(options(picks[5])).toEqual([
+      ["all", "Any return"],
+      ["requested", "Return requested"],
+      ["none", "No return"],
+    ]);
+    expect(options(picks[6])).toEqual([
+      ["all", "Any reply"],
+      ["replied", "Staff replied"],
+      ["assistant", "Assistant only"],
+    ]);
     expect([...picks[4].querySelectorAll("s-option")].map((option) => [option.getAttribute("value"), option.textContent])).toEqual([
       ["all", "Any outcome"],
       ["resolved", "Resolved"],
       ["unresolved", "Not resolved"],
+      ["none", "Nothing asked"],
       ["unjudged", "Not judged yet"],
     ]);
     expect([...picks[1].querySelectorAll("s-option")].map((option) => [option.getAttribute("value"), option.textContent])).toEqual([

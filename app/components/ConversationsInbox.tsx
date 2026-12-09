@@ -19,7 +19,11 @@ import {
   OUTCOME_FILTERS,
   RATING_FILTER_LABELS,
   RATING_FILTERS,
+  RETURN_FILTER_LABELS,
+  RETURN_FILTERS,
   SEARCH_MAX,
+  STAFF_FILTER_LABELS,
+  STAFF_FILTERS,
   WHEN_FILTER_LABELS,
   WHEN_FILTERS,
   type ConversationFilters,
@@ -36,8 +40,8 @@ import { Highlighted, Transcript, TRANSCRIPT_CSS } from "./Transcript";
 export const THREAD_REFRESH_MS = 4000;
 
 /** The names of the filters a control can change. */
-export type FilterName = "q" | "rating" | "customer" | "when" | "order" | "outcome";
-const FILTER_NAMES: readonly string[] = ["q", "rating", "customer", "when", "order", "outcome"];
+export type FilterName = "q" | "rating" | "customer" | "when" | "order" | "outcome" | "returns" | "staff";
+const FILTER_NAMES: readonly string[] = ["q", "rating", "customer", "when", "order", "outcome", "returns", "staff"];
 
 export interface ConversationsInboxProps {
   /** The shop's domain, for links to its orders in the Shopify admin. */
@@ -273,7 +277,10 @@ function FilterPick<T extends string>({
   );
 }
 
-/** The bar above the list: words to look for, and four lists to pick from. */
+/**
+ * The bar above the list: words to look for, and seven lists to pick from,
+ * one for every tag a chat's row can carry.
+ */
 export function ConversationFiltersBar({
   filters,
   resetKey,
@@ -293,7 +300,7 @@ export function ConversationFiltersBar({
     <s-section accessibilityLabel="Narrow the conversations">
       <div onInput={changed} data-filters>
         <s-grid
-          gridTemplateColumns="repeat(auto-fit, minmax(140px, 1fr))"
+          gridTemplateColumns="repeat(auto-fit, minmax(180px, 1fr))"
           gap="small-200"
           alignItems="end"
         >
@@ -313,6 +320,8 @@ export function ConversationFiltersBar({
           <FilterPick name="customer" label="Customer" value={filters.customer} options={CUSTOMER_FILTERS} labels={CUSTOMER_FILTER_LABELS} />
           <FilterPick name="order" label="Topic" value={filters.order} options={ORDER_FILTERS} labels={ORDER_FILTER_LABELS} />
           <FilterPick name="outcome" label="Outcome" value={filters.outcome} options={OUTCOME_FILTERS} labels={OUTCOME_FILTER_LABELS} />
+          <FilterPick name="returns" label="Return request" value={filters.returns} options={RETURN_FILTERS} labels={RETURN_FILTER_LABELS} />
+          <FilterPick name="staff" label="Who replied" value={filters.staff} options={STAFF_FILTERS} labels={STAFF_FILTER_LABELS} />
           {isFiltered(filters) && (
             <s-stack direction="inline">
               <s-button variant="tertiary" onClick={onClear}>
