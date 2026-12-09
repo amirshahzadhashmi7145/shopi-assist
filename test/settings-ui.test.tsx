@@ -986,15 +986,15 @@ describe("what Shopify already answers is not asked, and not reported either", (
     expect(page.isShown("deliveryTime")).toBe(true);
   });
 
-  it("keeps a typed shipping note within reach while the store's settings are read live, and says it is a backup", () => {
+  it("keeps a typed shipping note within reach while the store's settings are read live, named as the merchant's own and optional", () => {
     const written = { ...DEFAULTS, shippingInfo: "We ship to Canada and Mexico too." };
     const live = open({ settings: written, shipping: LIVE_RATES });
     // A note that has fallen behind is the assistant's answer if Shopify
     // cannot be read, so it must be there to change or clear.
     expect(live.isShown("shippingInfo")).toBe(true);
     expect(given(live.field("shippingInfo")).defaultValue).toBe("We ship to Canada and Mexico too.");
-    expect(live.field("shippingInfo").getAttribute("label")).toBe("Your note on shipping (backup only)");
-    // The label says what it is for; no line of explanation under it.
+    expect(live.field("shippingInfo").getAttribute("label")).toBe("Custom note on shipping (optional)");
+    // The label says what it is; no line of explanation under it.
     expect(live.field("shippingInfo").hasAttribute("details")).toBe(false);
     // An empty box shows what such a note looks like, in the store's currency; it is never a value.
     expect(live.field("shippingInfo").getAttribute("placeholder")).toMatch(/^Example: We deliver .* business days\./);
@@ -1003,7 +1003,8 @@ describe("what Shopify already answers is not asked, and not reported either", (
     cleanUp();
     const fallback = open({ settings: written });
     expect(fallback.isShown("shippingInfo")).toBe(true);
-    expect(fallback.field("shippingInfo").getAttribute("label")).toBe("Your note on shipping");
+    // The same words whether or not Shopify's rates are read: nothing about "backup" or reading Shopify.
+    expect(fallback.field("shippingInfo").getAttribute("label")).toBe("Custom note on shipping (optional)");
     // The example is a placeholder only: nothing of it is a value, so nothing of it is saved.
     expect(given(fallback.field("shippingInfo")).defaultValue).toBe("We ship to Canada and Mexico too.");
     expect(fallback.field("shippingInfo").hasAttribute("details")).toBe(false);
@@ -1019,8 +1020,9 @@ describe("what Shopify already answers is not asked, and not reported either", (
     cleanUp();
     const none = open({ shipping: LIVE_RATES });
     expect(none.isShown("shippingInfo")).toBe(false);
-    expect(none.host.textContent).toContain("Add a note for when Shopify can't be read");
-    none.press("Add a note for when Shopify can't be read");
+    expect(none.host.textContent).toContain("Add a custom note on shipping (optional)");
+    expect(none.host.textContent).not.toMatch(/can't be read|backup/i);
+    none.press("Add a custom note on shipping (optional)");
     expect(none.isShown("shippingInfo")).toBe(true);
   });
 
