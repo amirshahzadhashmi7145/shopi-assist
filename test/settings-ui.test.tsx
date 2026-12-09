@@ -507,10 +507,21 @@ describe("a feature's own options appear only once it is on", () => {
     expect(page.isShown("ui.deliveryTo")).toBe(false);
     expect(page.saved("deliveryTime")).toBe("");
     expect(page.dirty()).toBe(false);
+    // On a listed range the pick is one of two columns, like the picks beside it.
+    const row = () => page.host.querySelector("[data-delivery-time]") as HTMLElement;
+    expect(row().closest("[data-wide]")).toBeNull();
 
     page.pick("ui.deliveryTimeMode", "custom");
     expect(page.isShown("ui.deliveryFrom")).toBe(true);
     expect(page.isShown("ui.deliveryTo")).toBe(true);
+    // The pick and its two numbers share one row, which takes the section's whole width.
+    for (const name of ["ui.deliveryTimeMode", "ui.deliveryFrom", "ui.deliveryTo"]) {
+      expect(page.field(name).closest("[data-delivery-time]"), name).toBe(row());
+    }
+    expect((row().closest("[data-wide]") as HTMLElement).style.gridColumn).toBe("1 / -1");
+    // Three columns where there is room for them; a list of columns takes no comma inside one.
+    const columns = row().getAttribute("gridtemplatecolumns") ?? (row() as unknown as { gridTemplateColumns: string }).gridTemplateColumns;
+    expect(columns).toMatch(/^@container \(inline-size > \d+px\) \S+ \S+ \S+, 1fr$/);
     for (const name of ["ui.deliveryFrom", "ui.deliveryTo"]) {
       expect(page.field(name).tagName.toLowerCase()).toBe("s-number-field");
       expect(given(page.field(name))).toMatchObject({ min: 1, max: 90, step: 1, suffix: "days" });
@@ -527,6 +538,7 @@ describe("a feature's own options appear only once it is on", () => {
     page.pick("ui.deliveryTimeMode", "3_5");
     expect(page.isShown("ui.deliveryFrom")).toBe(false);
     expect(page.saved("deliveryTime")).toBe("3_5");
+    expect(row().closest("[data-wide]")).toBeNull();
   });
 
   it("opens a store's own delivery time as Custom, and puts a refused range's message on the numbers", () => {
