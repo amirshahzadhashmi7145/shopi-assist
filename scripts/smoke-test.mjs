@@ -317,6 +317,8 @@ try {
     ["Settings", "/app/settings.data"],
     ["the preview chat", "/app/preview.data"],
     ["a setup step", "/app/setup.data"],
+    // Not a form, but posted the same way: the Conversations page asking for its titles.
+    ["the request for conversation titles", "/app/conversation-titles"],
   ]) {
     const own = await adminPost(path, `https://${APP_HOST}`);
     check(

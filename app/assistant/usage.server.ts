@@ -16,6 +16,10 @@ const dayOf = (date: Date) => date.toISOString().slice(0, 10);
 /**
  * Adds one reply's tokens, and their cost at today's prices, to the shop's
  * day. With no price known, the tokens are counted and the cost is not.
+ *
+ * Something the model wrote that is no reply to anyone (a title for a chat in
+ * the merchant's list) is paid for all the same: its tokens and cost are
+ * added, and it is not counted as a reply (`replies: 0`).
  */
 export async function recordUsage(
   db: PrismaClient,
@@ -23,9 +27,10 @@ export async function recordUsage(
   usage: LlmUsage,
   rates: TokenRates | null,
   now: Date,
+  replies: 0 | 1 = 1,
 ): Promise<void> {
   const added = {
-    replies: 1,
+    replies,
     inputTokens: usage.inputTokens,
     cachedInputTokens: Math.min(usage.cachedInputTokens ?? 0, usage.inputTokens),
     outputTokens: usage.outputTokens,

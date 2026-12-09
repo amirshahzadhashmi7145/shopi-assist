@@ -178,6 +178,9 @@ describe("finding conversations", () => {
       rating: "up",
       messageCount: 2,
       firstMessage: "Where is order 1005?",
+      // No title of its own: one question and its answer is said by the question.
+      title: "",
+      titleDue: false,
       orders: ["#1005"],
     });
     // The customer's id itself never leaves the server.
@@ -293,6 +296,8 @@ describe("the Conversations page", () => {
     rating: null,
     messageCount: 4,
     firstMessage: "Do you have white boards?",
+    title: "",
+    titleDue: false,
     orders: [],
     ...over,
   });
@@ -373,6 +378,29 @@ describe("the Conversations page", () => {
     // A guest's unrated chat about no order carries no badges at all.
     expect(page.rowFor("a").querySelectorAll("s-badge")).toHaveLength(0);
     expect(page.host.textContent).not.toMatch(/shopper/i);
+  });
+
+  it("heads a row with the chat's title where it has one, and with the first message where it has none", () => {
+    const page = draw({
+      rows: [
+        row("a"),
+        row("b", { firstMessage: "What are your best sellers?", title: "Best sellers, then a return for #1076" }),
+      ],
+    });
+    const heading = (id: string) => page.rowFor(id).querySelector(".shopi-chat-row-text")!;
+    // Several chats start with the same suggested question: the title says them apart.
+    expect(heading("b").textContent).toBe("Best sellers, then a return for #1076");
+    expect(heading("b").hasAttribute("data-title")).toBe(true);
+    expect(page.rowFor("b").textContent).not.toContain("What are your best sellers?");
+    // No title (a short chat, or the model out of reach): as it always was.
+    expect(heading("a").textContent).toBe("Do you have white boards?");
+    expect(heading("a").hasAttribute("data-title")).toBe(false);
+    // A title is the model's words: drawn as text, never as markup.
+    act(() => root?.unmount());
+    document.body.replaceChildren();
+    const odd = draw({ rows: [row("a", { title: "<img src=x onerror=alert(1)> Refund" })] });
+    expect(odd.rowFor("a").querySelector("img")).toBeNull();
+    expect(odd.rowFor("a").querySelector(".shopi-chat-row-text")!.textContent).toBe("<img src=x onerror=alert(1)> Refund");
   });
 
   it("opens a conversation in place, and leaves a press with a modifier key to the browser", () => {

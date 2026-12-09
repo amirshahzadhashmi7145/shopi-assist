@@ -9,6 +9,8 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { WHEN_HOURS, type ConversationFilters } from "./conversation-filters";
+import { needsTitle } from "./conversation-titles";
+import { readTitles, titlesAvailable } from "./conversation-titles.server";
 import { excerpt, searchPattern } from "./text-search";
 
 const HOUR_MS = 3_600_000;
@@ -22,6 +24,13 @@ export interface ConversationSummary {
   rating: "up" | "down" | null;
   messageCount: number;
   firstMessage: string;
+  /**
+   * A few words on what the chat was about, written by the model. Empty where
+   * it has none: the list then shows the first message.
+   */
+  title: string;
+  /** A title is due: the page asks for it once the list is drawn. */
+  titleDue: boolean;
   /** The orders that came up and were proved to be the customer's: "#1005". */
   orders: string[];
   /** While searching: the first place the words were said, and by whom. */
@@ -119,6 +128,14 @@ export async function findConversations(
     db.conversation.count({ where: base }),
   ]);
 
+  // Read apart from the chats, and never a reason to fail the list.
+  const titles = await readTitles(
+    db,
+    shop,
+    found.map((row) => row.id),
+  );
+  const canTitle = titlesAvailable();
+
   return {
     rows: found.map((row) => ({
       id: row.id,
@@ -128,6 +145,10 @@ export async function findConversations(
       rating: rated(row.rating),
       messageCount: row._count.messages,
       firstMessage: row.messages[0]?.content ?? "",
+      title: titles.get(row.id)?.title ?? "",
+      titleDue:
+        canTitle &&
+        needsTitle({ messageCount: row._count.messages, updatedAt: row.updatedAt }, titles.get(row.id), now),
       orders: row.orders.map((order) => order.orderName),
       ...(saying?.has(row.id) ? { match: saying.get(row.id) } : {}),
     })),
