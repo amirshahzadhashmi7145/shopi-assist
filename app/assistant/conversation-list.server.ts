@@ -11,6 +11,8 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { WHEN_HOURS, type ConversationFilters } from "./conversation-filters";
 import { needsTitle } from "./conversation-titles";
 import { readTitles, titlesAvailable } from "./conversation-titles.server";
+import type { Outcome } from "./resolution-ledger";
+import { readLedger, readVerdicts, type LedgerLine } from "./resolution-ledger.server";
 import { excerpt, searchPattern } from "./text-search";
 
 const HOUR_MS = 3_600_000;
@@ -33,6 +35,10 @@ export interface ConversationSummary {
   titleDue: boolean;
   /** The orders that came up and were proved to be the customer's: "#1005". */
   orders: string[];
+  /** How the chat came out, as the model judged it once it had gone quiet. Null: not judged (yet). */
+  outcome: Outcome | null;
+  /** Why, in a few of the model's words. */
+  outcomeReason: string;
   /** While searching: the first place the words were said, and by whom. */
   match?: { from: "user" | "assistant"; text: string };
 }
@@ -100,6 +106,11 @@ export async function findConversations(
       ? { updatedAt: { gte: new Date(now.getTime() - WHEN_HOURS[filters.when] * HOUR_MS) } }
       : {}),
     ...(filters.order === "with_order" ? { orders: { some: {} } } : {}),
+    // By the verdict that stands for the chat: an earlier one that was replaced does not count.
+    ...(filters.outcome === "resolved" || filters.outcome === "unresolved"
+      ? { resolutions: { some: { shop, superseded: false, outcome: filters.outcome } } }
+      : {}),
+    ...(filters.outcome === "unjudged" ? { resolutions: { none: { shop, superseded: false } } } : {}),
     ...(saying ? { id: { in: [...saying.keys()] } } : {}),
   };
 
@@ -135,6 +146,11 @@ export async function findConversations(
     found.map((row) => row.id),
   );
   const canTitle = titlesAvailable();
+  const verdicts = await readVerdicts(
+    db,
+    shop,
+    found.map((row) => row.id),
+  );
 
   return {
     rows: found.map((row) => ({
@@ -150,6 +166,8 @@ export async function findConversations(
         canTitle &&
         needsTitle({ messageCount: row._count.messages, updatedAt: row.updatedAt }, titles.get(row.id), now),
       orders: row.orders.map((order) => order.orderName),
+      outcome: verdicts.get(row.id)?.outcome ?? null,
+      outcomeReason: verdicts.get(row.id)?.reason ?? "",
       ...(saying?.has(row.id) ? { match: saying.get(row.id) } : {}),
     })),
     matching,
@@ -165,6 +183,8 @@ export interface ConversationDetail {
   rating: "up" | "down" | null;
   /** Each order that came up, with its number in the Shopify admin's address. */
   orders: Array<{ name: string; adminId: string }>;
+  /** What the resolution ledger holds for the chat, the latest line first. Empty: not judged (yet). */
+  verdicts: LedgerLine[];
   messages: Array<{ id: string; role: "user" | "assistant"; content: string; at: string }>;
 }
 
@@ -192,6 +212,7 @@ export async function readConversation(
   });
   if (!found) return null;
   return {
+    verdicts: await readLedger(db, shop, found.id),
     id: found.id,
     startedAt: found.createdAt.toISOString(),
     updatedAt: found.updatedAt.toISOString(),

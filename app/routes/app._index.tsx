@@ -3,6 +3,7 @@ import { useLoaderData, useOutletContext } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
 import { getLlmStatus } from "../assistant/llm/index.server";
+import { outcomeCounts } from "../assistant/resolution-ledger.server";
 import { getSettings, getSetupState, setupProgress } from "../assistant/settings.server";
 import { syncStoreFactsForPage } from "../assistant/store-facts.server";
 import { chatAnalytics } from "../assistant/store.server";
@@ -35,9 +36,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // business: the merchant is told only whether the assistant can answer,
   // and what its answers have cost.
   const llm = getLlmStatus();
-  const [settings, analytics, cost] = await Promise.all([
+  const [settings, analytics, outcomes, cost] = await Promise.all([
     getSettings(shop),
     chatAnalytics(db, shop),
+    // How the chats of the same 30 days came out. Never a reason for the page to fail.
+    outcomeCounts(db, shop, new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)),
     // Shown only when the price of an answer is known; the page never fails for it.
     readTokenRates(llm.model)
       ? usageCost(db, shop).catch((error: unknown) => {
@@ -59,6 +62,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     setupCompleted: setup.completed,
     progress: setupProgress(settings),
     analytics,
+    outcomes,
     cost,
     retentionDays: settings.retentionDays,
     llmReady: llm.ready,
@@ -76,6 +80,7 @@ export default function Home() {
     apiKey,
     chatEnabled,
     analytics,
+    outcomes,
     cost,
     retentionDays,
     llmReady,
@@ -225,6 +230,7 @@ export default function Home() {
 
         <ChatAnalyticsSection
           analytics={analytics}
+          outcomes={outcomes}
           cost={cost}
           retentionDays={retentionDays}
           notice={

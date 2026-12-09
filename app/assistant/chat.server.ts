@@ -23,6 +23,7 @@ import {
 import { describeTopics } from "./setting-options";
 import { KNOWLEDGE_FILE_INLINE_CHARS, storeDocument } from "./knowledge-file";
 import { getKnowledgeFile } from "./knowledge-file.server";
+import { startResolutionSweeper } from "./resolution-ledger.server";
 import {
   aboutBusiness,
   DEFAULT_SETTINGS,
@@ -731,6 +732,8 @@ export async function handleChatTurn(
   );
 
   startRetentionSweeper(deps.db);
+  // Only where the app's own model answers: one handed in (a test's) is asked for no verdicts.
+  if (!("provider" in overrides)) startResolutionSweeper(deps.db);
 
   // Buttons under a question that has to be answered by typing (an order
   // number, an email address) are taken off, unless they are order numbers
