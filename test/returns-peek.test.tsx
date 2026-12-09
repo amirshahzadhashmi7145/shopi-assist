@@ -913,6 +913,151 @@ describe("the Returns page's side panel", () => {
     expect(full.getAttribute("href")).toBe("/app/conversations?id=chat-1");
   });
 
+  describe("writing to the customer from the chat's panel", () => {
+    // Asked for by the merchant: the chat opened beside a return request can be
+    // answered there, and keeps itself up to date, as on the Conversations page.
+    const said = (id: string, role: "user" | "assistant" | "staff", content: string) => ({
+      id,
+      role,
+      content,
+      at: "2026-12-04T10:05:00.000Z",
+    });
+    const type = (host: HTMLElement, value: string) =>
+      act(() => {
+        const field = host.querySelector("[data-reply] s-text-area") as HTMLElement & { value: string };
+        field.value = value;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const send = (host: HTMLElement) =>
+      act(async () => {
+        [...host.querySelectorAll<HTMLElement>("[data-reply] s-button")].find((button) => button.textContent === "Send")!.click();
+      });
+    const from = (page: ReturnType<typeof draw>) =>
+      [...page.card("chat")!.querySelectorAll(".shopi-turn")].map((turn) => turn.getAttribute("data-from"));
+    const open = async (props: Partial<ReturnsBoardProps>, chat: ChatPeek = aChat()) => {
+      const page = draw({ chat: { kind: "chat", chat } }, props);
+      await page.press(page.links("chat")[0]);
+      return page;
+    };
+
+    it("has no field on a page that gives no way to send", async () => {
+      const page = await open({});
+      expect(page.card("chat")!.querySelector("[data-reply]")).toBeNull();
+    });
+
+    it("sends what was typed into the request's own chat, and shows it there as a person's", async () => {
+      const sent: Array<[string, string]> = [];
+      const page = await open({
+        readThread: async () => null,
+        sendReply: async (id, text) => {
+          sent.push([id, text]);
+          return { ok: true, message: said("m3", "staff", text) };
+        },
+      });
+      const reply = page.card("chat")!.querySelector("[data-reply]")!;
+      expect(reply.querySelector("s-text-area")!.getAttribute("label")).toBe("Message to the customer");
+      expect(reply.querySelector("[data-reply-note]")!.textContent).toContain("takes over this chat");
+      // Nothing to send yet.
+      expect(reply.querySelector("s-button")!.hasAttribute("disabled")).toBe(true);
+
+      type(page.host, "Sam here. Your return is approved.");
+      await send(page.host);
+      // The chat the request's row names: the one the panel shows.
+      expect(sent).toEqual([["chat-1", "Sam here. Your return is approved."]]);
+      expect(from(page)).toEqual(["user", "assistant", "staff"]);
+      expect(page.card("chat")!.querySelectorAll(".shopi-turn")[2].textContent).toContain("Sam here. Your return is approved.");
+      expect((page.host.querySelector("[data-reply] s-text-area") as HTMLElement).getAttribute("value")).toBe("");
+      expect(page.card("about")!.textContent).toContain("3 messages");
+      expect([...page.card("about")!.querySelectorAll("s-badge")].map((badge) => badge.textContent)).toContain("Staff replied");
+      expect(page.card("chat")!.querySelector("[data-reply-note]")!.textContent).toContain("has stopped replying");
+    });
+
+    it("keeps what was typed, with the reason under it, when it could not be sent", async () => {
+      const page = await open({
+        readThread: async () => null,
+        sendReply: async () => ({ ok: false, error: "That message couldn't be sent. Try again." }),
+      });
+      type(page.host, "Hello?");
+      await send(page.host);
+      const field = page.host.querySelector("[data-reply] s-text-area") as HTMLElement;
+      expect(field.getAttribute("value")).toBe("Hello?");
+      expect(field.getAttribute("error")).toBe("That message couldn't be sent. Try again.");
+      expect(from(page)).toEqual(["user", "assistant"]);
+      // The page around it is as it was.
+      expect(page.host.querySelector("[data-return]")).not.toBeNull();
+    });
+
+    it("shows what the customer writes while the panel is open, without a reload", async () => {
+      vi.useFakeTimers();
+      try {
+        const base = aChat().messages;
+        let now: ChatPeek["messages"] | null = null;
+        const read: string[] = [];
+        const page = await open({
+          readThread: async (id) => {
+            read.push(id);
+            return now;
+          },
+          sendReply: async (_id, text) => ({ ok: true, message: said("m3", "staff", text) }),
+        });
+        // Read as it opens: the panel may have been filled from a read a little old.
+        expect(read).toEqual(["chat-1"]);
+        expect(from(page)).toEqual(["user", "assistant"]);
+
+        now = [...base, said("m3", "user", "Is anyone there?")];
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(4000);
+        });
+        expect(from(page)).toEqual(["user", "assistant", "user"]);
+        expect(page.card("chat")!.querySelectorAll(".shopi-turn")[2].textContent).toContain("Is anyone there?");
+
+        // A read that lacks a message already shown is dropped, and one that fails changes nothing.
+        now = base;
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(4000);
+        });
+        expect(from(page)).toHaveLength(3);
+        now = null;
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(4000);
+        });
+        expect(from(page)).toHaveLength(3);
+
+        // Closed, it asks no more.
+        const asked = read.length;
+        page.escape();
+        await vi.advanceTimersByTimeAsync(20000);
+        expect(read).toHaveLength(asked);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not carry a message half typed to another request's chat", async () => {
+      const sent: Array<[string, string]> = [];
+      const page = draw(
+        { chat: { kind: "chat", chat: aChat() } },
+        {
+          rows: [row("r1"), row("r2", { conversation: { id: "chat-2", startedAt: "2026-12-04T09:50:00.000Z", messages: 2 } })],
+          openId: "r1",
+          readThread: async () => null,
+          sendReply: async (id, text) => {
+            sent.push([id, text]);
+            return { ok: true, message: said("m9", "staff", text) };
+          },
+        },
+      );
+      await page.press(page.links("chat")[0]);
+      type(page.host, "For the first customer");
+      await act(async () => page.render({ openId: "r2" }));
+      await act(async () => {});
+      expect((page.host.querySelector("[data-reply] s-text-area") as HTMLElement).getAttribute("value")).toBe("");
+      type(page.host, "For the second");
+      await send(page.host);
+      expect(sent).toEqual([["chat-2", "For the second"]]);
+    });
+  });
+
   it("leaves a press that asks for a new tab or window to the browser", async () => {
     const page = draw({ order: { kind: "order", order: anOrder() }, chat: { kind: "chat", chat: aChat() } });
     for (const how of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {

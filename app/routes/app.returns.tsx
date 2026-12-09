@@ -27,6 +27,7 @@ import {
   type ReturnAnswer,
 } from "../assistant/chat-returns.server";
 import { toGraphqlFn } from "../assistant/shopify-clients.server";
+import { readOpenThread, sendStaffReply } from "../components/conversation-thread";
 import { PAGE_WIDTH, PageColumns } from "../components/PageColumns";
 import { readReturnPeek } from "../components/return-peek";
 import { ReturnsBoard } from "../components/ReturnsBoard";
@@ -153,6 +154,9 @@ export default function Returns() {
           }}
           // The order and the chat open in a panel beside the request: the merchant stays here.
           readPeek={readReturnPeek}
+          // The chat in that panel is kept as it stands and can be written in, as on Conversations.
+          readThread={readOpenThread}
+          sendReply={sendStaffReply}
         />
       </PageColumns>
     </s-page>
