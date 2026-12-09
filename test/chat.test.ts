@@ -49,7 +49,7 @@ import {
   rememberOrder,
 } from "../app/assistant/store.server";
 import { createTestDb } from "./helpers/db";
-import { callTool, fakeGraphql, scriptedProvider, text } from "./helpers/fakes";
+import { callTool, fakeGraphql, scriptedProvider, storefrontProduct, text } from "./helpers/fakes";
 
 const SHOP_A = "shop-a.myshopify.com";
 const SHOP_B = "shop-b.myshopify.com";
@@ -267,6 +267,33 @@ describe("handleChatTurn", () => {
       );
 
       expect(result.reply).toBe(real);
+      expect(provider.requests).toHaveLength(2);
+      for (const request of provider.requests) {
+        expect(request.messages[0].content as string).not.toMatch(/Correction:/);
+      }
+    });
+
+    it("sends a list of products as written, whatever their names hold", async () => {
+      // Asked for black watches, a shopper was told their tracking details
+      // could not be confirmed: the brand "Fastrack" was read as "track" and
+      // the model number in the title as a tracking number.
+      const watch = "Fastrack Men Black Brass Dial & Black Stainless Steel Straps Analogue Watch 3247NM03";
+      const pacer = "Pacer GPS Tracking Watch SM-R8701234";
+      const listed = `Here are two black watches with something to say for each:\n\n- ${watch}: a brass dial on a steel strap.\n- ${pacer}: step tracking and GPS.`;
+      const provider = scriptedProvider([callTool("search_products", { query: "black watch" }), text(listed)]);
+      const storefront = fakeGraphql({
+        search: {
+          nodes: [
+            storefrontProduct({ id: "gid://shopify/Product/7", title: watch, handle: "fastrack-3247nm03" }),
+            storefrontProduct({ id: "gid://shopify/Product/8", title: pacer, handle: "pacer-gps" }),
+          ],
+        },
+      });
+      const result = await turn({ message: "hiii, show some hot watches n black", storefront }, { provider });
+
+      expect(result.reply).toBe(listed);
+      expect(result.cards.map((card) => card.title)).toEqual([watch, pacer]);
+      // Answered once: the model was not sent back to look up an order nobody asked about.
       expect(provider.requests).toHaveLength(2);
       for (const request of provider.requests) {
         expect(request.messages[0].content as string).not.toMatch(/Correction:/);

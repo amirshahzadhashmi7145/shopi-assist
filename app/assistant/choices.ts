@@ -207,6 +207,13 @@ export function asksReturnReason(reply: string): boolean {
   );
 }
 
+/**
+ * The word itself: "track", "tracks", "tracked", "tracking". Not letters
+ * inside another word ("Fastrack", "soundtrack"), and not another word that
+ * begins with them ("tracker", "tracksuit").
+ */
+const ABOUT_TRACKING = /\btrack(?:s|ed|ing)?\b/i;
+
 /** Letters and digits only, lower case: how a tracking number is compared. */
 const bare = (value: string) => value.replace(/[^a-z0-9]/gi, "").toLowerCase();
 
@@ -220,19 +227,31 @@ const bare = (value: string) => value.replace(/[^a-z0-9]/gi, "").toLowerCase();
  * or more letters and digits, six of them digits) must be one too, unless
  * the shopper wrote it themselves (a phone number read back to them) or it
  * is a date.
+ *
+ * A sentence is about tracking when it says the word (`ABOUT_TRACKING`),
+ * not when the letters turn up inside another: asked for black watches, the
+ * model listed "Fastrack ... Analogue Watch 3247NM03", the brand was read as
+ * "track" and the model number as a tracking number, and the shopper was
+ * told their tracking details could not be confirmed. And what is part of a
+ * product the tools returned in this turn is that product's (`products`):
+ * a code in its title, the address of its page. Those are no tracking
+ * details, whatever else the sentence says ("GPS tracking watch SM-R8701234").
  */
 export function statesUnknownTracking(
   reply: string,
   known: readonly string[],
   shopperSaid = "",
+  products: ReadonlyArray<{ title: string; url?: string | null }> = [],
 ): boolean {
-  if (!/track/i.test(reply)) return false;
+  if (!ABOUT_TRACKING.test(reply)) return false;
+  const tidy = (value: string) => value.trim().replace(/[).,]+$/, "");
   const numbers = known.map(bare).filter(Boolean);
-  const links = known.map((value) => value.trim().replace(/[).,]+$/, ""));
+  const links = [...known, ...products.map((product) => product.url ?? "")].filter(Boolean).map(tidy);
+  const titles = products.map((product) => bare(product.title)).filter(Boolean);
   const said = bare(shopperSaid);
 
   for (const sentence of reply.split(/(?<=[.!?])\s+|\n+/)) {
-    if (!/track/i.test(sentence)) continue;
+    if (!ABOUT_TRACKING.test(sentence)) continue;
     const urls = sentence.match(/https?:\/\/[^\s)\]>"]+/gi) ?? [];
     for (const url of urls) {
       if (!links.includes(url.replace(/[).,]+$/, ""))) return true;
@@ -244,6 +263,8 @@ export function statesUnknownTracking(
       const value = bare(token);
       if (value.length < 8 || value.replace(/\D/g, "").length < 6) continue;
       if (numbers.includes(value) || (said && said.includes(value))) continue;
+      // Part of the name of a product the tools gave: a model number, not a parcel's.
+      if (titles.some((title) => title.includes(value))) continue;
       return true;
     }
   }

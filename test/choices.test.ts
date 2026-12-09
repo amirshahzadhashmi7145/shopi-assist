@@ -181,6 +181,49 @@ describe("a tracking number or link the tools did not return", () => {
     // A phone number is let through only because the shopper wrote it.
     expect(statesUnknownTracking("To track it, is your phone +103198754964?", [])).toBe(true);
   });
+
+  it("takes a product's name for a product's name: the letters inside another word are not the word", () => {
+    // What a shopper asking for black watches was really shown instead of them:
+    // "Fastrack" was read as "track", and the model number as a tracking number.
+    const watch = "Fastrack Men Black Brass Dial & Black Stainless Steel Straps Analogue Watch 3247NM03";
+    expect(statesUnknownTracking(`Here are some black watches:\n- ${watch} - $40.00`, [])).toBe(false);
+    for (const reply of [
+      "The Soundtrack Speaker 20240118X comes in black.",
+      "This fitness tracker (model FT-2024-0099) counts steps.",
+      "The Racer tracksuit, item 880012345, is back in stock.",
+    ]) {
+      expect(statesUnknownTracking(reply, []), reply).toBe(false);
+    }
+    // The word itself still counts, in each of its forms.
+    for (const reply of [
+      "Tracking: 1Z-999-AA1-0123.",
+      "It was tracked as 1010100101010.",
+      "Track 1010100101010 on the carrier's site.",
+      "The carrier tracks it as 1010100101010.",
+    ]) {
+      expect(statesUnknownTracking(reply, []), reply).toBe(true);
+    }
+  });
+
+  it("leaves alone what is part of a product the tools returned, and nothing else", () => {
+    const products = [
+      { title: "Pacer GPS Tracking Watch SM-R8701234", url: "https://shop.example/products/pacer-gps" },
+      { title: "Trail Mug", url: null },
+    ];
+    const listed =
+      "The Pacer GPS Tracking Watch SM-R8701234 has step tracking: https://shop.example/products/pacer-gps.";
+    // Without knowing the product it reads as tracking details; with it, as the product.
+    expect(statesUnknownTracking(listed, [])).toBe(true);
+    expect(statesUnknownTracking(listed, [], "", products)).toBe(false);
+    expect(statesUnknownTracking("With tracking: Pacer Watch (SM-R870-1234).", [], "", products)).toBe(false);
+    // A number or a link that is no product's is still caught beside one.
+    expect(
+      statesUnknownTracking("The Pacer GPS Tracking Watch SM-R8701234 ships with tracking 1010100101010.", [], "", products),
+    ).toBe(true);
+    expect(
+      statesUnknownTracking("Track the Pacer watch at https://track.example/p/1010100101010.", [], "", products),
+    ).toBe(true);
+  });
 });
 
 describe("a reply that asks for proof", () => {
